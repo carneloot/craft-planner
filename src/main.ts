@@ -1,0 +1,23 @@
+import './index.css'
+import { GetGame } from '#queries/GetGame'
+import { Effect, Layer } from 'effect'
+import { FetchHttpClient } from 'effect/http'
+import { AtomRegistry } from 'effect/reactivity'
+import { Component } from 'effect/ui'
+import { BrowserHost } from 'effect/ui/html'
+
+import { App } from './App.ts'
+
+const root = document.getElementById('root')
+if (!root) throw new Error('Missing root element')
+
+const fiber = BrowserHost.mount(
+	App.pipe(Component.provide(GetGame.layer)),
+	{},
+	root
+).pipe(
+	Layer.provide([FetchHttpClient.layer, AtomRegistry.layer]),
+	Layer.launch,
+	Effect.runFork
+)
+if (import.meta.hot) import.meta.hot.dispose(() => fiber.interruptUnsafe())

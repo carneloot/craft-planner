@@ -1,0 +1,44 @@
+{
+	"name": "craft-planner",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"imports": {
+		"#domain/*": "./src/domain/*.ts",
+		"#queries/*": "./src/queries/*.ts",
+		"#state/*": "./src/state/*.ts"
+	},
+	"scripts": {
+		"dev": "vite",
+		"build": "tsc -b && vite build",
+		"preview": "vite preview",
+		"test": "vitest run",
+		"import:enshrouded": "bun scripts/import-enshrouded.ts",
+		"lint": "oxlint .",
+		"format": "oxfmt .",
+		"format:check": "oxfmt --check .",
+		"check": "bun run lint && bun run format:check",
+		"deploy": "alchemy deploy",
+		"destroy": "alchemy destroy"
+	},
+	"dependencies": {
+		"@dagrejs/dagre": "^3.1.4",
+		"effect": "4.2.1"
+	},
+	"devDependencies": {
+		"@alchemy.run/cloudflare": "2.0.0-beta.88",
+		"@alchemy.run/frontend-frameworks": "2.0.0-beta.88",
+		"@cloudflare/workers-types": "^5.20261203.1",
+		"@effect/platform-bun": "4.2.1",
+		"@tailwindcss/vite": "^4.3.5",
+		"@types/bun": "^1.4.5",
+		"@types/node": "^26.6.11",
+		"alchemy": "2.0.0-beta.88",
+		"oxfmt": "^0.81.0",
+		"oxlint": "^1.96.0",
+		"tailwindcss": "^4.3.5",
+		"typescript": "^7.0.2",
+		"vite": "^8.4.1",
+		"vitest": "^5.1.2"
+	}
+}

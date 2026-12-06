@@ -1,0 +1,31 @@
+@import 'tailwindcss';
+
+@theme {
+	--font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+	--color-bg: oklch(0.17 0.01 60);
+	--color-panel: oklch(0.21 0.012 60);
+	--color-raised: oklch(0.26 0.014 60);
+	--color-line: oklch(0.32 0.015 60);
+	--color-text: oklch(0.94 0.01 80);
+	--color-muted: oklch(0.7 0.02 70);
+	--color-ember: oklch(0.74 0.16 55);
+	--color-moss: oklch(0.76 0.12 140);
+}
+
+html,
+body,
+#root {
+	height: 100%;
+}
+
+body {
+	@apply bg-bg font-sans text-text antialiased;
+	font-variant-numeric: tabular-nums;
+}
+
+input[type='number'] {
+	appearance: textfield;
+}
+input[type='number']::-webkit-inner-spin-button {
+	appearance: none;
+}

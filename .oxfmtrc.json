@@ -1,0 +1,30 @@
+{
+	"$schema": "./node_modules/oxfmt/configuration_schema.json",
+	"semi": false,
+	"useTabs": true,
+	"tabWidth": 2,
+	"singleQuote": true,
+	"trailingComma": "es5",
+	"arrowParens": "always",
+	"printWidth": 80,
+	"sortImports": {
+		"order": "asc",
+		"ignoreCase": true,
+		"newlinesBetween": true,
+		"internalPattern": ["@/"],
+		"groups": [
+			["builtin", "external"],
+			"internal",
+			["parent", "sibling", "index"],
+			"unknown"
+		]
+	},
+	"ignorePatterns": [
+		"node_modules/**",
+		"dist/**",
+		".amp/**",
+		"**/*.lock",
+		".env*",
+		"AGENTS.md"
+	]
+}

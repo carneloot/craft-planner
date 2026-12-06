@@ -1,0 +1,38 @@
+import { Schema } from 'effect'
+
+/**
+ * Game-agnostic recipe data. Every game ships one `GameData` file; the
+ * planner and UI only depend on these Schemas.
+ */
+
+export const Stack = Schema.Struct({ item: Schema.String, qty: Schema.Number })
+export type Stack = Schema.Schema.Type<typeof Stack>
+
+export const Recipe = Schema.Struct({
+	id: Schema.String,
+	output: Stack,
+	inputs: Schema.Array(Stack),
+	/** Crafters and workshops needed, in the order the game lists them. */
+	stations: Schema.Array(Schema.String),
+	/** Crafting time as the source shows it, such as "4:00". */
+	time: Schema.optionalKey(Schema.String),
+})
+export type Recipe = Schema.Schema.Type<typeof Recipe>
+
+export const GameData = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	source: Schema.Struct({
+		name: Schema.String,
+		url: Schema.String,
+		license: Schema.String,
+	}),
+	importedAt: Schema.String,
+	recipes: Schema.Array(Recipe),
+})
+export type GameData = Schema.Schema.Type<typeof GameData>
+
+export class GameNotFound extends Schema.TaggedError<GameNotFound>()(
+	'GameNotFound',
+	{ id: Schema.String }
+) {}
