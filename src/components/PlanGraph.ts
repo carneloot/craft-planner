@@ -1,11 +1,11 @@
 import type { Plan, PlanNode, RecipeIndex } from '#domain/plan'
 import type { GameData, Recipe } from '#domain/Recipe'
-import { formatDuration, stepSeconds } from '#domain/time'
+import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { Graph, layout } from '@dagrejs/dagre'
-import { Schema } from 'effect'
+import { Duration, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -650,7 +650,7 @@ function NodePanel<M extends PlanGraphMessage>(
 	saved: SavedPlan,
 	speed: number
 ) {
-	const seconds = stepSeconds(node, speed)
+	const duration = stepDuration(node, speed)
 	const options = index.get(node.item) ?? []
 	const message = (value: PlanGraphMessage) => value as M
 	return h.div
@@ -681,10 +681,12 @@ function NodePanel<M extends PlanGraphMessage>(
 						)
 						.children('✕')
 				),
-			seconds > 0 &&
+			Duration.isPositive(duration) &&
 				h.p
 					.class('text-xs text-ember')
-					.children(`⏱ ${formatDuration(seconds)} at ${speed}% workshop speed`),
+					.children(
+						`⏱ ${Duration.format(duration)} at ${speed}% workshop speed`
+					),
 			node.recipe &&
 				h.p
 					.class('text-xs text-muted-foreground')

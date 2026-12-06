@@ -1,6 +1,6 @@
 import type { PlanNode, RecipeIndex } from '#domain/plan'
 import type { Recipe } from '#domain/Recipe'
-import { formatDuration, stepSeconds } from '#domain/time'
+import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
 import { isEmptyPlan } from '#state/planLink'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
@@ -433,7 +433,10 @@ function StepList<M extends PlannerMessage>(
 	saved: SavedPlan,
 	speed: number
 ) {
-	const total = steps.reduce((sum, step) => sum + stepSeconds(step, speed), 0)
+	const total = steps.reduce(
+		(sum, step) => Duration.sum(sum, stepDuration(step, speed)),
+		Duration.zero
+	)
 	return h.div
 		.class('flex min-h-0 flex-1 flex-col')
 		.children(
@@ -441,7 +444,7 @@ function StepList<M extends PlannerMessage>(
 				.class('border-b border-border px-4 py-2 text-sm text-muted-foreground')
 				.children(
 					'Workshop time ',
-					h.b.class('text-foreground').children(formatDuration(total)),
+					h.b.class('text-foreground').children(Duration.format(total)),
 					' at ',
 					h.a
 						.attr('href', AppRoute.Settings.href())
@@ -465,7 +468,7 @@ function StepItems<M extends PlannerMessage>(
 			const recipe = step.recipe
 			if (!recipe) return null
 			const options = index.get(step.item) ?? []
-			const seconds = stepSeconds(step, speed)
+			const duration = stepDuration(step, speed)
 			return h.li
 				.class(
 					'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-surface-3 px-4 py-3'
@@ -508,14 +511,14 @@ function StepItems<M extends PlannerMessage>(
 											.join(' · ')
 									)
 						),
-					seconds > 0 &&
+					Duration.isPositive(duration) &&
 						h.span
 							.attr(
 								'title',
-								`${formatQty(step.crafts)} × ${recipe.time} at ${speed}% speed`
+								`${formatQty(step.crafts)} × ${Duration.format(recipe.time ?? Duration.zero)} at ${speed}% speed`
 							)
 							.class('text-sm text-ember')
-							.children(`⏱ ${formatDuration(seconds)}`),
+							.children(`⏱ ${Duration.format(duration)}`),
 					options.length > 1
 						? Select(h, {
 								key: `recipe-${step.item}`,

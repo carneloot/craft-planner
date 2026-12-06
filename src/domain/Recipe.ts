@@ -14,8 +14,8 @@ export const Recipe = Schema.Struct({
 	inputs: Schema.Array(Stack),
 	/** Crafters and workshops needed, in the order the game lists them. */
 	stations: Schema.Array(Schema.String),
-	/** Crafting time as the source shows it, such as "4:00". */
-	time: Schema.optionalKey(Schema.String),
+	/** Crafting duration for one batch, encoded as an ISO 8601 duration. */
+	time: Schema.optionalKey(Schema.DurationFromIsoString),
 })
 export type Recipe = Schema.Schema.Type<typeof Recipe>
 

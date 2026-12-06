@@ -1,3 +1,4 @@
+import { Duration, Schema } from 'effect'
 /**
  * Imports every crafting recipe from the Official Enshrouded Wiki's Cargo
  * `Ingredients` table and writes it as game-agnostic `GameData`.
@@ -6,7 +7,7 @@
  */
 import { writeFile } from 'node:fs/promises'
 
-import type { GameData } from '../src/domain/Recipe.ts'
+import { GameData } from '../src/domain/Recipe.ts'
 
 const API = 'https://enshrouded.wiki.gg/api.php'
 const OUTPUT = new URL('../public/games/enshrouded.json', import.meta.url)
@@ -18,7 +19,7 @@ interface Recipe {
 	output: { item: string; qty: number }
 	inputs: { item: string; qty: number }[]
 	stations: string[]
-	time?: string
+	time?: Duration.Duration
 }
 
 type Row = Record<
@@ -67,6 +68,15 @@ const quantity = (value: string | null) => {
 	return Number.isFinite(parsed) && parsed > 0 ? parsed : 1
 }
 
+/** Wiki times use "M:SS" or "H:MM:SS"; other labels mean instant. */
+function craftingTime(time: string): Duration.Duration {
+	return Duration.seconds(
+		/^\d+(:\d{1,2})+$/.test(time)
+			? time.split(':').reduce((total, part) => total * 60 + Number(part), 0)
+			: 0
+	)
+}
+
 function groupRecipes(rows: Row[]): Recipe[] {
 	const recipes = new Map<string, Recipe>()
 	for (const row of rows) {
@@ -83,7 +93,7 @@ function groupRecipes(rows: Row[]): Recipe[] {
 				stations: [row.Crafter, row.Workshop, row.Workshop2]
 					.map(clean)
 					.filter(Boolean),
-				...(time ? { time } : {}),
+				...(time ? { time: craftingTime(time) } : {}),
 			}
 			recipes.set(id, recipe)
 		}
@@ -206,5 +216,8 @@ const data: GameData = {
 	importedAt: new Date().toISOString().slice(0, 10),
 	recipes,
 }
-await writeFile(OUTPUT, `${JSON.stringify(data, null, '\t')}\n`)
+await writeFile(
+	OUTPUT,
+	`${JSON.stringify(Schema.encodeSync(GameData)(data), null, '\t')}\n`
+)
 console.log(`Wrote ${recipes.length} recipes to ${OUTPUT.pathname}`)
