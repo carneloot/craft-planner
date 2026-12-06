@@ -10,6 +10,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { Select } from '../fluid/components/select'
 import { indexFor, planFor } from './plans.ts'
 import { TrackViewport } from './TrackViewport.ts'
 import { Button, formatQty, QtyInput } from './ui.ts'
@@ -461,7 +462,7 @@ export const PlanGraph = Html.component({
 								.children(
 									h.path.attrs({
 										d: 'M0 0L10 5L0 10z',
-										fill: 'var(--color-muted)',
+										fill: 'var(--muted-foreground)',
 									})
 								)
 						),
@@ -488,7 +489,7 @@ export const PlanGraph = Html.component({
 													fill: 'none',
 													stroke: lit
 														? 'var(--color-ember)'
-														: 'var(--color-line)',
+														: 'color-mix(in oklab, var(--foreground) 35%, transparent)',
 													'stroke-width': lit ? '2' : '1.5',
 													'marker-end': 'url(#arrow)',
 												}),
@@ -500,8 +501,8 @@ export const PlanGraph = Html.component({
 															'text-anchor': 'middle',
 															'font-size': '11',
 															fill: lit
-																? 'var(--color-text)'
-																: 'var(--color-muted)',
+																? 'var(--foreground)'
+																: 'var(--muted-foreground)',
 														})
 														.children(formatQty(edge.qty))
 											)
@@ -511,11 +512,11 @@ export const PlanGraph = Html.component({
 									laid.nodes.map(({ node, x, y }) => {
 										const isSelected = node.item === model.selected
 										const stroke = isSelected
-											? 'var(--color-text)'
+											? 'var(--foreground)'
 											: targets.has(node.item)
 												? 'var(--color-ember)'
 												: node.recipe
-													? 'var(--color-line)'
+													? 'color-mix(in oklab, var(--foreground) 35%, transparent)'
 													: 'color-mix(in oklch, var(--color-moss) 50%, transparent)'
 										return (
 											h.g
@@ -569,8 +570,8 @@ export const PlanGraph = Html.component({
 														height: String(HEIGHT),
 														rx: '8',
 														fill: isSelected
-															? 'var(--color-raised)'
-															: 'var(--color-panel)',
+															? 'var(--surface-5)'
+															: 'var(--surface-3)',
 														stroke,
 														'stroke-width': isSelected ? '2' : '1',
 													}),
@@ -579,7 +580,7 @@ export const PlanGraph = Html.component({
 															x: '12',
 															y: '26',
 															'font-size': '13',
-															fill: 'var(--color-text)',
+															fill: 'var(--foreground)',
 														})
 														.children(truncate(node.item, 24)),
 													h.svgText
@@ -589,7 +590,7 @@ export const PlanGraph = Html.component({
 															'text-anchor': 'end',
 															'font-size': '13',
 															'font-weight': '600',
-															fill: 'var(--color-text)',
+															fill: 'var(--foreground)',
 														})
 														.children(formatQty(node.needed)),
 													h.svgText
@@ -598,7 +599,7 @@ export const PlanGraph = Html.component({
 															y: '46',
 															'font-size': '11',
 															fill: node.recipe
-																? 'var(--color-muted)'
+																? 'var(--muted-foreground)'
 																: 'var(--color-moss)',
 														})
 														.children(truncate(subtitle(node), 34))
@@ -610,7 +611,7 @@ export const PlanGraph = Html.component({
 					),
 				h.div
 					.class(
-						'absolute bottom-3 left-3 flex flex-col overflow-hidden rounded-md border border-line bg-panel'
+						'absolute bottom-3 left-3 flex flex-col overflow-hidden rounded-md border border-border bg-surface-3'
 					)
 					.children(
 						ZoomButton(h, '+', 'Zoom in', PlanGraphMessage.ClickedZoomIn()),
@@ -634,7 +635,7 @@ function ZoomButton<M>(h: Html.H<M>, text: string, label: string, message: M) {
 		.attrs({ type: 'button', 'aria-label': label, title: label })
 		.on('click', message)
 		.class(
-			'grid size-8 cursor-pointer place-items-center border-b border-line text-sm text-muted last:border-0 hover:bg-raised hover:text-text'
+			'grid size-8 cursor-pointer place-items-center border-b border-border text-sm text-muted-foreground last:border-0 hover:bg-hover hover:text-foreground'
 		)
 		.children(text)
 }
@@ -660,7 +661,7 @@ function NodePanel<M extends PlanGraphMessage>(
 				: undefined
 		)
 		.class(
-			'absolute top-3 right-3 flex w-72 max-w-[calc(100%-1.5rem)] flex-col gap-3 rounded-lg border border-line bg-panel p-4 shadow-xl'
+			'absolute top-3 right-3 flex w-72 max-w-[calc(100%-1.5rem)] flex-col gap-3 rounded-lg border border-border bg-surface-3 p-4 shadow-xl'
 		)
 		.children(
 			h.div
@@ -669,14 +670,14 @@ function NodePanel<M extends PlanGraphMessage>(
 					h.div.children(
 						h.h3.class('text-sm font-semibold').children(node.item),
 						h.p
-							.class('text-xs text-muted')
+							.class('text-xs text-muted-foreground')
 							.children(`${formatQty(node.needed)} needed · ${subtitle(node)}`)
 					),
 					h.button
 						.attrs({ type: 'button', 'aria-label': 'Close' })
 						.on('click', message(PlanGraphMessage.ClickedClosePanel()))
 						.class(
-							'grid size-7 shrink-0 cursor-pointer place-items-center rounded text-muted hover:bg-raised hover:text-text'
+							'grid size-7 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
 						)
 						.children('✕')
 				),
@@ -686,7 +687,7 @@ function NodePanel<M extends PlanGraphMessage>(
 					.children(`⏱ ${formatDuration(seconds)} at ${speed}% workshop speed`),
 			node.recipe &&
 				h.p
-					.class('text-xs text-muted')
+					.class('text-xs text-muted-foreground')
 					.children(
 						node.recipe.inputs
 							.map(
@@ -695,7 +696,9 @@ function NodePanel<M extends PlanGraphMessage>(
 							.join(' · ')
 					),
 			h.label
-				.class('flex items-center justify-between gap-2 text-xs text-muted')
+				.class(
+					'flex items-center justify-between gap-2 text-xs text-muted-foreground'
+				)
 				.children(
 					'Have',
 					QtyInput(h, {
@@ -709,48 +712,43 @@ function NodePanel<M extends PlanGraphMessage>(
 				),
 			node.recipe &&
 				options.length > 1 &&
-				h.label.class('flex flex-col gap-1 text-xs text-muted').children(
-					'Recipe',
-					h.select
-						.value(node.recipe.id)
-						.on('change', ({ value }) =>
-							message(
-								PlanGraphMessage.PickedRecipe({
-									item: node.item,
-									recipeId: value,
-								})
-							)
-						)
-						.class(
-							'rounded-md border border-line bg-bg px-2 py-1.5 text-sm text-text'
-						)
-						.children(
-							options.map((option) =>
-								h.option.attr('value', option.id).children(recipeLabel(option))
-							)
-						)
-				),
+				h.div
+					.class('flex flex-col gap-1 text-xs text-muted-foreground')
+					.children(
+						'Recipe',
+						Select(h, {
+							key: `recipe-${node.item}`,
+							props: {
+								label: `Recipe for ${node.item}`,
+								value: node.recipe.id,
+								size: 'compact',
+								items: options.map((option) => ({
+									value: option.id,
+									label: recipeLabel(option),
+								})),
+							},
+							onPick: (recipeId) =>
+								message(
+									PlanGraphMessage.PickedRecipe({ item: node.item, recipeId })
+								),
+						})
+					),
 			node.recipe
-				? Button(h)
-						.on(
-							'click',
-							message(
-								PlanGraphMessage.ClickedGatherInstead({ item: node.item })
-							)
-						)
-						.children('Gather instead')
+				? Button(
+						h,
+						'Gather instead',
+						message(PlanGraphMessage.ClickedGatherInstead({ item: node.item }))
+					)
 				: index.has(node.item) &&
-						Button(h)
-							.on(
-								'click',
-								message(PlanGraphMessage.ClickedCraft({ item: node.item }))
-							)
-							.children('Craft instead'),
-			Button(h)
-				.on(
-					'click',
-					message(PlanGraphMessage.ClickedSeeUses({ item: node.item }))
-				)
-				.children('See what it makes')
+						Button(
+							h,
+							'Craft instead',
+							message(PlanGraphMessage.ClickedCraft({ item: node.item }))
+						),
+			Button(
+				h,
+				'See what it makes',
+				message(PlanGraphMessage.ClickedSeeUses({ item: node.item }))
+			)
 		)
 }

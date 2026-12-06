@@ -4,6 +4,7 @@ import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { Select } from '../fluid/components/select'
 import { SectionTitle } from './ui.ts'
 
 const SettingsMessage = UiSchema.TaggedEnum({
@@ -33,16 +34,16 @@ export const SettingsPage = Html.component({
 			h.div.children(
 				h.h2.class('text-lg font-semibold').children('Settings'),
 				h.p
-					.class('text-sm text-muted')
+					.class('text-sm text-muted-foreground')
 					.children(
 						'Match these to your world. They apply to every plan and are saved in this browser.'
 					)
 			),
 			h.section.class('flex flex-col gap-3').children(
 				SectionTitle(h).children('World'),
-				h.label
+				h.div
 					.class(
-						'flex items-center justify-between gap-4 rounded-lg border border-line bg-panel p-4'
+						'flex items-center justify-between gap-4 rounded-lg border border-border bg-surface-3 p-4'
 					)
 					.children(
 						h.span
@@ -53,28 +54,24 @@ export const SettingsPage = Html.component({
 									.children('Workshop Production Speed'),
 								h.span
 									.attr('id', 'production-speed-help')
-									.class('text-xs text-muted')
+									.class('text-xs text-muted-foreground')
 									.children(
 										'How fast workshops such as the Smelter or Kiln craft. 200% halves every craft time.'
 									)
 							),
-						h.select
-							.attrs({
-								'aria-label': 'Workshop Production Speed',
-								'aria-describedby': 'production-speed-help',
-							})
-							.value(String(h.reads.settings.productionSpeed))
-							.on('change', ({ value }) =>
-								SettingsMessage.PickedProductionSpeed({ value })
-							)
-							.class(
-								'rounded-md border border-line bg-bg px-2 py-1 text-base text-text sm:text-sm'
-							)
-							.children(
-								productionSpeeds.map((option) =>
-									h.option.attr('value', String(option)).children(`${option}%`)
-								)
-							)
+						Select(h, {
+							key: 'production-speed',
+							props: {
+								label: 'Workshop Production Speed',
+								value: String(h.reads.settings.productionSpeed),
+								items: productionSpeeds.map((option) => ({
+									value: String(option),
+									label: `${option}%`,
+								})),
+							},
+							onPick: (value) =>
+								SettingsMessage.PickedProductionSpeed({ value }),
+						})
 					)
 			)
 		),

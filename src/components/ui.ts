@@ -1,5 +1,9 @@
 import type { Html } from 'effect/ui/html'
 
+import { Button as FluidButton } from '../fluid/components/button'
+import type { Variant } from '../fluid/components/button/classes'
+import { Input } from '../fluid/components/input'
+
 const numbers = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 
 export const formatQty = (qty: number) => numbers.format(qty)
@@ -8,18 +12,22 @@ export const formatQty = (qty: number) => numbers.format(qty)
 export const parseQty = (value: string) => Math.max(0, Number(value) || 0)
 
 export function SectionTitle<M>(h: Html.H<M>) {
-	return h.h2.class('text-xs font-semibold tracking-wide text-muted uppercase')
+	return h.h2.class(
+		'text-[length:var(--fs-caption)] leading-[var(--lh-caption)] font-medium text-muted-foreground'
+	)
 }
 
-export function Button<M>(h: Html.H<M>) {
-	return h.button
-		.attr('type', 'button')
-		.class(
-			'cursor-pointer rounded-md border border-line px-2 py-1 text-xs text-muted hover:bg-raised hover:text-text focus-visible:outline-2 focus-visible:outline-ember'
-		)
+/** A compact Fluid button with a text label. */
+export function Button<M>(
+	h: Html.H<M>,
+	label: string,
+	onPress: M,
+	variant: Variant = 'tertiary'
+) {
+	return FluidButton(h, { children: label, onPress, variant, size: 'compact' })
 }
 
-/** A number field that shows 0 as empty, so typing replaces it. */
+/** A compact Fluid number field that shows 0 as empty, so typing replaces it. */
 export function QtyInput<M>(
 	h: Html.H<M>,
 	options: {
@@ -28,17 +36,16 @@ export function QtyInput<M>(
 		readonly onInput: (value: string) => M
 	}
 ) {
-	return h.input
-		.attrs({
+	return h.span.class('w-28 shrink-0').children(
+		Input(h, {
+			id: `qty-${options.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
 			type: 'number',
-			min: '0',
-			inputmode: 'numeric',
+			size: 'compact',
+			min: 0,
 			placeholder: '0',
-			'aria-label': options.label,
+			ariaLabel: options.label,
+			value: options.value ? String(options.value) : '',
+			onInput: options.onInput,
 		})
-		.value(options.value ? String(options.value) : '')
-		.on('input', ({ value }) => options.onInput(value))
-		.class(
-			'w-16 rounded-md border border-line bg-bg px-2 py-1 text-right text-base outline-none placeholder:text-muted/60 focus:border-ember sm:text-sm'
-		)
+	)
 }

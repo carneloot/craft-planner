@@ -37,7 +37,7 @@ export function UsesView<M>(
 			h.div.children(
 				h.h2.class('text-lg font-semibold').children(options.item),
 				h.p
-					.class('text-sm text-muted')
+					.class('text-sm text-muted-foreground')
 					.children(
 						direct.length === 0
 							? 'No recipe uses this item.'
@@ -54,7 +54,7 @@ export function UsesView<M>(
 								.reduce((sum, input) => sum + input.qty, 0)
 							return h.li
 								.class(
-									'flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line bg-panel px-4 py-3'
+									'flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border bg-surface-3 px-4 py-3'
 								)
 								.children(
 									h.div
@@ -70,7 +70,7 @@ export function UsesView<M>(
 													ItemLink(recipe.output.item)
 												),
 											h.p
-												.class('text-xs text-muted')
+												.class('text-xs text-muted-foreground')
 												.children(
 													`${stations(recipe)} · `,
 													recipe.inputs
@@ -80,9 +80,7 @@ export function UsesView<M>(
 														.join(' · ')
 												)
 										),
-									Button(h)
-										.on('click', options.onPlan(recipe.output.item))
-										.children('Plan 1')
+									Button(h, 'Plan 1', options.onPlan(recipe.output.item))
 								)
 						})
 					)
@@ -95,7 +93,7 @@ export function UsesView<M>(
 							.class('flex flex-col gap-1')
 							.children(
 								h.p
-									.class('text-xs text-muted')
+									.class('text-xs text-muted-foreground')
 									.children(`${depth + 2} crafts away · ${items.length}`),
 								h.ul
 									.class('flex flex-wrap gap-1.5 text-sm')
@@ -103,7 +101,7 @@ export function UsesView<M>(
 										items.map((item) =>
 											h.li.children(
 												ItemLink(item).class(
-													'rounded-md border border-line bg-panel px-2 py-0.5 hover:border-ember hover:no-underline'
+													'rounded-md border border-border bg-surface-3 px-2 py-0.5 hover:border-ember hover:no-underline'
 												)
 											)
 										)

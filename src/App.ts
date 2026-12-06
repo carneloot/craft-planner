@@ -23,7 +23,7 @@ function NavLink<M>(
 	return h.a
 		.attrs({ href, 'aria-current': current ? 'page' : undefined })
 		.class(
-			'rounded-md px-2 py-1 text-sm text-muted hover:bg-raised hover:text-text aria-[current=page]:bg-raised aria-[current=page]:text-text'
+			'rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-hover hover:text-foreground aria-[current=page]:bg-active aria-[current=page]:text-foreground'
 		)
 		.children(label)
 }
@@ -51,7 +51,7 @@ export const App = Html.component({
 		return h.div.class('flex h-full flex-col').children(
 			h.header
 				.class(
-					'flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-line px-4 py-3'
+					'flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-3'
 				)
 				.children(
 					h.div.class('flex items-center gap-4').children(
@@ -59,7 +59,7 @@ export const App = Html.component({
 							.class('text-base font-semibold')
 							.children(
 								'Craft Planner ',
-								h.span.class('text-muted').children(`· ${name}`)
+								h.span.class('text-muted-foreground').children(`· ${name}`)
 							),
 						h.nav
 							.attr('aria-label', 'Pages')
@@ -80,7 +80,7 @@ export const App = Html.component({
 							)
 					),
 					AsyncResult.isSuccess(game) &&
-						h.p.class('text-xs text-muted').children(
+						h.p.class('text-xs text-muted-foreground').children(
 							`${formatQty(game.value.recipes.length)} recipes from the `,
 							h.a
 								.attrs({
@@ -88,7 +88,7 @@ export const App = Html.component({
 									target: '_blank',
 									rel: 'noreferrer',
 								})
-								.class('underline hover:text-text')
+								.class('underline hover:text-foreground')
 								.children(game.value.source.name),
 							` (${game.value.source.license}), ${game.value.importedAt}`
 						)

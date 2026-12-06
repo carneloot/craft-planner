@@ -9,6 +9,8 @@ import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { Select } from '../fluid/components/select'
+import { Tabs } from '../fluid/components/tabs'
 import { AppRoute } from '../routes.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { PlanGraph } from './PlanGraph.ts'
@@ -146,7 +148,9 @@ export const Planner = Html.component({
 	view: (h, model) =>
 		AsyncResult.match(h.queries.game, {
 			onInitial: () =>
-				h.p.class('p-6 text-sm text-muted').children('Loading recipes…'),
+				h.p
+					.class('p-6 text-sm text-muted-foreground')
+					.children('Loading recipes…'),
 			onFailure: () =>
 				h.p
 					.attr('role', 'alert')
@@ -162,7 +166,7 @@ export const Planner = Html.component({
 				return h.div.class('flex min-h-0 flex-1 flex-col lg:flex-row').children(
 					h.aside
 						.class(
-							'flex shrink-0 flex-col gap-6 overflow-y-auto border-line p-4 lg:w-[360px] lg:border-r'
+							'flex shrink-0 flex-col gap-6 overflow-y-auto border-border p-4 lg:w-[360px] lg:border-r'
 						)
 						.children(
 							h.section.class('flex flex-col gap-3').children(
@@ -181,7 +185,7 @@ export const Planner = Html.component({
 								}),
 								saved.targets.length === 0
 									? h.p
-											.class('text-sm text-muted')
+											.class('text-sm text-muted-foreground')
 											.children(
 												'Add what you want to make. The plan shows every intermediate craft and the base resources to gather.'
 											)
@@ -189,7 +193,7 @@ export const Planner = Html.component({
 											saved.targets.map((target) =>
 												h.li
 													.class(
-														'flex items-center gap-2 rounded-md bg-panel py-1 pr-1 pl-3'
+														'flex items-center gap-2 rounded-md bg-surface-3 py-1 pr-1 pl-3'
 													)
 													.children(
 														h.span
@@ -216,7 +220,7 @@ export const Planner = Html.component({
 																})
 															)
 															.class(
-																'grid size-8 cursor-pointer place-items-center rounded text-muted hover:bg-raised hover:text-text'
+																'grid size-8 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
 															)
 															.children('✕')
 													)
@@ -229,13 +233,15 @@ export const Planner = Html.component({
 										.class('flex items-baseline justify-between')
 										.children(
 											SectionTitle(h).children('Gather'),
-											h.span.class('text-xs text-muted').children('Have')
+											h.span
+												.class('text-xs text-muted-foreground')
+												.children('Have')
 										),
 									h.ul.class('flex flex-col').children(
 										plan.raw.map((stack) =>
 											h.li
 												.class(
-													'flex items-center gap-2 border-b border-line/60 py-1.5 last:border-0'
+													'flex items-center gap-2 border-b border-border py-1.5 last:border-0'
 												)
 												.children(
 													h.span
@@ -247,15 +253,12 @@ export const Planner = Html.component({
 														.class('min-w-0 flex-1 truncate text-sm')
 														.children(stack.item),
 													index.has(stack.item) &&
-														Button(h)
-															.class('border-transparent')
-															.on(
-																'click',
-																PlannerMessage.ClickedCraft({
-																	item: stack.item,
-																})
-															)
-															.children('Craft'),
+														Button(
+															h,
+															'Craft',
+															PlannerMessage.ClickedCraft({ item: stack.item }),
+															'ghost'
+														),
 													QtyInput(h, {
 														label: `${stack.item} owned`,
 														value: saved.inventory[stack.item] ?? 0,
@@ -271,36 +274,26 @@ export const Planner = Html.component({
 								)
 						),
 					h.main.class('flex min-h-[70vh] flex-1 flex-col lg:min-h-0').children(
-						h.div
-							.attr('role', 'tablist')
-							.class('flex gap-1 border-b border-line px-4 pt-2')
-							.children(
-								(['graph', 'steps', 'uses'] as const).map((tab) =>
-									h.button
-										.attrs({
-											type: 'button',
-											role: 'tab',
-											'aria-selected': model.tab === tab ? 'true' : 'false',
-										})
-										.on('click', PlannerMessage.ClickedTab({ tab }))
-										.class(
-											'-mb-px cursor-pointer border-b-2 px-3 py-2 text-sm',
-											model.tab === tab
-												? 'border-ember text-text'
-												: 'border-transparent text-muted hover:text-text'
-										)
-										.children(
-											tab === 'graph'
-												? 'Graph'
-												: tab === 'steps'
-													? `Steps (${steps.length})`
-													: 'Uses'
-										)
-								)
-							),
+						h.div.class('border-b border-border px-4 py-2').children(
+							Tabs(h, {
+								key: 'planner-tabs',
+								label: 'Plan views',
+								size: 'compact',
+								value: model.tab,
+								items: [
+									{ value: 'graph', label: 'Graph' },
+									{ value: 'steps', label: `Steps (${steps.length})` },
+									{ value: 'uses', label: 'Uses' },
+								],
+								onSelect: (value) =>
+									PlannerMessage.ClickedTab({
+										tab: Schema.decodeUnknownSync(Tab)(value),
+									}),
+							})
+						),
 						model.tab === 'uses'
 							? h.div.class('flex min-h-0 flex-1 flex-col').children(
-									h.div.class('border-b border-line p-4').children(
+									h.div.class('border-b border-border p-4').children(
 										ItemPicker(h, {
 											key: 'uses',
 											props: {
@@ -316,7 +309,7 @@ export const Planner = Html.component({
 									),
 									model.usesItem === null
 										? h.p
-												.class('m-auto p-6 text-sm text-muted')
+												.class('m-auto p-6 text-sm text-muted-foreground')
 												.children(
 													'Pick an item, such as an ore or a material, to see every recipe that uses it and everything it leads to.'
 												)
@@ -331,7 +324,7 @@ export const Planner = Html.component({
 								)
 							: saved.targets.length === 0
 								? h.p
-										.class('m-auto p-6 text-sm text-muted')
+										.class('m-auto p-6 text-sm text-muted-foreground')
 										.children('Nothing planned yet.')
 								: model.tab === 'graph'
 									? PlanGraph(h, {
@@ -378,14 +371,14 @@ function StepList<M extends PlannerMessage>(
 		.class('flex min-h-0 flex-1 flex-col')
 		.children(
 			h.p
-				.class('border-b border-line px-4 py-2 text-sm text-muted')
+				.class('border-b border-border px-4 py-2 text-sm text-muted-foreground')
 				.children(
 					'Workshop time ',
-					h.b.class('text-text').children(formatDuration(total)),
+					h.b.class('text-foreground').children(formatDuration(total)),
 					' at ',
 					h.a
 						.attr('href', AppRoute.Settings.href())
-						.class('underline hover:text-text')
+						.class('underline hover:text-foreground')
 						.children(`${speed}% Workshop Production Speed`),
 					', if every timed step runs one after another'
 				),
@@ -408,16 +401,18 @@ function StepItems<M extends PlannerMessage>(
 			const seconds = stepSeconds(step, speed)
 			return h.li
 				.class(
-					'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-line bg-panel px-4 py-3'
+					'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-surface-3 px-4 py-3'
 				)
 				.children(
-					h.span.class('w-6 text-sm text-muted').children(`${position + 1}.`),
+					h.span
+						.class('w-6 text-sm text-muted-foreground')
+						.children(`${position + 1}.`),
 					h.div
 						.class('min-w-48 flex-1')
 						.children(
 							step.crafts === 0
 								? h.p
-										.class('text-sm text-muted')
+										.class('text-sm text-muted-foreground')
 										.children(`${step.item}: covered by inventory`)
 								: h.p
 										.class('text-sm')
@@ -426,7 +421,7 @@ function StepItems<M extends PlannerMessage>(
 											h.b(`${formatQty(step.crafts)}×`),
 											` ${step.item}`,
 											h.span
-												.class('text-muted')
+												.class('text-muted-foreground')
 												.children(
 													` → ${formatQty(step.crafts * recipe.output.qty)}`,
 													step.surplus > 0
@@ -436,7 +431,7 @@ function StepItems<M extends PlannerMessage>(
 										),
 							step.crafts > 0 &&
 								h.p
-									.class('text-xs text-muted')
+									.class('text-xs text-muted-foreground')
 									.children(
 										recipe.inputs
 											.map(
@@ -455,43 +450,42 @@ function StepItems<M extends PlannerMessage>(
 							.class('text-sm text-ember')
 							.children(`⏱ ${formatDuration(seconds)}`),
 					options.length > 1
-						? h.select
-								.attr('aria-label', `Recipe for ${step.item}`)
-								.value(recipe.id)
-								.on(
-									'change',
-									({ value }) =>
-										PlannerMessage.PickedRecipe({
-											item: step.item,
-											recipeId: value,
-										}) as M
-								)
-								.class(
-									'rounded-md border border-line bg-bg px-2 py-1.5 text-sm'
-								)
-								.children(
-									options.map((option) =>
-										h.option
-											.attr('value', option.id)
-											.children(recipeLabel(option))
-									)
-								)
-						: h.span.class('text-sm text-muted').children(recipeLabel(recipe)),
-					h.label.class('flex items-center gap-2 text-xs text-muted').children(
-						'Have',
-						QtyInput(h, {
-							label: `${step.item} owned`,
-							value: saved.inventory[step.item] ?? 0,
-							onInput: (value) =>
-								PlannerMessage.UpdatedOwned({ item: step.item, value }) as M,
-						})
-					),
-					Button(h)
-						.on(
-							'click',
-							PlannerMessage.ClickedGatherInstead({ item: step.item }) as M
-						)
-						.children('Gather instead')
+						? Select(h, {
+								key: `recipe-${step.item}`,
+								props: {
+									label: `Recipe for ${step.item}`,
+									value: recipe.id,
+									size: 'compact',
+									items: options.map((option) => ({
+										value: option.id,
+										label: recipeLabel(option),
+									})),
+								},
+								onPick: (recipeId) =>
+									PlannerMessage.PickedRecipe({
+										item: step.item,
+										recipeId,
+									}) as M,
+							})
+						: h.span
+								.class('text-sm text-muted-foreground')
+								.children(recipeLabel(recipe)),
+					h.label
+						.class('flex items-center gap-2 text-xs text-muted-foreground')
+						.children(
+							'Have',
+							QtyInput(h, {
+								label: `${step.item} owned`,
+								value: saved.inventory[step.item] ?? 0,
+								onInput: (value) =>
+									PlannerMessage.UpdatedOwned({ item: step.item, value }) as M,
+							})
+						),
+					Button(
+						h,
+						'Gather instead',
+						PlannerMessage.ClickedGatherInstead({ item: step.item }) as M
+					)
 				)
 		})
 	)

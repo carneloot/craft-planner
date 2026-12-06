@@ -23,6 +23,7 @@
 		"node_modules/**",
 		"dist/**",
 		".amp/**",
+		"src/fluid/**",
 		"**/*.lock",
 		".env*",
 		"AGENTS.md"
