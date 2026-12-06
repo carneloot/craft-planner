@@ -1,12 +1,15 @@
 import type { PlanNode, RecipeIndex } from '#domain/plan'
 import type { Recipe } from '#domain/Recipe'
+import { formatDuration, stepSeconds } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
+import { Settings } from '#state/Settings'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { AppRoute } from '../routes.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { PlanGraph } from './PlanGraph.ts'
 import { indexFor, planFor } from './plans.ts'
@@ -112,6 +115,7 @@ export const Planner = Html.component({
 	message: PlannerMessage,
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
+		settings: { provider: Settings, select: (_model, props) => props.gameId },
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
@@ -348,7 +352,13 @@ export const Planner = Html.component({
 													PlannerMessage.RequestedUsesInGraph({ item }),
 											},
 										})
-									: StepList(h, steps.toReversed(), index, saved)
+									: StepList(
+											h,
+											steps.toReversed(),
+											index,
+											saved,
+											h.reads.settings.productionSpeed
+										)
 					)
 				)
 			},
@@ -360,13 +370,42 @@ function StepList<M extends PlannerMessage>(
 	h: Html.H<M>,
 	steps: ReadonlyArray<PlanNode>,
 	index: RecipeIndex,
-	saved: SavedPlan
+	saved: SavedPlan,
+	speed: number
+) {
+	const total = steps.reduce((sum, step) => sum + stepSeconds(step, speed), 0)
+	return h.div
+		.class('flex min-h-0 flex-1 flex-col')
+		.children(
+			h.p
+				.class('border-b border-line px-4 py-2 text-sm text-muted')
+				.children(
+					'Workshop time ',
+					h.b.class('text-text').children(formatDuration(total)),
+					' at ',
+					h.a
+						.attr('href', AppRoute.Settings.href())
+						.class('underline hover:text-text')
+						.children(`${speed}% Workshop Production Speed`),
+					', if every timed step runs one after another'
+				),
+			StepItems(h, steps, index, saved, speed)
+		)
+}
+
+function StepItems<M extends PlannerMessage>(
+	h: Html.H<M>,
+	steps: ReadonlyArray<PlanNode>,
+	index: RecipeIndex,
+	saved: SavedPlan,
+	speed: number
 ) {
 	return h.ol.class('flex flex-col gap-2 overflow-y-auto p-4').children(
 		steps.map((step, position) => {
 			const recipe = step.recipe
 			if (!recipe) return null
 			const options = index.get(step.item) ?? []
+			const seconds = stepSeconds(step, speed)
 			return h.li
 				.class(
 					'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-line bg-panel px-4 py-3'
@@ -407,6 +446,14 @@ function StepList<M extends PlannerMessage>(
 											.join(' · ')
 									)
 						),
+					seconds > 0 &&
+						h.span
+							.attr(
+								'title',
+								`${formatQty(step.crafts)} × ${recipe.time} at ${speed}% speed`
+							)
+							.class('text-sm text-ember')
+							.children(`⏱ ${formatDuration(seconds)}`),
 					options.length > 1
 						? h.select
 								.attr('aria-label', `Recipe for ${step.item}`)

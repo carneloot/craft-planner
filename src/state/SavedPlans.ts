@@ -23,7 +23,7 @@ const emptyPlan: SavedPlan = {
 	inventory: {},
 }
 
-const browserStorage = Atom.runtime(
+export const browserStorage = Atom.runtime(
 	KeyValueStore.layerStorage(() => localStorage)
 )
 

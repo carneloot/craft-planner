@@ -1,7 +1,9 @@
 import type { Plan, PlanNode, RecipeIndex } from '#domain/plan'
 import type { GameData, Recipe } from '#domain/Recipe'
+import { formatDuration, stepSeconds } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
+import { Settings } from '#state/Settings'
 import { Graph, layout } from '@dagrejs/dagre'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -232,6 +234,7 @@ export const PlanGraph = Html.component({
 	events: PlanGraphEvents,
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
+		settings: { provider: Settings, select: (_model, props) => props.gameId },
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
@@ -614,7 +617,14 @@ export const PlanGraph = Html.component({
 						ZoomButton(h, '−', 'Zoom out', PlanGraphMessage.ClickedZoomOut()),
 						ZoomButton(h, '⤢', 'Fit to view', PlanGraphMessage.ClickedFit())
 					),
-				selected && NodePanel(h, selected, index, h.reads.saved)
+				selected &&
+					NodePanel(
+						h,
+						selected,
+						index,
+						h.reads.saved,
+						h.reads.settings.productionSpeed
+					)
 			)
 	},
 })
@@ -636,8 +646,10 @@ function NodePanel<M extends PlanGraphMessage>(
 	h: Html.H<M>,
 	node: PlanNode,
 	index: RecipeIndex,
-	saved: SavedPlan
+	saved: SavedPlan,
+	speed: number
 ) {
+	const seconds = stepSeconds(node, speed)
 	const options = index.get(node.item) ?? []
 	const message = (value: PlanGraphMessage) => value as M
 	return h.div
@@ -668,6 +680,10 @@ function NodePanel<M extends PlanGraphMessage>(
 						)
 						.children('✕')
 				),
+			seconds > 0 &&
+				h.p
+					.class('text-xs text-ember')
+					.children(`⏱ ${formatDuration(seconds)} at ${speed}% workshop speed`),
 			node.recipe &&
 				h.p
 					.class('text-xs text-muted')
