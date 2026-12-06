@@ -39,8 +39,8 @@ jobs:
         uses: 1password/load-secrets-action@v5
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: op://Secrets/craft-planner-github/CLOUDFLARE_ACCOUNT_ID
-          CLOUDFLARE_API_TOKEN: op://Secrets/craft-planner-github/CLOUDFLARE_API_TOKEN
+          CLOUDFLARE_ACCOUNT_ID: op://Secrets/craft-planner/CLOUDFLARE_ACCOUNT_ID
+          CLOUDFLARE_API_TOKEN: op://Secrets/craft-planner/CLOUDFLARE_API_TOKEN
 
       - name: Deploy
         env:

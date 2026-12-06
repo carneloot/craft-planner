@@ -33,10 +33,10 @@ Built with [Effect UI](https://effect.website) (`effect/ui`) and deployed to Clo
 Pushes to `main` deploy through Alchemy in GitHub Actions after lint, tests, and the build pass. The `production` environment needs the `OP_SERVICE_ACCOUNT_TOKEN` secret for a 1Password service account with access to:
 
 - Vault: `Secrets`
-- Item: `craft-planner-github`
+- Item: `craft-planner`
 - Fields: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
 
-The site deploys as the `craft-planner` Worker on `workers.dev`. Add `domain` to the `Website` in `alchemy.run.ts` to serve it on your own domain.
+The site deploys as the `craft-planner` Worker at [craft.carneloot.com](https://craft.carneloot.com). The Cloudflare token needs Workers Routes and DNS edit access on the `carneloot.com` zone.
 
 ## Data
 

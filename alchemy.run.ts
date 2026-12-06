@@ -11,6 +11,8 @@ export default Alchemy.Stack(
 	Effect.gen(function* () {
 		const site = yield* Cloudflare.Website.EffectUI('Website', {
 			name: 'craft-planner',
+			domain: 'craft.carneloot.com',
+			workersDev: false,
 		})
 		return { url: site.url }
 	})
