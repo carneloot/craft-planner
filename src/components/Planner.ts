@@ -11,6 +11,9 @@ import { ItemPicker } from './ItemPicker.ts'
 import { PlanGraph } from './PlanGraph.ts'
 import { indexFor, planFor } from './plans.ts'
 import { Button, formatQty, parseQty, QtyInput, SectionTitle } from './ui.ts'
+import { UsesView } from './UsesView.ts'
+
+const Tab = Schema.Literals(['graph', 'steps', 'uses'])
 
 const PlannerMessage = UiSchema.TaggedEnum({
 	PickedCraftItem: { item: Schema.String, qty: Schema.Number },
@@ -20,48 +23,77 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	ClickedGatherInstead: { item: Schema.String },
 	ClickedCraft: { item: Schema.String },
 	PickedRecipe: { item: Schema.String, recipeId: Schema.String },
-	ClickedTab: { tab: Schema.Literals(['graph', 'steps']) },
+	ClickedTab: { tab: Tab },
+	PickedUsesItem: { item: Schema.String },
+	ClickedUsesItem: { item: Schema.String },
+	ClickedPlanFromUses: { item: Schema.String },
+	RequestedUsesInGraph: { item: Schema.String },
+})
+
+type SavedPlanMessage = Exclude<
+	PlannerMessage,
+	{
+		_tag:
+			| 'ClickedTab'
+			| 'PickedUsesItem'
+			| 'ClickedUsesItem'
+			| 'RequestedUsesInGraph'
+			| 'ClickedPlanFromUses'
+	}
+>
+
+const addTarget = (saved: SavedPlan, item: string, qty: number): SavedPlan => ({
+	...saved,
+	targets: saved.targets.some((target) => target.item === item)
+		? saved.targets.map((target) =>
+				target.item === item ? { item, qty: target.qty + qty } : target
+			)
+		: [...saved.targets, { item, qty }],
 })
 
 /** Applies a change to the saved plan and returns the new value. */
-function change(saved: SavedPlan, message: PlannerMessage): SavedPlan {
-	return PlannerMessage.match(message, {
-		ClickedTab: () => saved,
-		PickedCraftItem: ({ item, qty }) => ({
-			...saved,
-			targets: saved.targets.some((target) => target.item === item)
-				? saved.targets.map((target) =>
-						target.item === item ? { item, qty: target.qty + qty } : target
-					)
-				: [...saved.targets, { item, qty }],
-		}),
-		UpdatedTargetQty: ({ item, value }) => ({
-			...saved,
-			targets: saved.targets.map((target) =>
-				target.item === item ? { item, qty: parseQty(value) } : target
-			),
-		}),
-		ClickedRemoveTarget: ({ item }) => ({
-			...saved,
-			targets: saved.targets.filter((target) => target.item !== item),
-		}),
-		UpdatedOwned: ({ item, value }) => ({
-			...saved,
-			inventory: { ...saved.inventory, [item]: parseQty(value) },
-		}),
-		ClickedGatherInstead: ({ item }) => ({
-			...saved,
-			gather: [...saved.gather, item],
-		}),
-		ClickedCraft: ({ item }) => ({
-			...saved,
-			gather: saved.gather.filter((entry) => entry !== item),
-		}),
-		PickedRecipe: ({ item, recipeId }) => ({
-			...saved,
-			recipeChoice: { ...saved.recipeChoice, [item]: recipeId },
-		}),
-	})
+function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
+	switch (message._tag) {
+		case 'PickedCraftItem':
+			return addTarget(saved, message.item, message.qty)
+		case 'UpdatedTargetQty':
+			return {
+				...saved,
+				targets: saved.targets.map((target) =>
+					target.item === message.item
+						? { item: message.item, qty: parseQty(message.value) }
+						: target
+				),
+			}
+		case 'ClickedRemoveTarget':
+			return {
+				...saved,
+				targets: saved.targets.filter((target) => target.item !== message.item),
+			}
+		case 'UpdatedOwned':
+			return {
+				...saved,
+				inventory: {
+					...saved.inventory,
+					[message.item]: parseQty(message.value),
+				},
+			}
+		case 'ClickedGatherInstead':
+			return { ...saved, gather: [...saved.gather, message.item] }
+		case 'ClickedCraft':
+			return {
+				...saved,
+				gather: saved.gather.filter((entry) => entry !== message.item),
+			}
+		case 'PickedRecipe':
+			return {
+				...saved,
+				recipeChoice: {
+					...saved.recipeChoice,
+					[message.item]: message.recipeId,
+				},
+			}
+	}
 }
 type PlannerMessage = typeof PlannerMessage.Type
 
@@ -72,7 +104,11 @@ const recipeLabel = (recipe: Recipe) =>
 export const Planner = Html.component({
 	name: 'Planner',
 	props: Schema.Struct({ gameId: Schema.String }),
-	model: Schema.Struct({ tab: Schema.Literals(['graph', 'steps']) }),
+	model: Schema.Struct({
+		tab: Tab,
+		/** The item whose uses the Uses tab shows. */
+		usesItem: Schema.NullOr(Schema.String),
+	}),
 	message: PlannerMessage,
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
@@ -81,11 +117,28 @@ export const Planner = Html.component({
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
 	},
 }).make({
-	init: () => ({ tab: 'graph' as const }),
-	update: ($, message) =>
-		message._tag === 'ClickedTab'
-			? $.evolve({ tab: message.tab })
-			: $.run(SavedPlans.set($.props.gameId, change($.reads.saved, message))),
+	init: () => ({ tab: 'graph' as const, usesItem: null }),
+	update: ($, message) => {
+		switch (message._tag) {
+			case 'ClickedTab':
+				return $.evolve({ tab: message.tab })
+			case 'PickedUsesItem':
+			case 'ClickedUsesItem':
+			case 'RequestedUsesInGraph':
+				return $.evolve({ tab: 'uses', usesItem: message.item })
+			case 'ClickedPlanFromUses':
+				return $.run(
+					SavedPlans.set(
+						$.props.gameId,
+						addTarget($.reads.saved, message.item, 1)
+					)
+				)
+			default:
+				return $.run(
+					SavedPlans.set($.props.gameId, change($.reads.saved, message))
+				)
+		}
+	},
 	view: (h, model) =>
 		AsyncResult.match(h.queries.game, {
 			onInitial: () =>
@@ -111,7 +164,12 @@ export const Planner = Html.component({
 							h.section.class('flex flex-col gap-3').children(
 								SectionTitle(h).children('Craft'),
 								ItemPicker(h, {
-									props: { gameId: h.props.gameId },
+									key: 'craft',
+									props: {
+										gameId: h.props.gameId,
+										scope: 'craftable',
+										label: 'Search an item to craft',
+									},
 									onEmit: {
 										Picked: ({ item, qty }) =>
 											PlannerMessage.PickedCraftItem({ item, qty }),
@@ -213,7 +271,7 @@ export const Planner = Html.component({
 							.attr('role', 'tablist')
 							.class('flex gap-1 border-b border-line px-4 pt-2')
 							.children(
-								(['graph', 'steps'] as const).map((tab) =>
+								(['graph', 'steps', 'uses'] as const).map((tab) =>
 									h.button
 										.attrs({
 											type: 'button',
@@ -228,32 +286,69 @@ export const Planner = Html.component({
 												: 'border-transparent text-muted hover:text-text'
 										)
 										.children(
-											tab === 'graph' ? 'Graph' : `Steps (${steps.length})`
+											tab === 'graph'
+												? 'Graph'
+												: tab === 'steps'
+													? `Steps (${steps.length})`
+													: 'Uses'
 										)
 								)
 							),
-						saved.targets.length === 0
-							? h.p
-									.class('m-auto p-6 text-sm text-muted')
-									.children('Nothing planned yet.')
-							: model.tab === 'graph'
-								? PlanGraph(h, {
-										props: {
-											gameId: h.props.gameId,
-											targets: saved.targets.map((target) => target.item),
-										},
-										onEmit: {
-											RequestedOwned: ({ item, value }) =>
-												PlannerMessage.UpdatedOwned({ item, value }),
-											RequestedGatherInstead: ({ item }) =>
-												PlannerMessage.ClickedGatherInstead({ item }),
-											RequestedCraft: ({ item }) =>
-												PlannerMessage.ClickedCraft({ item }),
-											RequestedRecipe: ({ item, recipeId }) =>
-												PlannerMessage.PickedRecipe({ item, recipeId }),
-										},
-									})
-								: StepList(h, steps.toReversed(), index, saved)
+						model.tab === 'uses'
+							? h.div.class('flex min-h-0 flex-1 flex-col').children(
+									h.div.class('border-b border-line p-4').children(
+										ItemPicker(h, {
+											key: 'uses',
+											props: {
+												gameId: h.props.gameId,
+												scope: 'all',
+												label: 'Search any item to see what it makes',
+											},
+											onEmit: {
+												Picked: ({ item }) =>
+													PlannerMessage.PickedUsesItem({ item }),
+											},
+										})
+									),
+									model.usesItem === null
+										? h.p
+												.class('m-auto p-6 text-sm text-muted')
+												.children(
+													'Pick an item, such as an ore or a material, to see every recipe that uses it and everything it leads to.'
+												)
+										: UsesView(h, {
+												game,
+												item: model.usesItem,
+												onShowUses: (item) =>
+													PlannerMessage.ClickedUsesItem({ item }),
+												onPlan: (item) =>
+													PlannerMessage.ClickedPlanFromUses({ item }),
+											})
+								)
+							: saved.targets.length === 0
+								? h.p
+										.class('m-auto p-6 text-sm text-muted')
+										.children('Nothing planned yet.')
+								: model.tab === 'graph'
+									? PlanGraph(h, {
+											props: {
+												gameId: h.props.gameId,
+												targets: saved.targets.map((target) => target.item),
+											},
+											onEmit: {
+												RequestedOwned: ({ item, value }) =>
+													PlannerMessage.UpdatedOwned({ item, value }),
+												RequestedGatherInstead: ({ item }) =>
+													PlannerMessage.ClickedGatherInstead({ item }),
+												RequestedCraft: ({ item }) =>
+													PlannerMessage.ClickedCraft({ item }),
+												RequestedRecipe: ({ item, recipeId }) =>
+													PlannerMessage.PickedRecipe({ item, recipeId }),
+												RequestedUses: ({ item }) =>
+													PlannerMessage.RequestedUsesInGraph({ item }),
+											},
+										})
+									: StepList(h, steps.toReversed(), index, saved)
 					)
 				)
 			},

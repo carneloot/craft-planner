@@ -182,6 +182,7 @@ const PlanGraphMessage = UiSchema.TaggedEnum({
 	ClickedGatherInstead: { item: Schema.String },
 	ClickedCraft: { item: Schema.String },
 	PickedRecipe: { item: Schema.String, recipeId: Schema.String },
+	ClickedSeeUses: { item: Schema.String },
 })
 
 /** Edits made in a node's panel, for the planner to save. */
@@ -190,6 +191,7 @@ export const PlanGraphEvents = UiSchema.TaggedEnum({
 	RequestedGatherInstead: { item: Schema.String },
 	RequestedCraft: { item: Schema.String },
 	RequestedRecipe: { item: Schema.String, recipeId: Schema.String },
+	RequestedUses: { item: Schema.String },
 })
 
 function layoutOf(
@@ -360,6 +362,8 @@ export const PlanGraph = Html.component({
 				$.emit(PlanGraphEvents.RequestedCraft({ item })),
 			PickedRecipe: ({ item, recipeId }) =>
 				$.emit(PlanGraphEvents.RequestedRecipe({ item, recipeId })),
+			ClickedSeeUses: ({ item }) =>
+				$.emit(PlanGraphEvents.RequestedUses({ item })),
 		})
 	},
 	view: (h, model) => {
@@ -725,6 +729,12 @@ function NodePanel<M extends PlanGraphMessage>(
 								'click',
 								message(PlanGraphMessage.ClickedCraft({ item: node.item }))
 							)
-							.children('Craft instead')
+							.children('Craft instead'),
+			Button(h)
+				.on(
+					'click',
+					message(PlanGraphMessage.ClickedSeeUses({ item: node.item }))
+				)
+				.children('See what it makes')
 		)
 }

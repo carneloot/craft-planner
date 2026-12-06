@@ -1,0 +1,115 @@
+import type { GameData, Recipe } from '#domain/Recipe'
+import { usesOf } from '#domain/uses'
+import type { Html } from 'effect/ui/html'
+
+import { usesIndexFor } from './plans.ts'
+import { Button, formatQty, SectionTitle } from './ui.ts'
+
+const stations = (recipe: Recipe) => recipe.stations.join(' + ') || 'By hand'
+
+/**
+ * What can be made from `item`: the recipes that take it, then the items
+ * those lead to, nearest first. Clicking an item shows its own uses.
+ */
+export function UsesView<M>(
+	h: Html.H<M>,
+	options: {
+		readonly game: GameData
+		readonly item: string
+		readonly onShowUses: (item: string) => M
+		readonly onPlan: (item: string) => M
+	}
+) {
+	const { direct, further } = usesOf(usesIndexFor(options.game), options.item)
+	const total =
+		new Set(direct.map((recipe) => recipe.output.item)).size +
+		further.reduce((sum, items) => sum + items.length, 0)
+	const ItemLink = (item: string) =>
+		h.button
+			.attrs({ type: 'button', title: `Show what ${item} is used for` })
+			.on('click', options.onShowUses(item))
+			.class('cursor-pointer text-left hover:text-ember hover:underline')
+			.children(item)
+
+	return h.div
+		.class('flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4')
+		.children(
+			h.div.children(
+				h.h2.class('text-lg font-semibold').children(options.item),
+				h.p
+					.class('text-sm text-muted')
+					.children(
+						direct.length === 0
+							? 'No recipe uses this item.'
+							: `Used in ${direct.length} ${direct.length === 1 ? 'recipe' : 'recipes'}, leading to ${total} ${total === 1 ? 'item' : 'items'}.`
+					)
+			),
+			direct.length > 0 &&
+				h.section.class('flex flex-col gap-2').children(
+					SectionTitle(h).children('Used directly in'),
+					h.ul.class('flex flex-col gap-2').children(
+						direct.map((recipe) => {
+							const uses = recipe.inputs
+								.filter((input) => input.item === options.item)
+								.reduce((sum, input) => sum + input.qty, 0)
+							return h.li
+								.class(
+									'flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-line bg-panel px-4 py-3'
+								)
+								.children(
+									h.div
+										.class('min-w-48 flex-1')
+										.children(
+											h.p
+												.class('text-sm')
+												.children(
+													h.span
+														.class('font-semibold text-ember')
+														.children(formatQty(uses)),
+													` ${options.item} → ${formatQty(recipe.output.qty)} `,
+													ItemLink(recipe.output.item)
+												),
+											h.p
+												.class('text-xs text-muted')
+												.children(
+													`${stations(recipe)} · `,
+													recipe.inputs
+														.map(
+															(input) => `${formatQty(input.qty)} ${input.item}`
+														)
+														.join(' · ')
+												)
+										),
+									Button(h)
+										.on('click', options.onPlan(recipe.output.item))
+										.children('Plan 1')
+								)
+						})
+					)
+				),
+			further.length > 0 &&
+				h.section.class('flex flex-col gap-3').children(
+					SectionTitle(h).children('Leads to'),
+					further.map((items, depth) =>
+						h.div
+							.class('flex flex-col gap-1')
+							.children(
+								h.p
+									.class('text-xs text-muted')
+									.children(`${depth + 2} crafts away · ${items.length}`),
+								h.ul
+									.class('flex flex-wrap gap-1.5 text-sm')
+									.children(
+										items.map((item) =>
+											h.li.children(
+												ItemLink(item).class(
+													'rounded-md border border-line bg-panel px-2 py-0.5 hover:border-ember hover:no-underline'
+												)
+											)
+										)
+									)
+							)
+					)
+				)
+		)
+}

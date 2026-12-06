@@ -7,28 +7,34 @@ import { Html } from 'effect/ui/html'
 
 const MAX_MATCHES = 8
 
-const craftableItems = new WeakMap<GameData, ReadonlyArray<string>>()
+const Scope = Schema.Literals(['craftable', 'all'])
+type Scope = typeof Scope.Type
 
-/** Items with a recipe, sorted by name. */
-function craftable(game: GameData) {
-	let items = craftableItems.get(game)
-	if (!items) {
-		items = [
-			...new Set(game.recipes.map((recipe) => recipe.output.item)),
-		].sort()
-		craftableItems.set(game, items)
+const itemLists = new WeakMap<GameData, Record<Scope, ReadonlyArray<string>>>()
+
+/** Items with a recipe, or every item any recipe makes or takes, by name. */
+function itemsOf(game: GameData, scope: Scope) {
+	let lists = itemLists.get(game)
+	if (!lists) {
+		const craftable = new Set(game.recipes.map((recipe) => recipe.output.item))
+		const all = new Set(craftable)
+		for (const recipe of game.recipes)
+			for (const input of recipe.inputs) all.add(input.item)
+		lists = { craftable: [...craftable].sort(), all: [...all].sort() }
+		itemLists.set(game, lists)
 	}
-	return items
+	return lists[scope]
 }
 
 /** Prefix matches first, then shorter names. */
 function matchesFor(
 	game: AsyncResult.AsyncResult<GameData, unknown>,
+	scope: Scope,
 	query: string
 ): ReadonlyArray<string> {
 	const needle = query.trim().toLowerCase()
 	if (!needle || !AsyncResult.isSuccess(game)) return []
-	return craftable(game.value)
+	return itemsOf(game.value, scope)
 		.filter((item) => item.toLowerCase().includes(needle))
 		.sort(
 			(a, b) =>
@@ -52,10 +58,17 @@ export const ItemPickerEvents = UiSchema.TaggedEnum({
 
 const empty = { query: '', qty: 1, active: 0 }
 
-/** Searches a game's craftable items and reports the one picked. */
+/**
+ * Searches a game's items and reports the one picked. `craftable` lists
+ * items with a recipe and asks how many; `all` also lists base resources.
+ */
 export const ItemPicker = Html.component({
 	name: 'ItemPicker',
-	props: Schema.Struct({ gameId: Schema.String }),
+	props: Schema.Struct({
+		gameId: Schema.String,
+		scope: Scope,
+		label: Schema.String,
+	}),
 	model: Schema.Struct({
 		query: Schema.String,
 		qty: Schema.Number,
@@ -81,7 +94,7 @@ export const ItemPicker = Html.component({
 			HoveredMatch: ({ index }) => $.evolve({ active: index }),
 			ClickedMatch: ({ item }) => pick(item),
 			PressedKey: ({ key }) => {
-				const matches = matchesFor($.queries.game, $.model.query)
+				const matches = matchesFor($.queries.game, $.props.scope, $.model.query)
 				if (key === 'Enter') return pick(matches[$.model.active])
 				if (key === 'Escape') return $.evolve({ query: '', active: 0 })
 				const step = key === 'ArrowDown' ? 1 : -1
@@ -93,18 +106,19 @@ export const ItemPicker = Html.component({
 		})
 	},
 	view: (h, model) => {
-		const matches = matchesFor(h.queries.game, model.query)
+		const matches = matchesFor(h.queries.game, h.props.scope, model.query)
+		const listId = `item-picker-${h.props.scope}`
 		return h.div.class('relative').children(
 			h.div.class('flex gap-2').children(
 				h.input
 					.attrs({
 						type: 'search',
 						role: 'combobox',
-						'aria-label': 'Item to craft',
+						'aria-label': h.props.label,
 						'aria-expanded': matches.length > 0 ? 'true' : 'false',
-						'aria-controls': 'item-picker-matches',
+						'aria-controls': listId,
 						'aria-autocomplete': 'list',
-						placeholder: 'Search an item to craft…',
+						placeholder: `${h.props.label}…`,
 					})
 					.value(model.query)
 					.on('input', ({ value }) =>
@@ -121,22 +135,23 @@ export const ItemPicker = Html.component({
 					.class(
 						'min-w-0 flex-1 rounded-md border border-line bg-bg px-3 py-2 text-base outline-none placeholder:text-muted focus:border-ember sm:text-sm'
 					),
-				h.input
-					.attrs({
-						type: 'number',
-						min: '1',
-						inputmode: 'numeric',
-						'aria-label': 'Quantity',
-					})
-					.value(String(model.qty))
-					.on('input', ({ value }) => ItemPickerMessage.UpdatedQty({ value }))
-					.class(
-						'w-16 rounded-md border border-line bg-bg px-2 py-2 text-right text-base outline-none focus:border-ember sm:text-sm'
-					)
+				h.props.scope === 'craftable' &&
+					h.input
+						.attrs({
+							type: 'number',
+							min: '1',
+							inputmode: 'numeric',
+							'aria-label': 'Quantity',
+						})
+						.value(String(model.qty))
+						.on('input', ({ value }) => ItemPickerMessage.UpdatedQty({ value }))
+						.class(
+							'w-16 rounded-md border border-line bg-bg px-2 py-2 text-right text-base outline-none focus:border-ember sm:text-sm'
+						)
 			),
 			matches.length > 0 &&
 				h.ul
-					.attrs({ id: 'item-picker-matches', role: 'listbox' })
+					.attrs({ id: listId, role: 'listbox' })
 					.class(
 						'absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-md border border-line bg-raised py-1 shadow-xl'
 					)

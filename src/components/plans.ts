@@ -5,6 +5,7 @@ import {
 	type RecipeIndex,
 } from '#domain/plan'
 import type { GameData } from '#domain/Recipe'
+import { indexUses, type UsesIndex } from '#domain/uses'
 import type { SavedPlan } from '#state/SavedPlans'
 
 const indexes = new WeakMap<GameData, RecipeIndex>()
@@ -34,4 +35,16 @@ export function planFor(index: RecipeIndex, saved: SavedPlan) {
 		byPlan.set(saved, plan)
 	}
 	return plan
+}
+
+const usesIndexes = new WeakMap<GameData, UsesIndex>()
+
+/** The game's recipes by ingredient, built once per game. */
+export function usesIndexFor(game: GameData) {
+	let index = usesIndexes.get(game)
+	if (!index) {
+		index = indexUses(game.recipes)
+		usesIndexes.set(game, index)
+	}
+	return index
 }
