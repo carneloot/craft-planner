@@ -8,7 +8,7 @@ export const popupMotionClass =
   'data-[side=right]:origin-left data-[side=right]:[--popup-enter-y:0px] ' +
   '[[data-side=right]_&]:origin-left [[data-side=right]_&]:[--popup-enter-y:0px]';
 export const panel = cn(
-  'group/popup flex flex-col max-w-full overflow-hidden select-none outline-none z-[var(--z-popover,60)] rounded-xl data-[radius=sharp]:rounded-[1px] text-foreground bg-surface-3 shadow-surface-3',
+  'group/popup flex flex-col max-w-full overflow-hidden select-none outline-none z-[var(--z-popover,60)] rounded-xl data-[radius=sharp]:rounded-[1px] text-foreground bg-[light-dark(var(--muted),var(--surface-2))] shadow-surface-3',
   popupMotionClass,
   'data-[placement^=top]:origin-bottom data-[placement^=top]:[--popup-enter-y:4px] data-[placement^=left]:origin-right data-[placement^=left]:[--popup-enter-y:0px] data-[placement^=right]:origin-left data-[placement^=right]:[--popup-enter-y:0px]',
   'transition-[transform,opacity] duration-80 ease-out data-[leave]:duration-60 data-[leave]:pointer-events-none data-[closed]:opacity-0 data-[closed]:[transform:translateY(var(--popup-enter-y))_scaleY(.96)] data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 data-[starting-style]:[transform:translateY(var(--popup-enter-y))_scaleY(.96)] data-[ending-style]:[transform:translateY(var(--popup-enter-y))_scaleY(.96)] data-[ending-style]:duration-60 data-[ending-style]:pointer-events-none motion-reduce:transition-none',
@@ -50,4 +50,4 @@ export const heading =
   'block px-2 py-1.5 shrink-0 text-muted-foreground text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)] group-data-[size=compact]/popup:text-[length:var(--fs-caption-compact,11px)] group-data-[size=compact]/popup:leading-[var(--lh-caption-compact,14px)]';
 export const separator = '-mx-1 my-1 h-px shrink-0 bg-border/60';
 export const selection =
-  'absolute rounded-lg group-data-[radius=sharp]/popup:rounded-[1px] bg-active pointer-events-none z-0';
+  'absolute rounded-lg group-data-[radius=sharp]/popup:rounded-[1px] bg-surface-8 shadow-surface-2 pointer-events-none z-0';
