@@ -18,7 +18,7 @@ export const positioner = 'm-0 p-0 border-0 bg-transparent overflow-visible text
 export const shield =
   'pointer-events-auto fixed inset-0 z-[calc(var(--z-popover,60)-1)] [&[popover]]:w-auto [&[popover]]:h-auto [&[popover]]:m-0 [&[popover]]:p-0 [&[popover]]:border-0 [&[popover]]:bg-transparent [&[popover]]:overflow-visible';
 export const viewport =
-  '!h-auto max-h-[inherit] [&>div[style]]:!block [&>div[style]]:!min-w-0 [--scroll-fade-size:32px] relative min-h-0 overflow-auto overscroll-contain p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden';
+  '!h-auto max-h-[inherit] [&>div[style]]:!block [&>div[style]]:!min-w-0 [--scroll-fade-size:32px] relative min-h-0 overflow-auto overscroll-contain p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>[data-slot=fluid-hover-highlight]]:bg-active';
 export const row =
   'relative z-10 flex h-9 shrink-0 items-center gap-2 rounded-lg px-2 cursor-pointer outline-none group/popup-row group-data-[size=compact]/popup:h-7 group-data-[size=compact]/popup:gap-1 group-data-[size=compact]/popup:px-1.5 group-data-[radius=sharp]/popup:rounded-[1px] aria-disabled:opacity-50 aria-disabled:pointer-events-none data-[disabled]:opacity-50 data-[disabled]:pointer-events-none';
 export const content = 'contents';
