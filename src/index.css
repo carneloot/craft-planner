@@ -1,14 +1,16 @@
 @import './fluid/tailwind.css';
 
 /* Enshrouded's flame orange as Fluid's accent: focus rings, switches and
- * highlights take it. */
+ * highlights take it. Light mode uses darker steps so text stays readable on
+ * white. */
 :root {
-	--fluid-accent: oklch(0.74 0.16 55);
+	--fluid-accent: light-dark(oklch(0.6 0.17 50), oklch(0.74 0.16 55));
+	--moss: light-dark(oklch(0.55 0.13 140), oklch(0.76 0.12 140));
 }
 
 @theme inline {
 	--color-ember: var(--fluid-accent);
-	--color-moss: oklch(0.76 0.12 140);
+	--color-moss: var(--moss);
 }
 
 html,

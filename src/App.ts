@@ -1,9 +1,11 @@
 import { GetGame } from '#queries/GetGame'
+import { Theme } from '#state/Settings'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { ApplyTheme } from './components/ApplyTheme.ts'
 import { Planner } from './components/Planner.ts'
 import { SettingsPage } from './components/SettingsPage.ts'
 import { formatQty } from './components/ui.ts'
@@ -33,6 +35,7 @@ export const App = Html.component({
 	props: Schema.Struct({ route: AppRoute }),
 	model: Schema.Struct({ gameId: Schema.String, route: AppRoute }),
 	message: AppMessage,
+	reads: { theme: Theme },
 	queries: {
 		game: { query: GetGame, args: ({ model }) => ({ id: model.gameId }) },
 	},
@@ -48,57 +51,60 @@ export const App = Html.component({
 		const name =
 			games.find((game) => game.id === model.gameId)?.name ?? model.gameId
 		const game = h.queries.game
-		return h.div.class('flex h-full flex-col').children(
-			h.header
-				.class(
-					'flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-3'
-				)
-				.children(
-					h.div.class('flex items-center gap-4').children(
-						h.h1
-							.class('text-base font-semibold')
-							.children(
-								'Craft Planner ',
-								h.span.class('text-muted-foreground').children(`· ${name}`)
-							),
-						h.nav
-							.attr('aria-label', 'Pages')
-							.class('flex gap-1')
-							.children(
-								NavLink(
-									h,
-									AppRoute.Planner.href(),
-									'Planner',
-									model.route._tag !== 'Settings'
+		return h.div
+			.class('flex h-full flex-col')
+			.onMount(ApplyTheme({ theme: h.reads.theme }))
+			.children(
+				h.header
+					.class(
+						'flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-3'
+					)
+					.children(
+						h.div.class('flex items-center gap-4').children(
+							h.h1
+								.class('text-base font-semibold')
+								.children(
+									'Craft Planner ',
+									h.span.class('text-muted-foreground').children(`· ${name}`)
 								),
-								NavLink(
-									h,
-									AppRoute.Settings.href(),
-									'Settings',
-									model.route._tag === 'Settings'
+							h.nav
+								.attr('aria-label', 'Pages')
+								.class('flex gap-1')
+								.children(
+									NavLink(
+										h,
+										AppRoute.Planner.href(),
+										'Planner',
+										model.route._tag !== 'Settings'
+									),
+									NavLink(
+										h,
+										AppRoute.Settings.href(),
+										'Settings',
+										model.route._tag === 'Settings'
+									)
 								)
+						),
+						AsyncResult.isSuccess(game) &&
+							h.p.class('text-xs text-muted-foreground').children(
+								`${formatQty(game.value.recipes.length)} recipes from the `,
+								h.a
+									.attrs({
+										href: game.value.source.url,
+										target: '_blank',
+										rel: 'noreferrer',
+									})
+									.class('underline hover:text-foreground')
+									.children(game.value.source.name),
+								` (${game.value.source.license}), ${game.value.importedAt}`
 							)
 					),
-					AsyncResult.isSuccess(game) &&
-						h.p.class('text-xs text-muted-foreground').children(
-							`${formatQty(game.value.recipes.length)} recipes from the `,
-							h.a
-								.attrs({
-									href: game.value.source.url,
-									target: '_blank',
-									rel: 'noreferrer',
-								})
-								.class('underline hover:text-foreground')
-								.children(game.value.source.name),
-							` (${game.value.source.license}), ${game.value.importedAt}`
-						)
-				),
-			model.route._tag === 'Settings'
-				? SettingsPage(h, {
-						key: model.gameId,
-						props: { gameId: model.gameId },
-					})
-				: Planner(h, { key: model.gameId, props: { gameId: model.gameId } })
-		)
+				model.route._tag === 'Settings'
+					? SettingsPage(h, {
+							key: model.gameId,
+							props: { gameId: model.gameId },
+						})
+					: Planner(h, { key: model.gameId, props: { gameId: model.gameId } })
+			)
 	},
 })

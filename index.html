@@ -1,9 +1,22 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
 	<head>
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 		<title>Craft Planner</title>
+		<script>
+			// Applies the saved theme before the first paint, so it doesn't flash.
+			// The app keeps it in sync after that (src/components/ApplyTheme.ts).
+			try {
+				const theme = JSON.parse(
+					localStorage.getItem('craft-planner:theme') ?? '"dark"'
+				)
+				if (theme === 'light' || theme === 'dark')
+					document.documentElement.classList.add(theme)
+			} catch {
+				document.documentElement.classList.add('dark')
+			}
+		</script>
 		<style>
 			@layer theme, base, components, utilities;
 		</style>

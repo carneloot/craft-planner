@@ -22,3 +22,17 @@ export const Settings = UiAtom.family(
 	),
 	{ name: 'Settings', schema: GameSettings }
 )
+
+export const ThemeChoice = Schema.Literals(['system', 'light', 'dark'])
+export type ThemeChoice = typeof ThemeChoice.Type
+
+/** The colour theme, for every game. `system` follows the device. */
+export const Theme = UiAtom.share(
+	Atom.kvs({
+		runtime: browserStorage,
+		key: 'craft-planner:theme',
+		schema: ThemeChoice,
+		defaultValue: (): ThemeChoice => 'dark',
+	}).pipe(Atom.keepAlive),
+	{ name: 'Theme', schema: ThemeChoice }
+)
