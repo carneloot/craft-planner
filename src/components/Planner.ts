@@ -1,11 +1,5 @@
-import {
-	indexRecipes,
-	planCrafting,
-	type Plan,
-	type PlanNode,
-	type RecipeIndex,
-} from '#domain/plan'
-import type { GameData, Recipe } from '#domain/Recipe'
+import type { PlanNode, RecipeIndex } from '#domain/plan'
+import type { Recipe } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Schema } from 'effect'
@@ -15,6 +9,7 @@ import { Html } from 'effect/ui/html'
 
 import { ItemPicker } from './ItemPicker.ts'
 import { PlanGraph } from './PlanGraph.ts'
+import { indexFor, planFor } from './plans.ts'
 import { Button, formatQty, parseQty, QtyInput, SectionTitle } from './ui.ts'
 
 const PlannerMessage = UiSchema.TaggedEnum({
@@ -27,32 +22,6 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	PickedRecipe: { item: Schema.String, recipeId: Schema.String },
 	ClickedTab: { tab: Schema.Literals(['graph', 'steps']) },
 })
-
-const indexes = new WeakMap<GameData, RecipeIndex>()
-function indexFor(game: GameData) {
-	let index = indexes.get(game)
-	if (!index) {
-		index = indexRecipes(game.recipes)
-		indexes.set(game, index)
-	}
-	return index
-}
-
-const plans = new WeakMap<RecipeIndex, WeakMap<SavedPlan, Plan>>()
-/** The plan for a saved plan, computed once per saved value. */
-function planFor(index: RecipeIndex, saved: SavedPlan) {
-	let byPlan = plans.get(index)
-	if (!byPlan) {
-		byPlan = new WeakMap()
-		plans.set(index, byPlan)
-	}
-	let plan = byPlan.get(saved)
-	if (!plan) {
-		plan = planCrafting(index, saved.targets, saved)
-		byPlan.set(saved, plan)
-	}
-	return plan
-}
 
 /** Applies a change to the saved plan and returns the new value. */
 function change(saved: SavedPlan, message: PlannerMessage): SavedPlan {
@@ -130,7 +99,6 @@ export const Planner = Html.component({
 				const saved = h.reads.saved
 				const index = indexFor(game)
 				const plan = planFor(index, saved)
-				const targets = new Set(saved.targets.map((target) => target.item))
 				const steps = plan.nodes.filter(
 					(node) => node.recipe && node.needed > 0
 				)
@@ -269,7 +237,22 @@ export const Planner = Html.component({
 									.class('m-auto p-6 text-sm text-muted')
 									.children('Nothing planned yet.')
 							: model.tab === 'graph'
-								? PlanGraph(h, plan, targets)
+								? PlanGraph(h, {
+										props: {
+											gameId: h.props.gameId,
+											targets: saved.targets.map((target) => target.item),
+										},
+										onEmit: {
+											RequestedOwned: ({ item, value }) =>
+												PlannerMessage.UpdatedOwned({ item, value }),
+											RequestedGatherInstead: ({ item }) =>
+												PlannerMessage.ClickedGatherInstead({ item }),
+											RequestedCraft: ({ item }) =>
+												PlannerMessage.ClickedCraft({ item }),
+											RequestedRecipe: ({ item, recipeId }) =>
+												PlannerMessage.PickedRecipe({ item, recipeId }),
+										},
+									})
 								: StepList(h, steps.toReversed(), index, saved)
 					)
 				)
