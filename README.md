@@ -13,7 +13,7 @@ Built with [Effect UI](https://effect.website) (`effect/ui`) and deployed to Clo
 - `bun run test` runs the planner tests.
 - `bun run build` type-checks and builds `dist/`.
 - `bun run check` runs Oxlint and checks Oxfmt formatting.
-- `bun run import:enshrouded` downloads the latest recipes from the wiki into `public/games/enshrouded.json`.
+- `bun run import:enshrouded` downloads the latest recipes and Flame Altar upgrades from the wiki into `public/games/enshrouded.json`.
 - `bun run deploy` deploys the stack in `alchemy.run.ts`. It needs Cloudflare credentials in an Alchemy profile or in `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
 
 ## How it works
@@ -40,4 +40,4 @@ The site deploys as the `craft-planner` Worker at [craft.carneloot.com](https://
 
 ## Data
 
-The Enshrouded recipes come from the [Official Enshrouded Wiki](https://enshrouded.wiki.gg/) `Ingredients` Cargo table, under CC BY-SA 4.0. Ingredient groups such as "Any Wood" are treated as base resources. Enshrouded is © Keen Games GmbH. This project is unofficial.
+The Enshrouded recipes come from the [Official Enshrouded Wiki](https://enshrouded.wiki.gg/) `Ingredients` Cargo table, under CC BY-SA 4.0. Ingredient groups such as "Any Wood" are treated as base resources. The Flame Altar upgrades come from the wiki's Flame Altar page and appear as the items "Flame Level N" and "Altar Level N". Each level takes the one before it, so entering the level you already have under "Have" skips the levels up to it. Survivor requirements are not included. Enshrouded is © Keen Games GmbH. This project is unofficial.

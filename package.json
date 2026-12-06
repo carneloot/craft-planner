@@ -13,7 +13,7 @@
 		"build": "tsc -b && vite build",
 		"preview": "vite preview",
 		"test": "vitest run",
-		"import:enshrouded": "bun scripts/import-enshrouded.ts",
+		"import:enshrouded": "bun scripts/import-enshrouded.ts && oxfmt public/games/enshrouded.json",
 		"lint": "oxlint .",
 		"format": "oxfmt .",
 		"format:check": "oxfmt --check .",

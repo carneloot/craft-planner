@@ -376,31 +376,36 @@ function StepList<M extends PlannerMessage>(
 					h.div
 						.class('min-w-48 flex-1')
 						.children(
-							h.p
-								.class('text-sm')
-								.children(
-									'Craft ',
-									h.b(`${formatQty(step.crafts)}×`),
-									` ${step.item}`,
-									h.span
-										.class('text-muted')
+							step.crafts === 0
+								? h.p
+										.class('text-sm text-muted')
+										.children(`${step.item}: covered by inventory`)
+								: h.p
+										.class('text-sm')
 										.children(
-											` → ${formatQty(step.crafts * recipe.output.qty)}`,
-											step.surplus > 0
-												? `, ${formatQty(step.surplus)} spare`
-												: ''
-										)
-								),
-							h.p
-								.class('text-xs text-muted')
-								.children(
-									recipe.inputs
-										.map(
-											(input) =>
-												`${formatQty(input.qty * step.crafts)} ${input.item}`
-										)
-										.join(' · ')
-								)
+											'Craft ',
+											h.b(`${formatQty(step.crafts)}×`),
+											` ${step.item}`,
+											h.span
+												.class('text-muted')
+												.children(
+													` → ${formatQty(step.crafts * recipe.output.qty)}`,
+													step.surplus > 0
+														? `, ${formatQty(step.surplus)} spare`
+														: ''
+												)
+										),
+							step.crafts > 0 &&
+								h.p
+									.class('text-xs text-muted')
+									.children(
+										recipe.inputs
+											.map(
+												(input) =>
+													`${formatQty(input.qty * step.crafts)} ${input.item}`
+											)
+											.join(' · ')
+									)
 						),
 					options.length > 1
 						? h.select

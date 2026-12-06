@@ -119,8 +119,76 @@ function mergePluralAliases(recipes: Recipe[]) {
 	for (const [from, to] of aliases) console.log(`Alias: ${from} -> ${to}`)
 }
 
+/**
+ * The Flame Altar's upgrades from the wiki page, as recipes for the items
+ * "Flame Level N" and "Altar Level N". Each level after the first upgrade
+ * takes the level before it, so owning a level skips everything up to it.
+ * Survivor counts are a requirement, not a cost, so they are left out.
+ */
+async function fetchAltarUpgrades(): Promise<Recipe[]> {
+	const params = new URLSearchParams({
+		action: 'parse',
+		page: 'Flame_Altar',
+		prop: 'wikitext',
+		format: 'json',
+	})
+	const response = await fetch(`${API}?${params}`, {
+		headers: { 'User-Agent': 'craft-planner/0.1 (recipe importer)' },
+	})
+	if (!response.ok) throw new Error(`Wiki API: HTTP ${response.status}`)
+	const body = (await response.json()) as {
+		parse: { wikitext: { '*': string } }
+	}
+	const text = body.parse.wikitext['*']
+	const upgrade = (
+		name: string,
+		level: number,
+		inputs: Recipe['inputs']
+	): Recipe => ({
+		id: `${name} ${level}`,
+		output: { item: `${name} ${level}`, qty: 1 },
+		inputs: [
+			...inputs,
+			...(level > 2 ? [{ item: `${name} ${level - 1}`, qty: 1 }] : []),
+		],
+		stations: ['Flame Altar'],
+	})
+
+	const flame = [
+		...text.matchAll(
+			/\{\{Flame Altar\s*\|\s*Title\s*=\s*Flame Level (\d+)[\s\S]*?\|\s*Ingredients\s*=\s*([^\n}]+)/g
+		),
+	].map(([, level, ingredients]) =>
+		upgrade(
+			'Flame Level',
+			Number(level),
+			(ingredients ?? '')
+				.split(',')
+				.map((part) => part.split(':').map((value) => value.trim()))
+				.filter(([item]) => item && item !== 'Survivors')
+				.map(([item, qty]) => ({
+					item: item ?? '',
+					qty: quantity(qty ?? null),
+				}))
+		)
+	)
+	const altar = [
+		...text.matchAll(
+			/\|Level (\d+)\|\|[^|]*\|\|(\d+) \{\{item\+iconright\|([^}|]+)\}\}/g
+		),
+	].map(([, level, qty, item]) =>
+		upgrade('Altar Level', Number(level), [
+			{ item: (item ?? '').trim(), qty: quantity(qty ?? null) },
+		])
+	)
+	if (flame.length === 0 || altar.length === 0)
+		throw new Error('Flame Altar page: upgrade tables not found')
+	console.log(`Parsed ${flame.length} Flame and ${altar.length} Altar levels`)
+	return [...flame, ...altar]
+}
+
 const rows = await fetchRows()
-const recipes = groupRecipes(rows)
+const recipes = [...groupRecipes(rows), ...(await fetchAltarUpgrades())]
 mergePluralAliases(recipes)
 recipes.sort(
 	(a, b) =>

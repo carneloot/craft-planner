@@ -753,6 +753,56 @@
 			"time": "Instant"
 		},
 		{
+			"id": "Altar Level 2",
+			"output": {
+				"item": "Altar Level 2",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "Shroud Core",
+					"qty": 1
+				}
+			],
+			"stations": ["Flame Altar"]
+		},
+		{
+			"id": "Altar Level 3",
+			"output": {
+				"item": "Altar Level 3",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "Shroud Core",
+					"qty": 5
+				},
+				{
+					"item": "Altar Level 2",
+					"qty": 1
+				}
+			],
+			"stations": ["Flame Altar"]
+		},
+		{
+			"id": "Altar Level 4",
+			"output": {
+				"item": "Altar Level 4",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "Shroud Nexus",
+					"qty": 5
+				},
+				{
+					"item": "Altar Level 3",
+					"qty": 1
+				}
+			],
+			"stations": ["Flame Altar"]
+		},
+		{
 			"id": "Ancestral Star1",
 			"output": {
 				"item": "Ancestral Star",
@@ -19117,6 +19167,418 @@
 			],
 			"stations": ["Alchemist"],
 			"time": "Instant"
+		},
+		{
+			"id": "Flame Level 10",
+			"output": {
+				"item": "Flame Level 10",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "Spark",
+					"qty": 60
+				},
+				{
+					"item": "Broken Guard Of The North Crown",
+					"qty": 1
+				},
+				{
+					"item": "Gleam Root Dust",
+					"qty": 15
+				},
+				{
+					"item": "Piscine Ivory Dust",
+					"qty": 10
+				},
+				{
+					"item": "Drak Blood",
+					"qty": 30
+				},
+				{
+					"item": "Shroud Sludge",
+					"qty": 10
+				},
+				{
+					"item": "Daylily",
+					"qty": 30
+				},
+				{
+					"item": "Flame Level 9",
+					"qty": 1
+				}
+			],
+			"stations": ["Flame Altar"]
+		},
+		{
+			"id": "Flame Level 11",
+			"output": {
+				"item": "Flame Level 11",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "Spark",
+					"qty": 20
+				},
+				{
+					"item": "Celestium Bars",
+					"qty": 10
+				},
+				{
+					"item": "Moonstone",
+					"qty": 15
+				},
+				{
+					"item": "Diamond Dust",
+					"qty": 20
+				},
+				{
+					"item": "Ember Carapace",
+					"qty": 15
+				},
+				{
+					"item": "Vorgoth's Bound Essence",
+					"qty": 1
+				},
+				{
+					"item": "Vorgoth's Eye",
+					"qty": 1
+				},
+				{
+					"item": "Flame Level 10",
+					"qty": 1
+				}
+			],
+			"stations": ["Flame Altar"]
+		},
+		{
+			"id": "Flame Level 2",
+			"output": {
+				"item": "Flame Level 2",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "Spark",
+					"qty": 1
+				},
+				{
+					"item": "Resin",
+					"qty": 5
+				},
+				{
+					"item": "Penny Bun",
+					"qty": 5
+				},
+				{
+					"item": "Bones",
+					"qty": 5
+				},
+				{
+					"item": "Shroud Liquid",
+					"qty": 5
+				},
+				{
+					"item": "Animal Fur",
+					"qty": 5
+				}
+			],
+			"stations": ["Flame Altar"]
+		},
+		{
+			"id": "Flame Level 3",
+			"output": {
+				"item": "Flame Level 3",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "Spark",
+					"qty": 5
+				},
+				{
+					"item": "Wax",
+					"qty": 10
+				},
+				{
+					"item": "Salt",
+					"qty": 10
+				},
+				{
+					"item": "Shroud Wood",
+					"qty": 10
+				},
+				{
+					"item": "Flintstone",
+					"qty": 10
+				},
+				{
+					"item": "Mycelium (Material)",
+					"qty": 25
+				},
+				{
+					"item": "Scavenger Matron Helmet",
+					"qty": 1
+				},
+				{
+					"item": "Flame Level 2",
+					"qty": 1
+				}
+			],
+			"stations": ["Flame Altar"]
+		},
+		{
+			"id": "Flame Level 4",
+			"output": {
+				"item": "Flame Level 4",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "Spark",
+					"qty": 10
+				},
+				{
+					"item": "Goo",
+					"qty": 15
+				},
+				{
+					"item": "Corrupted Boar Tusk",
+					"qty": 15
+				},
+				{
+					"item": "Indigo Plant",
+					"qty": 15
+				},
+				{
+					"item": "Amber",
+					"qty": 15
+				},
+				{
+					"item": "Copper Ore",
+					"qty": 15
+				},
+				{
+					"item": "Fell Wispwyvern Head",
+					"qty": 1
+				},
+				{
+					"item": "Flame Level 3",
+					"qty": 1
+				}
+			],
+			"stations": ["Flame Altar"]
+		},
+		{
+			"id": "Flame Level 5",
+			"output": {
+				"item": "Flame Level 5",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "Spark",
+					"qty": 20
+				},
+				{
+					"item": "Mint Mushroom Meat",
+					"qty": 20
+				},
+				{
+					"item": "Fossilized Bone",
+					"qty": 20
+				},
+				{
+					"item": "Ammonia Gland",
+					"qty": 20
+				},
+				{
+					"item": "Tin Ore",
+					"qty": 20
+				},
+				{
+					"item": "Rooibos",
+					"qty": 20
+				},
+				{
+					"item": "Fell Monstrosity Head",
+					"qty": 1
+				},
+				{
+					"item": "Flame Level 4",
+					"qty": 1
+				}
+			],
+			"stations": ["Flame Altar"]
+		},
+		{
+			"id": "Flame Level 6",
+			"output": {
+				"item": "Flame Level 6",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "Spark",
+					"qty": 40
+				},
+				{
+					"item": "Enshrouded Vulture Talon",
+					"qty": 40
+				},
+				{
+					"item": "Saffron",
+					"qty": 40
+				},
+				{
+					"item": "Iron Ore",
+					"qty": 40
+				},
+				{
+					"item": "Lapislazuli",
+					"qty": 40
+				},
+				{
+					"item": "Brittle Shroud Flakes",
+					"qty": 40
+				},
+				{
+					"item": "Fell Sicklescythe Head",
+					"qty": 1
+				},
+				{
+					"item": "Flame Level 5",
+					"qty": 1
+				}
+			],
+			"stations": ["Flame Altar"]
+		},
+		{
+			"id": "Flame Level 7",
+			"output": {
+				"item": "Flame Level 7",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "Spark",
+					"qty": 40
+				},
+				{
+					"item": "Wool",
+					"qty": 40
+				},
+				{
+					"item": "Gentian",
+					"qty": 40
+				},
+				{
+					"item": "Ice",
+					"qty": 40
+				},
+				{
+					"item": "Granite",
+					"qty": 40
+				},
+				{
+					"item": "Flammable Goo",
+					"qty": 40
+				},
+				{
+					"item": "Fell Cyclops Head",
+					"qty": 1
+				},
+				{
+					"item": "Flame Level 6",
+					"qty": 1
+				}
+			],
+			"stations": ["Flame Altar"]
+		},
+		{
+			"id": "Flame Level 8",
+			"output": {
+				"item": "Flame Level 8",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "Spark",
+					"qty": 50
+				},
+				{
+					"item": "Obsidian",
+					"qty": 50
+				},
+				{
+					"item": "Silver Bars",
+					"qty": 50
+				},
+				{
+					"item": "Mauveine",
+					"qty": 50
+				},
+				{
+					"item": "Wolfsbane",
+					"qty": 50
+				},
+				{
+					"item": "Amethyst",
+					"qty": 50
+				},
+				{
+					"item": "Fell Dragon Youngling Head",
+					"qty": 1
+				},
+				{
+					"item": "Flame Level 7",
+					"qty": 1
+				}
+			],
+			"stations": ["Flame Altar"]
+		},
+		{
+			"id": "Flame Level 9",
+			"output": {
+				"item": "Flame Level 9",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "Spark",
+					"qty": 60
+				},
+				{
+					"item": "Gold Ore",
+					"qty": 60
+				},
+				{
+					"item": "Green Vitriol Dust",
+					"qty": 60
+				},
+				{
+					"item": "Passionflower",
+					"qty": 30
+				},
+				{
+					"item": "Aquamarine",
+					"qty": 60
+				},
+				{
+					"item": "Pearl",
+					"qty": 30
+				},
+				{
+					"item": "Hydrak'Dal Head",
+					"qty": 1
+				},
+				{
+					"item": "Flame Level 8",
+					"qty": 1
+				}
+			],
+			"stations": ["Flame Altar"]
 		},
 		{
 			"id": "Flame Mosaic Showcase1",
