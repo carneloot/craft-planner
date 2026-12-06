@@ -1,0 +1,54 @@
+import { Option, Schema } from 'effect'
+import { deflateSync, strToU8 } from 'fflate'
+import { describe, expect, it } from 'vitest'
+
+import { PlanCode } from './planLink.ts'
+import type { SavedPlan } from './SavedPlans.ts'
+
+const encode = Schema.encodeSync(PlanCode)
+const decode = Schema.decodeUnknownOption(PlanCode)
+
+const plan: SavedPlan = {
+	targets: [
+		{ item: 'Flame Level 6', qty: 1 },
+		{ item: 'Copper Bars', qty: 25 },
+	],
+	recipeChoice: { Linen: 'linen-hand-spindle' },
+	gather: ['Charcoal'],
+	inventory: { Coal: 15, Salt: 0 },
+}
+
+describe('PlanCode', () => {
+	it('round-trips a plan, dropping owned counts of 0', () => {
+		const code = encode(plan)
+		expect(code).toMatch(/^1[A-Za-z0-9_-]+$/)
+		expect(Option.getOrThrow(decode(code))).toEqual({
+			...plan,
+			inventory: { Coal: 15 },
+		})
+	})
+
+	it('keeps non-ASCII item names intact', () => {
+		const accented = { ...plan, targets: [{ item: 'Café Chest ✦', qty: 2 }] }
+		expect(Option.getOrThrow(decode(encode(accented)))).toEqual({
+			...accented,
+			inventory: { Coal: 15 },
+		})
+	})
+
+	it('rejects links it cannot read', () => {
+		const code = encode(plan)
+		expect(Option.isNone(decode('2' + code.slice(1)))).toBe(true)
+		expect(Option.isNone(decode(code.slice(0, -6)))).toBe(true)
+		expect(Option.isNone(decode('1!!!'))).toBe(true)
+		expect(Option.isNone(decode(''))).toBe(true)
+	})
+
+	it('rejects well-formed data that is not a plan', () => {
+		const bytes = deflateSync(
+			strToU8(JSON.stringify({ ...plan, targets: 'nope' }))
+		)
+		const code = '1' + Schema.encodeSync(Schema.Uint8ArrayFromBase64Url)(bytes)
+		expect(Option.isNone(decode(code))).toBe(true)
+	})
+})

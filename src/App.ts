@@ -1,8 +1,10 @@
 import { GetGame } from '#queries/GetGame'
+import { isEmptyPlan, PlanCode } from '#state/planLink'
+import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Theme } from '#state/Settings'
-import { Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Router, UiSchema } from 'effect/ui'
+import { Command, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { ApplyTheme } from './components/ApplyTheme.ts'
@@ -14,7 +16,44 @@ import { AppRoute } from './routes.ts'
 /** Games with an imported recipe file under `public/games/`. */
 export const games = [{ id: 'enshrouded', name: 'Enshrouded' }] as const
 
-const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: AppRoute } })
+const AppMessage = UiSchema.TaggedEnum({
+	ChangedRoute: { route: AppRoute },
+	ChangedPlan: {},
+	Started: {},
+})
+
+/** Sends `Started` once the App has mounted, when its reads are ready. */
+const Start = Command.make('Start', {}, () =>
+	Effect.succeed(AppMessage.Started())
+)
+
+/**
+ * The plan and the URL kept in step, so the address bar is always a link to
+ * the plan. A `plan` in the URL that differs from the saved one was opened
+ * from a link and replaces it; otherwise the URL is rewritten from the saved
+ * plan, replacing the history entry so Back doesn't step through edits.
+ * Returns the Command that does it, if anything needs doing.
+ */
+function syncPlan(
+	route: AppRoute,
+	gameId: string,
+	saved: SavedPlan,
+	fromUrl: boolean
+) {
+	if (route._tag !== 'Planner') return undefined
+	const linked = route.search.plan
+	const current = isEmptyPlan(saved) ? undefined : saved
+	// Compared encoded, the form the URL holds, so equal plans compare equal.
+	const code = (plan: SavedPlan | undefined) =>
+		plan && Schema.encodeSync(PlanCode)(plan)
+	if (fromUrl && linked !== undefined && code(linked) !== code(current))
+		return SavedPlans.set(gameId, linked)
+	return code(linked) === code(current)
+		? undefined
+		: Router.patchSearch(AppRoute, route, { plan: current }).pipe(
+				Command.asNoop
+			)
+}
 
 function NavLink<M>(
 	h: Html.H<M>,
@@ -35,13 +74,39 @@ export const App = Html.component({
 	props: Schema.Struct({ route: AppRoute }),
 	model: Schema.Struct({ gameId: Schema.String, route: AppRoute }),
 	message: AppMessage,
-	reads: { theme: Theme },
+	reads: {
+		theme: Theme,
+		saved: {
+			provider: SavedPlans,
+			select: (model) => model.gameId,
+			onChange: () => AppMessage.ChangedPlan(),
+		},
+	},
 	queries: {
 		game: { query: GetGame, args: ({ model }) => ({ id: model.gameId }) },
 	},
 }).make({
-	init: ($) => ({ gameId: games[0].id, route: $.props.route }),
-	update: ($, message) => $.evolve({ route: message.route }),
+	init: ($) =>
+		$.set({ gameId: games[0].id, route: $.props.route }).run(Start.make()),
+	update: ($, message) => {
+		const sync = (route: AppRoute, fromUrl: boolean) =>
+			syncPlan(route, $.model.gameId, $.reads.saved, fromUrl)
+		return AppMessage.match(message, {
+			Started: () => {
+				const command = sync($.model.route, true)
+				return command ? $.run(command) : $.model
+			},
+			ChangedRoute: ({ route }) => {
+				const command = sync(route, true)
+				const step = $.evolve({ route })
+				return command ? step.run(command) : step
+			},
+			ChangedPlan: () => {
+				const command = sync($.model.route, false)
+				return command ? $.run(command) : $.model
+			},
+		})
+	},
 	subscriptions: ({ model }) => [
 		Router.subscription(AppRoute, model.route, (route) =>
 			AppMessage.ChangedRoute({ route })

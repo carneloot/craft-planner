@@ -2,11 +2,12 @@ import type { PlanNode, RecipeIndex } from '#domain/plan'
 import type { Recipe } from '#domain/Recipe'
 import { formatDuration, stepSeconds } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
+import { isEmptyPlan } from '#state/planLink'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
-import { Schema } from 'effect'
+import { Duration, Effect, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { UiSchema } from 'effect/ui'
+import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { Select } from '../fluid/components/select'
@@ -20,6 +21,27 @@ import { UsesView } from './UsesView.ts'
 
 const Tab = Schema.Literals(['graph', 'steps', 'uses'])
 
+/** Whether the last Copy link worked, shown on the button for a moment. */
+const CopyState = Schema.Literals(['idle', 'copied', 'failed'])
+
+/** Puts a page path, made absolute, on the clipboard; false if refused. */
+const CopyLink = Command.make(
+	'CopyLink',
+	{ args: { href: Schema.String } },
+	({ href }) =>
+		Effect.tryPromise(() =>
+			navigator.clipboard.writeText(new URL(href, location.origin).href)
+		).pipe(
+			Effect.as(true),
+			Effect.orElseSucceed(() => false)
+		)
+)
+
+/** Waits before the Copy link button goes back to its label. */
+const SettleCopy = Command.make('SettleCopy', {}, () =>
+	Effect.sleep(Duration.seconds(2))
+)
+
 const PlannerMessage = UiSchema.TaggedEnum({
 	PickedCraftItem: { item: Schema.String, qty: Schema.Number },
 	UpdatedTargetQty: { item: Schema.String, value: Schema.String },
@@ -30,6 +52,9 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	PickedRecipe: { item: Schema.String, recipeId: Schema.String },
 	ClickedTab: { tab: Tab },
 	PickedUsesItem: { item: Schema.String },
+	ClickedCopyLink: {},
+	CopiedLink: { ok: Schema.Boolean },
+	SettledCopy: {},
 	ClickedUsesItem: { item: Schema.String },
 	ClickedPlanFromUses: { item: Schema.String },
 	RequestedUsesInGraph: { item: Schema.String },
@@ -44,6 +69,9 @@ type SavedPlanMessage = Exclude<
 			| 'ClickedUsesItem'
 			| 'RequestedUsesInGraph'
 			| 'ClickedPlanFromUses'
+			| 'ClickedCopyLink'
+			| 'CopiedLink'
+			| 'SettledCopy'
 	}
 >
 
@@ -113,6 +141,7 @@ export const Planner = Html.component({
 		tab: Tab,
 		/** The item whose uses the Uses tab shows. */
 		usesItem: Schema.NullOr(Schema.String),
+		copy: CopyState,
 	}),
 	message: PlannerMessage,
 	reads: {
@@ -123,9 +152,31 @@ export const Planner = Html.component({
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
 	},
 }).make({
-	init: () => ({ tab: 'graph' as const, usesItem: null }),
+	init: () => ({
+		tab: 'graph' as const,
+		usesItem: null,
+		copy: 'idle' as const,
+	}),
 	update: ($, message) => {
 		switch (message._tag) {
+			case 'ClickedCopyLink':
+				// Built from the plan, not read off the address bar, which the
+				// router may not have rewritten yet after the last edit.
+				return $.run(
+					CopyLink.make({
+						href: AppRoute.Planner.href({
+							search: { plan: $.reads.saved },
+						}),
+					}).pipe(Command.map((ok) => PlannerMessage.CopiedLink({ ok })))
+				)
+			case 'CopiedLink':
+				return $.evolve({ copy: message.ok ? 'copied' : 'failed' }).run(
+					SettleCopy.make().pipe(
+						Command.map(() => PlannerMessage.SettledCopy())
+					)
+				)
+			case 'SettledCopy':
+				return $.evolve({ copy: 'idle' })
 			case 'ClickedTab':
 				return $.evolve({ tab: message.tab })
 			case 'PickedUsesItem':
@@ -274,23 +325,39 @@ export const Planner = Html.component({
 								)
 						),
 					h.main.class('flex min-h-[70vh] flex-1 flex-col lg:min-h-0').children(
-						h.div.class('border-b border-border px-4 py-2').children(
-							Tabs(h, {
-								key: 'planner-tabs',
-								label: 'Plan views',
-								size: 'compact',
-								value: model.tab,
-								items: [
-									{ value: 'graph', label: 'Graph' },
-									{ value: 'steps', label: `Steps (${steps.length})` },
-									{ value: 'uses', label: 'Uses' },
-								],
-								onSelect: (value) =>
-									PlannerMessage.ClickedTab({
-										tab: Schema.decodeUnknownSync(Tab)(value),
-									}),
-							})
-						),
+						h.div
+							.class(
+								'flex items-center justify-between gap-3 border-b border-border px-4 py-2'
+							)
+							.children(
+								h.div.class('min-w-0 flex-1').children(
+									Tabs(h, {
+										key: 'planner-tabs',
+										label: 'Plan views',
+										size: 'compact',
+										value: model.tab,
+										items: [
+											{ value: 'graph', label: 'Graph' },
+											{ value: 'steps', label: `Steps (${steps.length})` },
+											{ value: 'uses', label: 'Uses' },
+										],
+										onSelect: (value) =>
+											PlannerMessage.ClickedTab({
+												tab: Schema.decodeUnknownSync(Tab)(value),
+											}),
+									})
+								),
+								!isEmptyPlan(saved) &&
+									Button(
+										h,
+										model.copy === 'copied'
+											? 'Link copied'
+											: model.copy === 'failed'
+												? 'Copy the address bar instead'
+												: 'Copy link',
+										PlannerMessage.ClickedCopyLink()
+									)
+							),
 						model.tab === 'uses'
 							? h.div.class('flex min-h-0 flex-1 flex-col').children(
 									h.div.class('border-b border-border p-4').children(
