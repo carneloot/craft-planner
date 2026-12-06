@@ -1,24 +1,49 @@
 import { GetGame } from '#queries/GetGame'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
+import { Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { Planner } from './components/Planner.ts'
+import { SettingsPage } from './components/SettingsPage.ts'
 import { formatQty } from './components/ui.ts'
+import { AppRoute } from './routes.ts'
 
 /** Games with an imported recipe file under `public/games/`. */
 export const games = [{ id: 'enshrouded', name: 'Enshrouded' }] as const
 
+const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: AppRoute } })
+
+function NavLink<M>(
+	h: Html.H<M>,
+	href: string,
+	label: string,
+	current: boolean
+) {
+	return h.a
+		.attrs({ href, 'aria-current': current ? 'page' : undefined })
+		.class(
+			'rounded-md px-2 py-1 text-sm text-muted hover:bg-raised hover:text-text aria-[current=page]:bg-raised aria-[current=page]:text-text'
+		)
+		.children(label)
+}
+
 export const App = Html.component({
 	name: 'App',
-	model: Schema.Struct({ gameId: Schema.String }),
-	message: Schema.Never,
+	props: Schema.Struct({ route: AppRoute }),
+	model: Schema.Struct({ gameId: Schema.String, route: AppRoute }),
+	message: AppMessage,
 	queries: {
 		game: { query: GetGame, args: ({ model }) => ({ id: model.gameId }) },
 	},
 }).make({
-	init: () => ({ gameId: games[0].id }),
-	update: ($) => $.model,
+	init: ($) => ({ gameId: games[0].id, route: $.props.route }),
+	update: ($, message) => $.evolve({ route: message.route }),
+	subscriptions: ({ model }) => [
+		Router.subscription(AppRoute, model.route, (route) =>
+			AppMessage.ChangedRoute({ route })
+		),
+	],
 	view: (h, model) => {
 		const name =
 			games.find((game) => game.id === model.gameId)?.name ?? model.gameId
@@ -29,12 +54,31 @@ export const App = Html.component({
 					'flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-line px-4 py-3'
 				)
 				.children(
-					h.h1
-						.class('text-base font-semibold')
-						.children(
-							'Craft Planner ',
-							h.span.class('text-muted').children(`· ${name}`)
-						),
+					h.div.class('flex items-center gap-4').children(
+						h.h1
+							.class('text-base font-semibold')
+							.children(
+								'Craft Planner ',
+								h.span.class('text-muted').children(`· ${name}`)
+							),
+						h.nav
+							.attr('aria-label', 'Pages')
+							.class('flex gap-1')
+							.children(
+								NavLink(
+									h,
+									AppRoute.Planner.href(),
+									'Planner',
+									model.route._tag !== 'Settings'
+								),
+								NavLink(
+									h,
+									AppRoute.Settings.href(),
+									'Settings',
+									model.route._tag === 'Settings'
+								)
+							)
+					),
 					AsyncResult.isSuccess(game) &&
 						h.p.class('text-xs text-muted').children(
 							`${formatQty(game.value.recipes.length)} recipes from the `,
@@ -49,7 +93,12 @@ export const App = Html.component({
 							` (${game.value.source.license}), ${game.value.importedAt}`
 						)
 				),
-			Planner(h, { key: model.gameId, props: { gameId: model.gameId } })
+			model.route._tag === 'Settings'
+				? SettingsPage(h, {
+						key: model.gameId,
+						props: { gameId: model.gameId },
+					})
+				: Planner(h, { key: model.gameId, props: { gameId: model.gameId } })
 		)
 	},
 })
