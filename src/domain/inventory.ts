@@ -48,12 +48,18 @@ export const workstationLabels: Record<typeof Workstation.Type.state, string> =
 		'output-full': 'Output full',
 	}
 
+export const InventoryBase = Schema.Struct({
+	id: Schema.NonEmptyString,
+	name: Schema.NonEmptyString,
+})
+
 /** Versioned, read-only snapshot written by the host's export mod. */
 export const InventorySnapshot = Schema.Struct({
 	version: Schema.Literal(1),
 	game: Schema.NonEmptyString,
 	exportedAt: Schema.String,
 	language: Schema.String,
+	base: Schema.optionalKey(InventoryBase),
 	live: Schema.optionalKey(
 		Schema.Struct({
 			session: Schema.NonEmptyString,
@@ -200,7 +206,11 @@ export function inventoryPreview(
 		{ id: string; name: string; qty: number; item: string | null }
 	>()
 	for (const container of snapshot.containers) {
-		if (!selected.includes(container.id)) continue
+		if (
+			!selected.includes(container.id) &&
+			!(snapshot.base && container.kind !== 'backpack')
+		)
+			continue
 		for (const stack of container.items) {
 			if (stack.qty === 0) continue
 			const alias = Object.hasOwn(aliases, stack.id)

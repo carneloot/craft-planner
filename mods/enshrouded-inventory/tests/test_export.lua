@@ -4,6 +4,8 @@ local original_print = print
 local utc_date = os.date
 local command, output, reply, opens, reads, current, files, last_path
 local tick, in_callback, scans, logs = nil, false, 0, {}
+local world_data, data_pending, key_pressed, window_def, window_click
+local altar_command, replies = nil, {}
 local now = 1798761599
 os.time = function() return now end
 local timestamp = "2026-12-31T23:59:59Z"
@@ -136,8 +138,10 @@ function world:entities() scans = scans + 1; return current.entities end
 emf = setmetatable({
   dir = "C:\\Game\\emf\\mods\\planner_inventory",
   command = function(name, _, fn, options)
-    assert(name == "export" and options == nil, "command must not be public")
-    command = fn
+    assert(options == nil, "command must not be public")
+    if name == "export" then command = fn
+    elseif name == "altars" then altar_command = fn
+    else error("unexpected command " .. name) end
   end,
   sender = function() return current.sender end,
   local_player = function() return current.host end,
@@ -148,6 +152,19 @@ emf = setmetatable({
     assert(key == "radius"); return current.radius
   end,
   on_tick = function(fn) tick = fn end,
+  on_world_data = function(fn) world_data, data_pending = fn, true end,
+  save_world_data = function(text)
+    if current.save_error then return false end
+    current.world_data = text
+    return true
+  end,
+  on_key = function(key, fn) assert(key == "altar_key"); key_pressed = fn end,
+  window = function(id, def, fn)
+    assert(id == "altar" and in_callback)
+    window_def, window_click = def, fn
+    return true
+  end,
+  window_close = function(id) assert(id == "altar"); window_def = nil end,
   session_token = function() return current.token or "game-process-1-world-1" end,
   session = function() return current.session == nil and 1 or current.session end,
   log = function(text) logs[#logs + 1] = text; if current.log_error then error("log failure") end end,
@@ -168,7 +185,7 @@ emf = setmetatable({
     if current.encode_nil then return nil, "mock invalid UTF-8" end
     return encode(v)
   end},
-  reply = function(text) reply = text end,
+  reply = function(text) reply = text; replies[#replies + 1] = text end,
 }, {__index = function(_, key) error("Unapproved emf API: " .. key) end})
 
 io.open = function(path, mode)
@@ -203,6 +220,7 @@ local function run(c, args, keep_files)
   current, output, reply, opens, reads = c, nil, nil, 0, {}
   if not keep_files then files = {} end
   in_callback = true
+  if data_pending then world_data(world, c.world_data or ""); data_pending = false end
   command(world, args or {})
   in_callback = false
   return output, reply
@@ -309,6 +327,7 @@ local function step(delta, expected)
   output, reads, opens = nil, {}, 0
   local before = scans
   in_callback = true
+  if data_pending then world_data(world, current.world_data or ""); data_pending = false end
   assert(pcall(tick, world), "live callback escaped and would pause the mod")
   in_callback = false
   if expected then
@@ -473,3 +492,140 @@ json, message = run(c)
 assert(json, message)
 original_print((json:gsub("\n$", "")))
 io.stderr:write("Lua world-progress diagnostic checks passed: host, outside radius, missing position, raw zero\n")
+
+-- Select through the public in-game picker. A distant host and a tempting second
+-- altar must not move the source. Use unequal axis lengths to catch a sphere or
+-- accidental doubling of the full dimensions, including the vertical faces.
+local base_id = "01234567-89ab-cdef-0123-456789abcdef"
+local other_id = "11111111-2222-3333-4444-555555555555"
+c = fixture(); current = c
+c.entities = {7, 20, 21, 22, 60, 61}
+c.components[60] = {BaseIdComponent = {baseId = base_id, wasAbandoned = false,
+  buildZoneSize = {x = 0, y = 0, z = 0}},
+  TriggerShape = {shape = 1, rangeX = 20, rangeY = 30, rangeZ = 40,
+    offset = {localOffset = {x = 0, y = 0, z = 0}, worldOffset = {x = 0, y = 0, z = 0}}}}
+-- An unrelated altar with no readable bounds must not break this picker or scan.
+c.components[61] = {BaseIdComponent = {baseId = other_id, wasAbandoned = false,
+  buildZoneSize = {x = 0, y = 0, z = 0}}}
+c.positions[60], c.positions[61] = {10, 20, 30}, {80, 20, 30}
+c.positions[20], c.positions[21], c.positions[22] = {30, 50, 70}, {-10, -10, -10}, {30.01, 20, 30}
+c.allowed[22], c.allowed[1022] = true, true
+reload()
+in_callback = true
+world_data(world, ""); data_pending = false
+key_pressed(world)
+assert(window_def.rows[2].button == base_id and window_def.rows[3].button == other_id)
+window_click(world, {kind = "click", key = base_id})
+in_callback = false
+assert(c.world_data == "altar:" .. base_id .. "\n" and not window_def)
+c.positions[7] = {2010, 20, 3030}
+json, message = run(c)
+assert(json and json:find('"base":', 1, true), message)
+assert(json:find('"chest:20"', 1, true) and json:find('"chest:21"', 1, true))
+assert(not json:find('"chest:22"', 1, true), "outside x face must not count")
+for _, position in ipairs({{10, 50.01, 30}, {10, 20, 70.01}, {-10.01, 20, 30}, {10, -10.01, 30}, {10, 20, -10.01}}) do
+  c.positions[22] = position
+  json, message = run(c)
+  assert(json and not json:find('"chest:22"', 1, true), message)
+end
+-- New storage anywhere inside the box is discovered without selecting again.
+c.positions[22] = {10, 20, 69}
+json, message = run(c)
+assert(json and json:find('"chest:22"', 1, true), message)
+original_print((json:gsub("\n$", "")))
+-- A reload resolves the saved GUID even when the altar's entity ID changes.
+c.components[62], c.positions[62] = c.components[60], c.positions[60]
+c.components[60], c.positions[60] = nil, nil
+c.entities[5] = 62
+reload(); json, message = run(c)
+assert(json and json:find(base_id, 1, true), message)
+c.components[62].BaseIdComponent.wasAbandoned = true
+json, message = run(c)
+assert(not json and opens == 0 and message:find("Selected altar is unavailable", 1, true), message)
+c.components[62].BaseIdComponent.wasAbandoned = false
+local trigger = c.components[62].TriggerShape
+for _, invalid in ipairs({0, -1, math.huge, 0/0}) do
+  trigger.rangeX = invalid
+  json, message = run(c)
+  assert(not json and opens == 0 and message:find("trigger bounds unavailable", 1, true), message)
+end
+trigger.rangeX = 20
+trigger.shape = 0
+json, message = run(c)
+assert(not json and opens == 0 and message:find("box trigger unavailable", 1, true), message)
+trigger.shape = 1
+trigger.offset.worldOffset.x = 1
+json, message = run(c)
+assert(not json and opens == 0 and message:find("offset trigger is unsupported", 1, true), message)
+trigger.offset.worldOffset.x = 0
+c.components[62].TriggerShape = nil
+json, message = run(c)
+assert(not json and opens == 0 and message:find("box trigger unavailable", 1, true), message)
+c.components[62].TriggerShape = trigger
+c.live_export = true
+step(0, true)
+local pinned_live = files[live_path]
+c.components[1022].Inventory = nil
+step(2, false)
+assert(files[live_path] == pinned_live, "partial inventory must not publish fresh totals")
+c.components[1022].Inventory = inventory({{202, 17}})
+-- Switching back and forth must change live identity even in the same second.
+in_callback = true
+key_pressed(world)
+window_click(world, {kind = "click", key = "nearby"})
+in_callback = false
+c.positions[7] = {10, 20, 30}
+step(2, true)
+-- Corrupt persisted data fails closed; an explicit picker choice repairs it.
+timestamp = "2026-12-31T23:59:59Z"
+c.world_data = "broken"; reload()
+json, message = run(c)
+assert(not json and opens == 0 and message:find("Invalid saved altar", 1, true), message)
+in_callback = true; key_pressed(world)
+c.save_error = true
+window_click(world, {kind = "click", key = base_id})
+assert(c.world_data == "broken", "save refusal must not change selection")
+c.save_error = nil
+window_click(world, {kind = "click", key = base_id})
+in_callback = false
+json, message = run(c)
+assert(json and json:find(base_id, 1, true), message)
+-- A new world's callback resets the selected GUID instead of borrowing the last base.
+in_callback = true; world_data(world, ""); in_callback = false
+json, message = run(c)
+assert(json and not json:find('"base":', 1, true), message)
+io.stderr:write("Lua altar checks passed: picker, far host, box faces/corners, discovery, persistence, entity renumbering, unavailable base, partial inventory, source switching and world isolation\n")
+
+-- Diagnostics must remain usable when invalid live bounds prevent the picker
+-- from opening, without reading inventories or changing the selected source.
+c = fixture(); current = c
+c.entities = {60, 61}
+c.components[60] = {BaseIdComponent = {baseId = base_id, wasAbandoned = false,
+  buildZoneSize = {x = 0, y = 0, z = 0}},
+  TriggerShape = {shape = 1, rangeX = 80, rangeY = 70, rangeZ = 60,
+    offset = {localOffset = {x = 1, y = 2, z = 3}, worldOffset = {x = 4, y = 5, z = 6}}},
+  NetworkLevel = {level = 3}}
+c.components[61] = {BaseIdComponent = {baseId = other_id, wasAbandoned = true,
+  buildZoneSize = {x = 20, y = 30, z = 40}}}
+c.positions[60] = {11, 22, 33}
+c.world_data = "altar:" .. base_id .. "\n"
+reload(); replies, reads, opens = {}, {}, 0
+assert(altar_command, "missing read-only altar diagnostic command")
+in_callback = true; altar_command(world, {}); in_callback = false
+local diagnostic = table.concat(replies, "\n")
+assert(diagnostic:find("entity=60", 1, true) and diagnostic:find(base_id, 1, true), diagnostic)
+assert(diagnostic:find("buildZoneSize=(0, 0, 0)", 1, true), diagnostic)
+assert(diagnostic:find("position=(11, 22, 33)", 1, true), diagnostic)
+assert(diagnostic:find("range=(80, 70, 60)", 1, true), diagnostic)
+assert(diagnostic:find("localOffset=(1, 2, 3)", 1, true), diagnostic)
+assert(diagnostic:find("worldOffset=(4, 5, 6)", 1, true), diagnostic)
+assert(diagnostic:find("level=3", 1, true) and diagnostic:find("abandoned=true", 1, true), diagnostic)
+assert(diagnostic:find("TriggerShape=missing", 1, true), diagnostic)
+assert(opens == 0 and next(reads) == nil and c.world_data == "altar:" .. base_id .. "\n")
+for _, restriction in ipairs({"chat", "client", "arguments"}) do
+  c.sender.chat = restriction == "chat"; c.server = restriction ~= "client"
+  replies = {}
+  in_callback = true; altar_command(world, restriction == "arguments" and {"1033"} or {}); in_callback = false
+  assert(not table.concat(replies):find("entity=", 1, true), "diagnostics must reject " .. restriction)
+end
+io.stderr:write("Lua altar diagnostics passed: zero bounds, live trigger fields, missing components, read-only host-local access\n")

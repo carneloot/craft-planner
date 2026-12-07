@@ -7,6 +7,118 @@ local API_PATH = EXPORT_DIR .. "inventory-api.json"
 local GENERATION_PATH = EXPORT_DIR .. "inventory-live-generation.txt"
 local MAX_SAFE_INTEGER = 9007199254740991
 
+-- Only a saved base GUID crosses callbacks, never an ECS proxy or session entity ID.
+local selected_base, selection_error, world_data_ready
+local selection_generation = 0
+emf.on_world_data(function(_, text)
+  selected_base, selection_error, world_data_ready = nil, nil, true
+  if text ~= "" then
+    selected_base = text:match("^altar:([%x]+%-%x+%-%x+%-%x+%-%x+)\n$")
+    if not selected_base then selection_error = "Invalid saved altar selection; choose an altar again" end
+  end
+  selection_generation = selection_generation + 1
+end)
+
+local function altar_of(world, id)
+  local base = world:get("BaseIdComponent", id)
+  if not base or base.wasAbandoned then return end
+  local x, y, z = world:position(id)
+  if not x then return end
+  return {id = base.baseId, x = x, y = y, z = z,
+    name = string.format("Altar at (%.0f, %.0f, %.0f)", x, y, z)}
+end
+
+local function choose_altar(world)
+  if not world:is_server() or not world_data_ready then error("Load a world you host first") end
+  local x, y, z = world:position(emf.local_player())
+  if not x then error("Host position unavailable") end
+  local nearby, choices = {}, {}
+  for _, id in ipairs(world:entities()) do
+    local altar = altar_of(world, id)
+    if altar then
+      local distance = math.sqrt((altar.x - x)^2 + (altar.y - y)^2 + (altar.z - z)^2)
+      if distance <= 100 then
+        altar.distance = distance
+        nearby[#nearby + 1] = altar
+      end
+    end
+  end
+  table.sort(nearby, function(a, b)
+    if a.distance == b.distance then return a.id < b.id end
+    return a.distance < b.distance
+  end)
+  local rows = {{text = "Choose a base within 100 m. Storage follows that altar, not you."}}
+  if #nearby == 0 then rows[#rows + 1] = {text = "No active altars nearby. Stand near your main altar and try again."} end
+  for _, altar in ipairs(nearby) do
+    choices[altar.id] = true
+    rows[#rows + 1] = {button = altar.id,
+      text = string.format("Track %s · %.1f m%s", altar.name, altar.distance,
+        altar.id == selected_base and " · Selected" or "")}
+  end
+  rows[#rows + 1] = {button = "nearby", text = "Use player radius instead", selected = not selected_base}
+  if not emf.window("altar", {title = "Craft Planner base", world = "server", rows = rows}, function(w, ev)
+    if ev.kind ~= "click" then return end
+    local id = ev.key ~= "nearby" and ev.key or nil
+    if id and not choices[id] then return end
+    if id then
+      local found = false
+      for _, entity in ipairs(w:entities()) do
+        local altar = altar_of(w, entity)
+        if altar and altar.id == id then found = true; break end
+      end
+      if not found then return emf.log("Selected altar is unavailable; open the picker again") end
+    end
+    if not emf.save_world_data(id and "altar:" .. id .. "\n" or "") then
+      return emf.log("Could not save altar selection; previous selection retained")
+    end
+    selected_base, selection_error = id, nil
+    selection_generation = selection_generation + 1
+    emf.window_close("altar")
+    emf.log("Inventory source changed. Reconnect live sync to review " .. (id and "the selected base." or "nearby storage."))
+  end) then error("Close the other EMF window or wheel and try again") end
+end
+
+emf.on_key("altar_key", function(world)
+  local ok, why = pcall(choose_altar, world)
+  if not ok then emf.log("Altar selection failed: " .. tostring(why)) end
+end)
+
+-- Read raw live fields even when the picker rejects an unavailable build size.
+emf.command("altars", ": inspect live altar bounds without changing inventory or selection", function(world, args)
+  local ok, why = pcall(function()
+    local sender = emf.sender()
+    if not sender or sender.chat then error("Use the hosting game's local EMF console, not chat") end
+    if #args ~= 0 then error("This command takes no arguments") end
+    if not world:is_server() then error("Diagnostics require a world you host") end
+    local function vector(v)
+      return "(" .. tostring(v.x) .. ", " .. tostring(v.y) .. ", " .. tostring(v.z) .. ")"
+    end
+    local count = 0
+    for _, id in ipairs(world:entities()) do
+      local base = world:get("BaseIdComponent", id)
+      if base then
+        count = count + 1
+        local x, y, z = world:position(id)
+        local shape = world:get("TriggerShape", id)
+        local level = world:get("NetworkLevel", id)
+        emf.reply("Altar entity=" .. tostring(id) .. " baseId=" .. tostring(base.baseId)
+          .. " abandoned=" .. tostring(base.wasAbandoned)
+          .. " position=" .. vector({x = x, y = y, z = z})
+          .. " buildZoneSize=" .. vector(base.buildZoneSize)
+          .. " level=" .. (level and tostring(level.level) or "missing"))
+        emf.reply("Altar entity=" .. tostring(id) .. (shape and
+          " TriggerShape=" .. tostring(shape.shape)
+          .. " range=" .. vector({x = shape.rangeX, y = shape.rangeY, z = shape.rangeZ})
+          .. " localOffset=" .. vector(shape.offset.localOffset)
+          .. " worldOffset=" .. vector(shape.offset.worldOffset)
+          or " TriggerShape=missing"))
+      end
+    end
+    emf.reply("Altar diagnostics complete: " .. tostring(count) .. " base entities; no inventory or selection changes")
+  end)
+  if not ok then emf.reply("Altar diagnostics failed: " .. tostring(why)) end
+end)
+
 local function item_name(id)
   local name = emf.item_name(id, "game")
   if name and name ~= "" then return name end
@@ -102,11 +214,14 @@ local function encode_snapshot(snapshot)
   return '{"version":1,"game":"enshrouded","exportedAt":' .. encode(snapshot.exportedAt)
     .. ',"language":' .. encode(snapshot.language) .. ',"radius":' .. encode(snapshot.radius)
     .. ',"containers":' .. containers .. ',"diagnostics":' .. encode(snapshot.diagnostics)
+    .. (snapshot.base and ',"base":' .. encode(snapshot.base) or '')
     .. (snapshot.live and ',"live":' .. encode(snapshot.live) or '') .. '}'
 end
 
 local function snapshot_of(world)
   if not world:is_server() then error("Export requires a world you host") end
+  if not world_data_ready then error("Waiting for this world's altar selection") end
+  if selection_error then error(selection_error) end
   local host = emf.local_player()
   if not host or host == 0 or not world:get("PlayerState", host) then
     error("No local host player; dedicated servers and joined games are not supported")
@@ -117,14 +232,36 @@ local function snapshot_of(world)
   end
   local x, y, z = world:position(host)
   if not x then error("Host position unavailable") end
+  local entities, base, base_entity = world:entities(), nil, nil
+  if selected_base then
+    for _, id in ipairs(entities) do
+      local altar = altar_of(world, id)
+      if altar and altar.id == selected_base then base, base_entity = altar, id; break end
+    end
+    if not base then error("Selected altar is unavailable. Last complete inventory retained; no player-radius fallback") end
+    -- Live game evidence: buildZoneSize is zero; a 160 m base has box ranges of 80 m.
+    local shape = world:get("TriggerShape", base_entity)
+    if not shape or shape.shape ~= 1 then error("Selected altar box trigger unavailable") end
+    for _, n in ipairs({shape.rangeX, shape.rangeY, shape.rangeZ}) do
+      if n ~= n or n <= 0 or n == math.huge then error("Selected altar trigger bounds unavailable") end
+    end
+    -- Only centred altar boxes have been validated. Never guess an offset's transform.
+    for _, offset in ipairs({shape.offset.localOffset, shape.offset.worldOffset}) do
+      if offset.x ~= 0 or offset.y ~= 0 or offset.z ~= 0 then
+        error("Selected altar offset trigger is unsupported; last complete inventory retained")
+      end
+    end
+    base.size = {x = shape.rangeX * 2, y = shape.rangeY * 2, z = shape.rangeZ * 2}
+    x, y, z = base.x, base.y, base.z
+  end
   local setup = world:get("InventorySetup", host)
   if not setup or not setup.isInitialized then error("Host inventory is not initialized") end
   local containers = {{id = "backpack:" .. tostring(host), name = "Host backpack and action bar",
     kind = "backpack", craftingAccessible = true, items = items_of(world, host, setup, true)}}
-  local diagnostics = {exporterVersion = "0.4.2", scanned = 0, no_position = 0,
+  local diagnostics = {exporterVersion = "0.5.1", scanned = 0, no_position = 0,
     outside_radius = 0, nearby = 0, accepted = 0, rejected = {}, candidates = {}, serverProgress = {}}
   local seen = {[host] = true}
-  for _, id in ipairs(world:entities()) do
+  for _, id in ipairs(entities) do
     -- World progression is not storage: it can be on the host, outside the storage
     -- radius, or on an entity without a position. Export raw readings so the
     -- planner can sync world flame strength independently of selected containers.
@@ -140,7 +277,10 @@ local function snapshot_of(world)
       local cx, cy, cz = world:position(id)
       if cx then
         local distance = math.sqrt((cx - x)^2 + (cy - y)^2 + (cz - z)^2)
-        if distance <= radius then
+        -- size contains full lengths derived from the selected altar's box trigger.
+        local inside = base and math.abs(cx - x) <= base.size.x / 2
+          and math.abs(cy - y) <= base.size.y / 2 and math.abs(cz - z) <= base.size.z / 2
+        if (base and inside) or (not base and distance <= radius) then
           diagnostics.nearby = diagnostics.nearby + 1
           local storage, placed_item, factory = container_setup(world, id)
           if storage then
@@ -175,7 +315,7 @@ local function snapshot_of(world)
   local language = emf.language()
   return {version = 1, game = "enshrouded", exportedAt = os.date("!%Y-%m-%dT%H:%M:%SZ"),
     language = language and language ~= "" and language or "unknown", radius = radius,
-    containers = containers, diagnostics = diagnostics}
+    containers = containers, diagnostics = diagnostics, base = base}
 end
 
 local function write_file(path, text)
@@ -208,8 +348,8 @@ local function export(world, args)
     path = stem .. "-" .. tostring(suffix) .. ".json"
   end
   write_file(path, json)
-  emf.reply(string.format("Exported host bag and %d loaded placed storage containers (chests/workstations) within %.1f m to %s. Scanned %d entities; %d nearby. Scan diagnostics included.%s",
-    #snapshot.containers - 1, snapshot.radius, path, snapshot.diagnostics.scanned, snapshot.diagnostics.nearby,
+  emf.reply(string.format("Exported host bag and %d loaded placed storage containers (chests/workstations) %s to %s. Scanned %d entities; %d nearby. Scan diagnostics included.%s",
+    #snapshot.containers - 1, snapshot.base and ("in " .. snapshot.base.name) or string.format("within %.1f m", snapshot.radius), path, snapshot.diagnostics.scanned, snapshot.diagnostics.nearby,
     snapshot.language == "unknown" and " Game language unavailable; item names may be internal debug names requiring manual matches." or ""))
 end
 
@@ -279,7 +419,7 @@ local function live_tick(world)
   end
   local snapshot = snapshot_of(world)
   local identity = token .. ":" .. tostring(world_session) .. ":" .. string.format("%.0f", reload_generation())
-    .. ":" .. mode .. ":" .. tostring(transport_generation)
+    .. ":" .. mode .. ":" .. tostring(transport_generation) .. ":source:" .. tostring(selection_generation)
   if identity ~= session then session, sequence = identity, -1 end
   if sequence >= MAX_SAFE_INTEGER then error("Live sequence exhausted; reload the mod") end
   sequence = sequence + 1 -- attempts consume a sequence too, including partial writes

@@ -28,11 +28,31 @@ The inspected upstream revision is [`32f0ac97949101b01be2c93ff3616d604bfa1280`](
 }
 ```
 
-The IDs and names above are illustrative. `exportedAt` is an ISO 8601 UTC timestamp from `os.date("!%Y-%m-%dT%H:%M:%SZ")`. `language` is the framework language code or `unknown`. `radius` is the selected radius in world metres. Container names include distance because the fixed format has no separate distance field.
+The IDs and names above are illustrative. `exportedAt` is an ISO 8601 UTC timestamp from `os.date("!%Y-%m-%dT%H:%M:%SZ")`. `language` is the framework language code or `unknown`. `radius` is the configured player radius in world metres; it does not constrain altar-mode snapshots. Container names include distance from the scan centre.
 
 `containers` and every `items` field are JSON arrays, including empty arrays. Each container aggregates positive stack counts by numeric item ID. IDs are strings. The `backpack:` and `chest:` prefixes prevent collisions between kinds. Entity and inventory links are deduplicated within their traversal. Item types retain the game's numeric identity, but IDs and name mappings may change with game updates.
 
 Exporter 0.1.1 also writes an optional `diagnostics` object. It contains the exporter version, unique non-host entity counts (`scanned`, `no_position`, `outside_radius`, `nearby`, `accepted`), rejection counts keyed by first failed check, and `candidates` keyed by rejected nearby inventory-owner entity ID. Candidate values contain `reason`, `distance`, and `placedItem`, not inventory contents. Empty maps encode as `{}`. These fields are diagnostic metadata, not additional containers or item quantities; the planner's version-1 decoder ignores them.
+
+## Altar targeting in 0.5.0
+
+Version-1 snapshots optionally include `base`. Its required `id` is the persistent altar GUID and `name` is a coordinate label. The exporter also supplies diagnostic `x`, `y`, `z` and `size: {x, y, z}` values. The browser validates and retains `id` and `name`; the companion validates those fields and passes the original snapshot through unchanged. Older snapshots without `base` keep player-radius semantics.
+
+F8 opens an EMF window listing active altars within 100 metres of the host, sorted by distance. Selecting a button re-resolves its GUID and saves `altar:<GUID>\n` through `emf.save_world_data`. Choosing player-radius mode saves empty text. The selection changes only after a successful save. `emf.on_world_data` restores it for each world; invalid saved text blocks exports until the user chooses again. No ECS proxy or altar entity ID crosses callbacks.
+
+Each scan searches the server world's entities for the saved GUID and rejects an unavailable or abandoned altar. It never falls back to the host radius. From 0.5.1, the spatial predicate is an inclusive axis-aligned box centred at the altar position, with half-extents from `TriggerShape.rangeX`, `rangeY`, and `rangeZ`. The exported `base.size` contains twice these ranges, preserving full axis lengths in the snapshot. The configured radius remains present for older consumers but is ignored by base-mode filtering. The host backpack remains a separate container regardless of its distance from the altar. Chests and automated workstations use the same detection and inventory traversal as radius mode.
+
+Hosted-game diagnostics on 2026-12-07 showed zero `buildZoneSize` on all 14 base entities. All had `TriggerShape.shape = 1`, the SDK's Box variant, and zero local and world offsets. The level-4 main altar reported trigger ranges `(80, 80, 80)` and the user confirmed its displayed build area was 160 × 160 × 160 metres. Other levels reported ranges of 20, 40, and 60 metres. This evidence replaces 0.5.0's incorrect reliance on `buildZoneSize`. Missing or non-box triggers, invalid ranges, and nonzero offsets stop the selected-base scan. Listing and selecting altars does not require readable bounds on every base.
+
+After installing 0.5.1, the host reported successful altar targeting and scanning while far from the base. Exact distance, chest-by-chest totals, and whether other players were present were not recorded. This validates the reported session, not every loading state. Runtime comparisons at corners, each face, and after altar upgrades are still required. This mod does not force-load chunks or read game saves. Missing linked inventories abort the scan before publishing a fresh snapshot. The host-local `planner_inventory.altars` command reads live base and trigger fields without inventory reads, file writes, or selection changes.
+
+Altar mode includes all supported non-backpack containers, including newly discovered ones during live sync. The browser remembers every observed tracked container in the connection. If any disappears, it retains the entire last-good inventory rather than mixing cached and fresh counts. Removal or moving a container outside the base requires reconnecting to review the remaining storage. Switching sources increments a generation appended to `live.session`, so connected clients must review the new source. The browser independently checks `base.id` as well. Item mappings and room publishing still consume ordinary absolute inventory totals; no game handles or local connection credentials are needed by room clients.
+
+Evidence at the pinned upstream revision:
+
+- [`BaseIdComponent`](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/sdk/include/emf/generated/components.hpp#L3481-L3498) defines `baseId` as a GUID, `buildZoneSize` as float3, and `wasAbandoned` as a boolean.
+- [Lua callbacks, windows, and per-world storage](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/modding/lua.md) document `on_key`, `window`, `window_close`, `on_world_data`, and the boolean result of `save_world_data`. These APIs predate the existing Lua 1.21 minimum. Per-world mod data is a separate EMF sidecar, not a game save.
+- [Quick Stack's mark persistence](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/mods/quick_stack/README.md#L41-L46) accounts for places far from players being unloaded. The [remote-village runtime checklist](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/engine_parts/re_villages.md#L166-L176) explicitly leaves reading a chest 1–2 km away untested. No public inventory force-load API was found in the inspected Lua bindings.
 
 ## Workstation containers in 0.4.0
 
@@ -92,7 +112,7 @@ The `live_export` boolean setting defaults to false and enables either live tran
 ```json
 {
 	"live": {
-		"session": "<emf.session_token()>:<emf.session()>:<reload generation>:<transport>:<transport generation>",
+		"session": "<emf.session_token()>:<emf.session()>:<reload generation>:<transport>:<transport generation>:source:<source generation>",
 		"sequence": 0,
 		"transport": "folder",
 		"intervalSeconds": 2

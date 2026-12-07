@@ -1,4 +1,8 @@
-import { InventorySnapshot, readInventorySnapshot } from '#domain/inventory'
+import {
+	InventoryBase,
+	InventorySnapshot,
+	readInventorySnapshot,
+} from '#domain/inventory'
 import { DateTime, Effect, Predicate, Schema } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import {
@@ -64,6 +68,7 @@ export const InventorySource = Schema.Union([
 export const InventoryLiveSelection = Schema.Struct({
 	source: InventorySource,
 	session: Schema.String,
+	base: Schema.optionalKey(InventoryBase),
 	selected: Schema.Array(Schema.String),
 	backpacks: Schema.Array(Schema.String),
 	aliases: Schema.Record(Schema.String, Schema.String),

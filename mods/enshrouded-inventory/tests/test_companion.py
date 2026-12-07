@@ -117,6 +117,16 @@ class CompanionHTTPTests(unittest.TestCase):
         self.assertEqual(self.request(headers={"Origin": DEV_ORIGIN})[0], 200)
         self.assertEqual(self.request(headers={"If-None-Match": '"anything"'})[0], 200)
 
+    def test_base_scope_is_preserved_and_validated(self):
+        value = self.snapshot()
+        value["base"] = {"id": "main-base", "name": "Main altar base"}
+        body = self.write(value)
+        self.assertEqual(self.request()[::2], (200, body))
+        for base in [None, {}, {"id": "main-base"}, {"id": 42, "name": "Base"}]:
+            value["base"] = base
+            self.write(value)
+            self.assertEqual(self.request()[0], 503)
+
     def test_authorization_required_exactly_in_header(self):
         self.write()
         for authorization in [None, "", "Bearer wrong", "Basic " + self.token, "Bearer " + self.token + "x", "Bearer é"]:

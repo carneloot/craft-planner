@@ -14,7 +14,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-VERSION = "0.4.2"
+VERSION = "0.5.1"
 MAX_BODY = 5 * 1024 * 1024
 MAX_INTEGER = 2**53 - 1
 EXPORT_PATH = Path(__file__).resolve().parent / "export" / "inventory-api.json"
@@ -71,6 +71,10 @@ def validate_snapshot(value):
         or not isinstance(value.get("containers"), list)
     ):
         raise ValueError()
+    if "base" in value:
+        base = value["base"]
+        if not isinstance(base, dict) or not nonempty(base.get("id")) or not nonempty(base.get("name")):
+            raise ValueError()
     interval = live.get("intervalSeconds", 2)
     if not safe_integer(interval, 1) or interval > 60:
         raise ValueError()
