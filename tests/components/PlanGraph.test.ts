@@ -4,14 +4,69 @@ import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { PlanGraph } from '../../src/components/PlanGraph.ts'
+import { RouteGraph } from '../../src/components/RouteGraph.ts'
 import { TrackViewport } from '../../src/components/TrackViewport.ts'
 import { GetGame } from '../../src/queries/GetGame.ts'
 import { game, helmetPlan, uiLayer } from '../fixtures.ts'
 
 const graph = HtmlLocator.role('img')
 const bars = HtmlLocator.role('button', { name: /^Bars, 8 needed/ })
+const connections = Locator.attr('marker-end', 'url(#arrow)')
+const pointsOf = (path: string) => {
+	const numbers = path.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+	return Array.from({ length: numbers.length / 2 }, (_, i) => [
+		numbers[i * 2]!,
+		numbers[i * 2 + 1]!,
+	])
+}
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
+	it.effect(
+		'ignores stale routes and keeps connections on routing failure',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet'],
+				})
+				const paths = () => p.root.all(connections).map((node) => node.attrs!.d)
+				const before = paths()
+				yield* p.mounted(RouteGraph, {
+					key: 'previous geometry',
+					routes: [
+						[
+							{ x: 11, y: 13 },
+							{ x: 17, y: 13 },
+						],
+					],
+				})
+				expect(paths()).toEqual(before)
+				expect(p.root.get(graph).attrs!['aria-busy']).toBe('true')
+				const nodes = ['Bars', 'Helmet', 'Ore'].map((item) => {
+					const card = p.root.get(
+						HtmlLocator.role('button', { name: new RegExp(`^${item},`) })
+					)
+					const [x, y] = card
+						.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+						.map(Number)
+					return { item, x: x!, y: y! }
+				})
+				const key = JSON.stringify({
+					nodes,
+					edges: [
+						{ from: 'Bars', to: 'Helmet' },
+						{ from: 'Ore', to: 'Bars' },
+					],
+				})
+				yield* p.mounted(RouteGraph, { key, routes: null })
+				expect(paths()).toEqual(before)
+				expect(p.root.get(graph).attrs!['aria-busy']).toBe('false')
+				yield* p
+					.expect(Locator.text('Connection routing unavailable'))
+					.toExist()
+			})
+	)
+
 	it.effect(
 		'renders the supply chain and emits edits from a keyboard-opened panel',
 		() =>
@@ -109,8 +164,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 					.get(bars)
 					.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
 					.map(Number)
-				const paths = () =>
-					p.root.all(Locator.tag('polyline')).map((node) => node.attrs!.points)
+				const paths = () => p.root.all(connections).map((node) => node.attrs!.d)
 				const originalPaths = paths()
 				yield* p.fire(bars, 'pointerdown', {
 					pointerId: 1,
@@ -137,9 +191,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 						return { x: x! + 110, y: y! + 32 }
 					})
 				for (const path of paths()) {
-					const points = path!
-						.split(' ')
-						.map((point) => point.split(',').map(Number))
+					const points = pointsOf(path!)
 					const start = points[0]!
 					const end = points.at(-1)!
 					expect(
@@ -251,12 +303,11 @@ layer(
 			type Point = { x: number; y: number }
 			const cross = (a: Point, b: Point, c: Point) =>
 				(b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
-			const paths = p.root.all(Locator.tag('polyline')).map((node) =>
-				node.attrs!.points!.split(' ').map((point) => {
-					const [x, y] = point.split(',')
-					return { x: Number(x), y: Number(y) }
-				})
-			)
+			const paths = p.root
+				.all(connections)
+				.map((node) =>
+					pointsOf(node.attrs!.d!).map(([x, y]) => ({ x: x!, y: y! }))
+				)
 			expect(paths).toHaveLength(6)
 			for (let i = 0; i < paths.length; i++)
 				for (const other of paths.slice(i + 1))

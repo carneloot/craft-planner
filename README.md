@@ -23,6 +23,8 @@ Built with [Effect UI](https://effect.website) (`effect/ui`) and deployed to Clo
 - `src/queries/GetGame.ts` loads a game's recipe file. `src/state/SavedPlans.ts` keeps targets, recipe choices, gather overrides, and owned counts per game in `localStorage`, as an Atom that components read.
 - `src/components/Planner.ts` is the main screen; `PlanGraph.ts` lays the plan out with dagre and draws it as SVG.
 
+Graph connections use libavoid-js in a Web Worker. See the [third-party notices](public/third-party-notices.txt) for its license and source.
+
 ## Adding a game
 
 1. Write an import script that produces `GameData` JSON in `public/games/<id>.json`.

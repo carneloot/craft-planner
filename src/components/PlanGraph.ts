@@ -11,7 +11,15 @@ import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { Select } from '../fluid/components/select'
+import {
+	NODE_HEIGHT,
+	NODE_WIDTH,
+	roundedPath,
+	routeMidpoint,
+} from './graphRouting.ts'
+import { RoutedGraph, type RoutingInput } from './graphRoutingRpc.ts'
 import { indexFor, planFor } from './plans.ts'
+import { RouteGraph } from './RouteGraph.ts'
 import { TrackViewport } from './TrackViewport.ts'
 import {
 	Button,
@@ -22,8 +30,8 @@ import {
 	QtyInput,
 } from './ui.ts'
 
-const WIDTH = 220
-const HEIGHT = 64
+const WIDTH = NODE_WIDTH
+const HEIGHT = NODE_HEIGHT
 const PAD = 24
 const MIN_SCALE = 0.1
 const MAX_SCALE = 3
@@ -41,6 +49,13 @@ interface Laid {
 }
 
 const layouts = new WeakMap<Plan, Laid>()
+
+function routingInput(laid: Laid): RoutingInput {
+	return {
+		nodes: laid.nodes.map(({ node, x, y }) => ({ item: node.item, x, y })),
+		edges: laid.edges.map(({ from, to }) => ({ from, to })),
+	}
+}
 
 /** Lays the plan out once per plan, ingredients left of what they make. */
 function layoutPlan(plan: Plan): Laid {
@@ -263,6 +278,7 @@ function zoomAround(
 }
 
 const PlanGraphMessage = UiSchema.TaggedEnum({
+	Routed: { result: RoutedGraph },
 	Resized: { box: Box },
 	Wheeled: {
 		x: Schema.Number,
@@ -316,14 +332,25 @@ export const PlanGraphEvents = UiSchema.TaggedEnum({
 function layoutOf(
 	game: AsyncResult.AsyncResult<GameData, unknown>,
 	saved: SavedPlan,
-	dragged: typeof DraggedNode.Type | null = null
+	dragged: typeof DraggedNode.Type | null = null,
+	routed: typeof RoutedGraph.Type | null = null
 ) {
-	return AsyncResult.isSuccess(game)
-		? positionLayout(layoutPlan(planFor(indexFor(game.value), saved)), {
-				...saved.nodePositions,
-				...(dragged ? { [dragged.item]: dragged.position } : {}),
-			})
-		: undefined
+	if (!AsyncResult.isSuccess(game)) return undefined
+	let laid = positionLayout(
+		layoutPlan(planFor(indexFor(game.value), saved)),
+		saved.nodePositions ?? {}
+	)
+	if (routed?.routes && routed.key === JSON.stringify(routingInput(laid))) {
+		const routes = routed.routes
+		laid = {
+			...laid,
+			edges: laid.edges.map((edge, i) => ({ ...edge, points: routes[i]! })),
+		}
+	}
+	// Draft moves get immediate connections; obstacle routing runs after saving.
+	return dragged
+		? positionLayout(laid, { [dragged.item]: dragged.position })
+		: laid
 }
 
 /**
@@ -351,6 +378,7 @@ export const PlanGraph = Html.component({
 		draggedNode: Schema.NullOr(DraggedNode),
 		hovered: Schema.NullOr(Schema.String),
 		selected: Schema.NullOr(Schema.String),
+		routed: Schema.NullOr(RoutedGraph),
 	}),
 	message: PlanGraphMessage,
 	events: PlanGraphEvents,
@@ -372,11 +400,17 @@ export const PlanGraph = Html.component({
 		draggedNode: null,
 		hovered: null,
 		selected: null,
+		routed: null,
 	}),
 	update: ($, message) => {
 		const { camera, box } = $.model
 		const laid = () =>
-			layoutOf($.queries.game, $.reads.saved, $.model.draggedNode)
+			layoutOf(
+				$.queries.game,
+				$.reads.saved,
+				$.model.draggedNode,
+				$.model.routed
+			)
 		const zoomCentre = (factor: number) =>
 			box
 				? $.evolve({
@@ -385,6 +419,25 @@ export const PlanGraph = Html.component({
 					})
 				: $.model
 		return PlanGraphMessage.match(message, {
+			Routed: ({ result }) => {
+				const current = layoutOf($.queries.game, $.reads.saved)
+				if (!current || result.key !== JSON.stringify(routingInput(current)))
+					return $.model
+				const routed = layoutOf(
+					$.queries.game,
+					$.reads.saved,
+					$.model.draggedNode,
+					result
+				)!
+				return $.evolve({
+					routed: result,
+					...(box &&
+					$.model.fitted &&
+					Object.keys($.model.pointers).length === 0
+						? { camera: fitCamera(box, routed) }
+						: {}),
+				})
+			},
 			Resized: ({ box }) => {
 				const current = laid()
 				return $.evolve({
@@ -570,8 +623,11 @@ export const PlanGraph = Html.component({
 		const laid = layoutOf(
 			game,
 			h.reads.saved,
-			model.moved >= CLICK_SLOP ? model.draggedNode : null
+			model.moved >= CLICK_SLOP ? model.draggedNode : null,
+			model.routed
 		)!
+		const graph = routingInput(layoutOf(game, h.reads.saved)!)
+		const routing = model.routed?.key !== JSON.stringify(graph)
 		const targets = new Set(h.props.targets)
 		const focus = model.hovered ?? model.selected
 		const chain = focus ? supplyChain(plan, focus) : undefined
@@ -610,6 +666,7 @@ export const PlanGraph = Html.component({
 				h.svg
 					.attrs({
 						role: 'img',
+						'aria-busy': routing ? 'true' : 'false',
 						'aria-label': `Crafting graph with ${laid.nodes.length} items. Drag nodes to move, empty space to pan, scroll to zoom.`,
 					})
 					.class(
@@ -667,7 +724,7 @@ export const PlanGraph = Html.component({
 							.children(
 								h.g.children(
 									laid.edges.map((edge) => {
-										const mid = edge.points[Math.floor(edge.points.length / 2)]
+										const mid = routeMidpoint(edge.points)
 										const lit =
 											chain !== undefined &&
 											chain.has(edge.from) &&
@@ -678,10 +735,8 @@ export const PlanGraph = Html.component({
 												chain === undefined || lit ? '1' : '0.15'
 											)
 											.children(
-												h.polyline.attrs({
-													points: edge.points
-														.map((p) => `${p.x},${p.y}`)
-														.join(' '),
+												h.path.attrs({
+													d: roundedPath(edge.points),
 													fill: 'none',
 													stroke: lit
 														? 'var(--color-ember)'
@@ -836,37 +891,56 @@ export const PlanGraph = Html.component({
 						h.reads.settings.productionSpeed
 					)
 			)
-		return h.div.class('flex min-h-0 flex-1 flex-col').children(
-			canvas,
-			h.div
-				.class(
-					'flex shrink-0 items-center justify-between gap-3 border-t border-border px-3 py-2'
+		return h.div
+			.class('flex min-h-0 flex-1 flex-col')
+			.onMount(
+				RouteGraph({ graph }).pipe(
+					Mount.map((result) => PlanGraphMessage.Routed({ result }))
 				)
-				.children(
-					h.div
-						.class(
-							'flex overflow-hidden rounded-md border border-border bg-surface-3'
-						)
-						.children(
-							ZoomButton(h, '+', 'Zoom in', PlanGraphMessage.ClickedZoomIn()),
-							ZoomButton(h, '−', 'Zoom out', PlanGraphMessage.ClickedZoomOut()),
-							ZoomButton(h, '⤢', 'Fit to view', PlanGraphMessage.ClickedFit())
-						),
-					h.span
-						.class('hidden text-xs text-muted-foreground md:block')
-						.children('Drag nodes to arrange'),
-					h.button
-						.attrs({
-							type: 'button',
-							title: 'Restore automatic positions for this plan',
-						})
-						.class(
-							'min-h-11 shrink-0 cursor-pointer rounded-md px-3 text-xs text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember'
-						)
-						.on('click', PlanGraphMessage.ClickedResetLayout())
-						.children('Reset layout')
-				)
-		)
+			)
+			.children(
+				canvas,
+				h.div
+					.class(
+						'flex shrink-0 items-center justify-between gap-3 border-t border-border px-3 py-2'
+					)
+					.children(
+						h.div
+							.class(
+								'flex overflow-hidden rounded-md border border-border bg-surface-3'
+							)
+							.children(
+								ZoomButton(h, '+', 'Zoom in', PlanGraphMessage.ClickedZoomIn()),
+								ZoomButton(
+									h,
+									'−',
+									'Zoom out',
+									PlanGraphMessage.ClickedZoomOut()
+								),
+								ZoomButton(h, '⤢', 'Fit to view', PlanGraphMessage.ClickedFit())
+							),
+						h.span
+							.attr('role', 'status')
+							.class('min-w-0 text-xs text-muted-foreground')
+							.children(
+								routing
+									? 'Routing connections…'
+									: model.routed?.routes === null
+										? 'Connection routing unavailable'
+										: 'Drag nodes to arrange'
+							),
+						h.button
+							.attrs({
+								type: 'button',
+								title: 'Restore automatic positions for this plan',
+							})
+							.class(
+								'min-h-11 shrink-0 cursor-pointer rounded-md px-3 text-xs text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember'
+							)
+							.on('click', PlanGraphMessage.ClickedResetLayout())
+							.children('Reset layout')
+					)
+			)
 	},
 })
 
