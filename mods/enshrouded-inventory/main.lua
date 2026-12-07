@@ -1,0 +1,177 @@
+-- EMF Lua >=1.21, API >=29. All ECS access stays inside the command's world callback.
+-- Source evidence and the conservative chest predicate are documented in API.md.
+local GENERIC = 4
+local EXPORT_DIR = emf.dir .. "\\export\\"
+
+local function item_name(id)
+  local name = emf.item_name(id, "game")
+  if name and name ~= "" then return name end
+  local info = emf.item_info(id)
+  return info and info.name ~= "" and info.name or ("Item " .. tostring(id))
+end
+
+local function items_of(world, owner, setup, backpack)
+  local totals, seen = {}, {}
+  local function add(id)
+    if id == 0 or seen[id] then return end
+    seen[id] = true
+    local inventory = world:get("Inventory", id)
+    if not inventory then error("Inventory " .. tostring(id) .. " is unavailable; export aborted") end
+    for i = 1, #inventory.slots do
+      local stack = inventory.slots[i]
+      -- HashKey32 and EntityId are plain numbers in Lua, not .value/.id structs.
+      local item, qty = stack.id, stack.data.count
+      if item ~= 0 and qty > 0 then totals[item] = (totals[item] or 0) + qty end
+    end
+  end
+  -- A player's own Inventory is deliberately not read. Only Generic links are the bag/bar.
+  if not backpack and world:get("Inventory", owner) then add(owner) end
+  for i = 1, #setup.linksEntities do
+    if not backpack or setup.linksCategories[i] == GENERIC then add(setup.linksEntities[i]) end
+  end
+  local items = {}
+  for id, qty in pairs(totals) do
+    items[#items + 1] = {id = tostring(id), name = item_name(id), qty = qty}
+  end
+  table.sort(items, function(a, b) return a.id < b.id end)
+  return items
+end
+
+local function chest_setup(world, id)
+  local setup = world:get("InventorySetup", id)
+  if not setup then return nil, "no_inventory_setup" end
+  if not setup.isInitialized then return nil, "uninitialized" end
+  -- Quick Stack's exclusions alone also admit stations/feeders. Require a storage-upgrade
+  -- template or the storage item family, plus UsedItem to exclude unplaced world loot.
+  for _, component in ipairs({"PlayerState", "AnimalSaved", "DestroyOnLoot", "LifeTime", "CreateItemLoot", "Crafting"}) do
+    if world:get(component, id) then return nil, "excluded_" .. component end
+  end
+  if world:template("ActiveNpcState", id) then return nil, "excluded_ActiveNpcState" end
+  if world:template("AnimalTarget", id) then return nil, "excluded_AnimalTarget" end
+  local used = world:get("UsedItem", id)
+  if not used or used.itemId == 0 then return nil, "missing_UsedItem" end
+  if not world:template("UpgradeStorage", id) then
+    local info = emf.item_info(used.itemId)
+    -- Capacity, tier, and variant can change on upgrade. This matches their family,
+    -- not a list of individual chest names or localized display text.
+    if not info or not info.name:match("^Prop_Storage_%d+_T%d+_[%w_]+$") then
+      return nil, "unrecognized_storage"
+    end
+  end
+  return setup, used.itemId
+end
+
+-- EMF encodes an empty table as {}, and ignores metatables. Compose the two schema array
+-- fields explicitly; every scalar/object still goes through the framework's JSON encoder.
+local function encode_array(values, encode)
+  local parts = {}
+  for i, value in ipairs(values) do parts[i] = encode(value) end
+  return "[" .. table.concat(parts, ",") .. "]"
+end
+
+local function encode_snapshot(snapshot)
+  local function encode(value)
+    local text, why = emf.json.encode(value)
+    if not text then error("Cannot encode inventory JSON: " .. tostring(why)) end
+    return text
+  end
+  local containers = encode_array(snapshot.containers, function(container)
+    return '{"id":' .. encode(container.id) .. ',"name":' .. encode(container.name)
+      .. ',"kind":' .. encode(container.kind) .. ',"items":'
+      .. encode_array(container.items, encode) .. '}'
+  end)
+  return '{"version":1,"game":"enshrouded","exportedAt":' .. encode(snapshot.exportedAt)
+    .. ',"language":' .. encode(snapshot.language) .. ',"radius":' .. encode(snapshot.radius)
+    .. ',"containers":' .. containers .. ',"diagnostics":' .. encode(snapshot.diagnostics) .. '}'
+end
+
+local function export(world, args)
+  -- Default EMF commands allow chat admins. Explicitly reject ALL chat senders, even admins.
+  local sender = emf.sender()
+  if not sender or sender.chat then error("Use the hosting game's local EMF console, not chat") end
+  if not world:is_server() then error("Export requires a world you host") end
+  local host = emf.local_player()
+  if not host or host == 0 or not world:get("PlayerState", host) then
+    error("No local host player; dedicated servers and joined games are not supported")
+  end
+  if #args ~= 0 then error("This command takes no arguments; set radius in the mod settings") end
+  local radius = emf.setting("radius")
+  if type(radius) ~= "number" or radius ~= radius or radius < 1 or radius > 100 then
+    error("Set the export radius to 1-100 metres in the mod settings")
+  end
+  local x, y, z = world:position(host)
+  if not x then error("Host position unavailable") end
+  local setup = world:get("InventorySetup", host)
+  if not setup or not setup.isInitialized then error("Host inventory is not initialized") end
+  local containers = {{id = "backpack:" .. tostring(host), name = "Host backpack and action bar",
+    kind = "backpack", items = items_of(world, host, setup, true)}}
+  local diagnostics = {exporterVersion = "0.1.3", scanned = 0, no_position = 0,
+    outside_radius = 0, nearby = 0, accepted = 0, rejected = {}, candidates = {}}
+  local seen = {[host] = true}
+  for _, id in ipairs(world:entities()) do
+    if not seen[id] then
+      seen[id] = true
+      diagnostics.scanned = diagnostics.scanned + 1
+      local cx, cy, cz = world:position(id)
+      if cx then
+        local distance = math.sqrt((cx - x)^2 + (cy - y)^2 + (cz - z)^2)
+        if distance <= radius then
+          diagnostics.nearby = diagnostics.nearby + 1
+          local chest, placed_item = chest_setup(world, id)
+          if chest then
+            diagnostics.accepted = diagnostics.accepted + 1
+            containers[#containers + 1] = {id = "chest:" .. tostring(id),
+              name = item_name(placed_item) .. " #" .. tostring(id) .. string.format(" (%.1f m)", distance),
+              kind = "chest", items = items_of(world, id, chest, false)}
+          else
+            local reason = placed_item
+            diagnostics.rejected[reason] = (diagnostics.rejected[reason] or 0) + 1
+            -- Metadata only: never read a rejected entity's inventory slots. A keyed object
+            -- keeps empty diagnostics valid under EMF's empty-table JSON encoding.
+            if reason ~= "no_inventory_setup" then
+              local used = world:get("UsedItem", id)
+              diagnostics.candidates[tostring(id)] = {reason = reason, distance = distance,
+                placedItem = used and used.itemId ~= 0 and item_name(used.itemId) or "unknown"}
+            end
+          end
+        else
+          diagnostics.outside_radius = diagnostics.outside_radius + 1
+        end
+      else
+        diagnostics.no_position = diagnostics.no_position + 1
+      end
+    end
+  end
+  table.sort(containers, function(a, b) return a.id < b.id end)
+  local language = emf.language()
+  local snapshot = {version = 1, game = "enshrouded", exportedAt = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+    language = language and language ~= "" and language or "unknown", radius = radius,
+    containers = containers, diagnostics = diagnostics}
+  -- Derive the filename from the same UTC timestamp stored inside the snapshot.
+  -- Read and encode everything before opening any export file. Never accept a caller's path.
+  local json = encode_snapshot(snapshot)
+  local stem = EXPORT_DIR .. "inventory-" .. snapshot.exportedAt:gsub("[-:]", "")
+  local path, suffix = stem .. ".json", 1
+  while true do
+    local previous = io.open(path, "rb")
+    if not previous then break end
+    previous:close()
+    suffix = suffix + 1
+    path = stem .. "-" .. tostring(suffix) .. ".json"
+  end
+  local file, why = io.open(path, "wb")
+  if not file then error("Cannot open " .. path .. ": " .. tostring(why)) end
+  local written, write_error = file:write(json, "\n")
+  local closed, close_error = file:close()
+  if not written or not closed then
+    error("Export incomplete at " .. path .. ": " .. tostring(write_error or close_error))
+  end
+  emf.reply(string.format("Exported host bag and %d loaded placed storage chests within %.1f m to %s. Scanned %d entities; %d nearby. Scan diagnostics included.%s",
+    #containers - 1, radius, path, diagnostics.scanned, diagnostics.nearby,
+    snapshot.language == "unknown" and " Game language unavailable; item names may be internal debug names requiring manual matches." or ""))
+end
+
+emf.command("export", ": write a timestamped host inventory snapshot to the mod's export folder", function(world, args)
+  local ok, why = pcall(export, world, args)
+  if not ok then emf.reply("Inventory export failed: " .. tostring(why)) end
+end)

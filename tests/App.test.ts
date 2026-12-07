@@ -101,6 +101,7 @@ layer(uiLayer(undefined, '/enshrouded'), { buildPerTest: true })(
 				})
 				yield* p.type(search, 'helmet')
 				yield* p.click(HtmlLocator.role('option', { name: 'Helmet' }))
+				yield* p.click(HtmlLocator.role('button', { name: 'Add' }))
 				expect(router.location().url).toBe(
 					AppRoute.Planner.href({
 						params: { gameId: game.id },
@@ -238,7 +239,10 @@ layer(
 				yield* p.click(HtmlLocator.role('button', { name: 'Remove Helmet' }))
 				yield* p.expect(Locator.text('Nothing planned yet.')).toExist()
 				expect(router.location().url).toBe('/enshrouded')
-				expect(registry.get(SavedPlans.family(game.id))).toEqual(emptyPlan)
+				expect(registry.get(SavedPlans.family(game.id))).toEqual({
+					...emptyPlan,
+					inventory: { Bars: 3 },
+				})
 				expect(registry.get(Settings.family(game.id))).toEqual({
 					productionSpeed: 200,
 				})

@@ -1,0 +1,461 @@
+import { SavedPlans } from '#state/SavedPlans'
+import { expect, it, layer } from '@effect/vitest'
+import { Effect } from 'effect'
+import { AtomRegistry } from 'effect/reactivity'
+import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
+
+import { InventoryImport } from '../../src/components/InventoryImport.ts'
+import {
+	type InventorySnapshot,
+	inventoryPreview,
+	readInventorySnapshot,
+} from '../../src/domain/inventory.ts'
+import { game, helmetPlan, uiLayer } from '../fixtures.ts'
+
+const snapshot: InventorySnapshot = {
+	version: 1,
+	game: game.id,
+	exportedAt: '2026-12-07T12:00:00Z',
+	language: 'en_us',
+	radius: 50,
+	containers: [
+		{
+			id: 'player',
+			name: 'Your backpack',
+			kind: 'backpack',
+			items: [{ id: 'ore', name: 'Ore', qty: 7 }],
+		},
+		{
+			id: 'chest-1',
+			name: 'Chest 1',
+			kind: 'chest',
+			items: [
+				{ id: 'ore', name: 'Ore', qty: 11 },
+				{ id: 'bars', name: 'Bars', qty: 3 },
+				{ id: 'localized', name: 'Carvão', qty: 5 },
+			],
+		},
+		{
+			id: 'chest-2',
+			name: 'Chest 2',
+			kind: 'chest',
+			items: [{ id: 'ore', name: 'Ore', qty: 100 }],
+		},
+	],
+}
+
+const file = (value: unknown) =>
+	new File([JSON.stringify(value)], 'inventory.json', {
+		type: 'application/json',
+	})
+const input = HtmlLocator.label('Inventory export file')
+const saved = {
+	...helmetPlan,
+	inventory: { Wood: 91, Ore: 2, 'Flame Level 3': 1, 'Altar Level 2': 1 },
+}
+
+it('resolves exact internal names without guessing, and lets manual matches override them', () => {
+	const exported: InventorySnapshot = {
+		...snapshot,
+		containers: snapshot.containers.map((container) => ({
+			...container,
+			items: container.items.map((stack) => ({
+				...stack,
+				name: stack.name === 'Ore' ? 'Material_T1_Ore' : stack.name,
+			})),
+		})),
+	}
+	const data = {
+		...game,
+		itemNames: {
+			Material_T1_Ore: 'Ore',
+			Carvão: 'Uncatalogued weapon',
+		},
+	}
+	const selected = exported.containers.map((container) => container.id)
+	const preview = inventoryPreview(exported, selected, {}, data)
+	expect(preview.inventory).toEqual({ Ore: 118, Bars: 3 })
+	expect(preview.unknown).toEqual([
+		{ id: 'localized', name: 'Uncatalogued weapon', qty: 5, item: null },
+	])
+	expect(inventoryPreview(exported, ['chest-1'], {}, data).inventory).toEqual({
+		Ore: 11,
+		Bars: 3,
+	})
+	expect(
+		inventoryPreview(exported, selected, { ore: 'Wood' }, data).inventory
+	).toEqual({ Wood: 118, Bars: 3 })
+	expect(inventoryPreview(exported, selected, {}, game).inventory).toEqual({
+		Bars: 3,
+	})
+	for (const name of ['Material_T2_Ore', 'Item ore', 'toString']) {
+		const unknown: InventorySnapshot = {
+			...snapshot,
+			containers: [
+				{
+					id: 'player',
+					name: 'Your backpack',
+					kind: 'backpack',
+					items: [{ id: 'ore', name, qty: 13 }],
+				},
+			],
+		}
+		expect(inventoryPreview(unknown, selected, {}, data).inventory).toEqual({})
+	}
+})
+
+layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
+	it.effect(
+		'previews selected containers, maps names, replaces counts, and never adds on reimport',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(InventoryImport, { gameId: game.id })
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Import inventory' }))
+					.toBeAbsent()
+				yield* p.change(input, { files: [file(snapshot)] })
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+				yield* p.change(
+					HtmlLocator.role('checkbox', { name: 'Include Chest 2' }),
+					{ checked: false }
+				)
+				yield* p.click(HtmlLocator.role('button', { name: 'Match items' }))
+				yield* p.expect(Locator.text('2 matched item types')).toExist()
+				yield* p.type(
+					HtmlLocator.role('combobox', { name: 'Match Carvão' }),
+					'Coal'
+				)
+				yield* p.click(HtmlLocator.role('option', { name: /^Coal$/ }))
+				yield* p.expect(Locator.text('3 matched item types')).toExist()
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Adjust item matches' })
+				)
+				yield* p.type(
+					HtmlLocator.role('combobox', { name: 'Match Bars' }),
+					'Wood'
+				)
+				yield* p.click(HtmlLocator.role('option', { name: /^Wood$/ }))
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Review replacement' })
+				)
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+				expect(p.root.emitted).toEqual([])
+				yield* p.click(
+					HtmlLocator.role('button', { name: /^Replace inventory$/ })
+				)
+				const expected = {
+					...saved,
+					inventory: {
+						Ore: 18,
+						Wood: 3,
+						Coal: 5,
+						'Flame Level 3': 1,
+						'Altar Level 2': 1,
+					},
+				}
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(expected)
+				expect(p.root.emitted).toEqual([{ _tag: 'Replaced' }])
+				yield* p.change(input, { files: [file(snapshot)] })
+				yield* p.change(
+					HtmlLocator.role('checkbox', { name: 'Include Chest 2' }),
+					{ checked: false }
+				)
+				yield* p.click(HtmlLocator.role('button', { name: 'Match items' }))
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Review replacement' })
+				)
+				yield* p
+					.expect(
+						Locator.text(
+							'0 changed plan items · 0 added items · 0 removed items'
+						)
+					)
+					.toExist()
+				yield* p.click(
+					HtmlLocator.role('button', { name: /^Replace inventory$/ })
+				)
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(expected)
+			})
+	)
+
+	it.effect(
+		'rejects malformed files and cancels previews without changing inventory',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(InventoryImport, { gameId: game.id })
+				yield* p.change(input, { files: [file({ ...snapshot, version: 9 })] })
+				yield* p.expect(HtmlLocator.role('alert')).toExist()
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+				yield* p.change(input, { files: [file(snapshot)] })
+				yield* p.click(HtmlLocator.role('button', { name: 'Cancel import' }))
+				yield* p.expect(Locator.text('2 matched item types')).toBeAbsent()
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+				expect(p.root.emitted).toEqual([{ _tag: 'Cancelled' }])
+				yield* p.change(input, {
+					files: [
+						file({
+							...snapshot,
+							containers: [
+								{
+									id: 'unknown',
+									name: 'Unknown chest',
+									kind: 'chest',
+									items: [{ id: 'toString', name: 'Unknown resource', qty: 4 }],
+								},
+							],
+						}),
+					],
+				})
+				yield* p.click(HtmlLocator.role('button', { name: 'Match items' }))
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: 'Review replacement',
+						})
+					)
+					.toBeDisabled()
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+			})
+	)
+
+	it.effect(
+		'reviews plan changes first, with actual additions and removals, before writing',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(InventoryImport, { gameId: game.id })
+				yield* p.change(input, { files: [file(snapshot)] })
+				yield* p.click(HtmlLocator.role('button', { name: 'Match items' }))
+				yield* p
+					.expect(HtmlLocator.role('button', { name: /^Replace inventory/ }))
+					.toBeAbsent()
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Review replacement' })
+				)
+				yield* p
+					.expect(
+						Locator.text('2 changed plan items · 1 added item · 1 removed item')
+					)
+					.toExist()
+				const rows = p.root
+					.all(HtmlLocator.role('listitem'))
+					.map(Locator.textOf)
+				expect(rows).toHaveLength(3)
+				expect(rows[0]).toContain('Bars')
+				expect(rows[0]).toContain('0 → 3')
+				expect(rows[1]).toContain('Ore')
+				expect(rows[1]).toContain('2 → 118')
+				expect(rows[2]).toContain('Wood')
+				expect(rows[2]).toContain('91 → 0')
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+				expect(p.root.emitted).toEqual([])
+				yield* p.click(
+					HtmlLocator.role('button', {
+						name: 'Replace inventory, skip 1 unmapped',
+					})
+				)
+				expect(registry.get(SavedPlans.family(game.id))).toEqual({
+					...saved,
+					inventory: {
+						Ore: 118,
+						Bars: 3,
+						'Flame Level 3': 1,
+						'Altar Level 2': 1,
+					},
+				})
+				expect(p.root.emitted).toEqual([{ _tag: 'Replaced' }])
+			})
+	)
+
+	it.effect(
+		'keeps the file and aliases when going back, and cancels review without writes',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const originalStorage = localStorage.getItem(`craft-planner:${game.id}`)
+				const p = yield* HtmlPlay.make(InventoryImport, { gameId: game.id })
+				yield* p.change(input, { files: [file(snapshot)] })
+				yield* p.click(HtmlLocator.role('button', { name: 'Match items' }))
+				yield* p.type(
+					HtmlLocator.role('combobox', { name: 'Match Carvão' }),
+					'Coal'
+				)
+				yield* p.click(HtmlLocator.role('option', { name: /^Coal$/ }))
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Review replacement' })
+				)
+				yield* p.click(HtmlLocator.role('button', { name: 'Back to matches' }))
+				yield* p.expect(Locator.text('3 matched item types')).toExist()
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Back to containers' })
+				)
+				yield* p.expect(Locator.text('Selected file: inventory.json')).toExist()
+				yield* p.change(
+					HtmlLocator.role('checkbox', { name: 'Include Chest 2' }),
+					{ checked: false }
+				)
+				yield* p.click(HtmlLocator.role('button', { name: 'Match items' }))
+				yield* p.expect(Locator.text('3 matched item types')).toExist()
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Adjust item matches' })
+				)
+				yield* p.expect(Locator.text('Carvão × 5 → Coal')).toExist()
+				yield* p.type(
+					HtmlLocator.role('combobox', { name: 'Match Ore' }),
+					'Wood'
+				)
+				yield* p.click(HtmlLocator.role('option', { name: /^Wood$/ }))
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Review replacement' })
+				)
+				yield* p.expect(Locator.text('2 → 0')).toExist()
+				yield* p.expect(Locator.text('91 → 18')).toExist()
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+				expect(p.root.emitted).toEqual([])
+				yield* p.click(HtmlLocator.role('button', { name: 'Cancel import' }))
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+				expect(localStorage.getItem(`craft-planner:${game.id}`)).toBe(
+					originalStorage
+				)
+				expect(p.root.emitted).toEqual([{ _tag: 'Cancelled' }])
+			})
+	)
+
+	it.effect('pages a 499-type matching list without losing mappings', () =>
+		Effect.gen(function* () {
+			const registry = yield* AtomRegistry.AtomRegistry
+			const p = yield* HtmlPlay.make(InventoryImport, { gameId: game.id })
+			yield* p.change(input, {
+				files: [
+					file({
+						...snapshot,
+						containers: [
+							{
+								...snapshot.containers[0],
+								items: Array.from({ length: 499 }, (_, i) => ({
+									id: `id-${i}`,
+									name: `Unknown ${i}`,
+									qty: 1,
+								})),
+							},
+						],
+					}),
+				],
+			})
+			yield* p.click(HtmlLocator.role('button', { name: 'Match items' }))
+			yield* p.click(
+				HtmlLocator.role('button', { name: 'Adjust item matches' })
+			)
+			expect(p.root.all(HtmlLocator.role('combobox'))).toHaveLength(20)
+			yield* p.expect(Locator.text('Page 1 of 25')).toExist()
+			yield* p.type(
+				HtmlLocator.role('combobox', { name: 'Match Unknown 0' }),
+				'Ore'
+			)
+			yield* p.click(HtmlLocator.role('option', { name: /^Ore$/ }))
+			yield* p.click(HtmlLocator.role('button', { name: 'Next matches' }))
+			yield* p.expect(Locator.text('Page 2 of 25')).toExist()
+			yield* p
+				.expect(HtmlLocator.role('combobox', { name: 'Match Unknown 20' }))
+				.toExist()
+			yield* p.click(HtmlLocator.role('button', { name: 'Previous matches' }))
+			yield* p.expect(Locator.text('Unknown 0 × 1 → Ore')).toExist()
+			expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+		})
+	)
+})
+
+layer(uiLayer({ ...saved, inventory: { ...saved.inventory, Helmet: 2 } }), {
+	buildPerTest: true,
+})('Inventory review plan membership', (it) => {
+	it.effect(
+		'includes zero-demand plan nodes and follows the current saved targets',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(InventoryImport, { gameId: game.id })
+				yield* p.change(input, { files: [file(snapshot)] })
+				yield* p.click(HtmlLocator.role('button', { name: 'Match items' }))
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Review replacement' })
+				)
+				// Owning both Helmets makes Bars and Ore zero-demand nodes, not non-plan items.
+				yield* p
+					.expect(
+						Locator.text(
+							'3 changed plan items · 1 added item · 2 removed items'
+						)
+					)
+					.toExist()
+				const current = registry.get(SavedPlans.family(game.id))
+				registry.set(SavedPlans.family(game.id), {
+					...current,
+					targets: [{ item: 'Barstool', qty: 1 }],
+				})
+				yield* p.click(HtmlLocator.role('button', { name: 'Back to matches' }))
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Review replacement' })
+				)
+				yield* p
+					.expect(
+						Locator.text('1 changed plan item · 1 added item · 2 removed items')
+					)
+					.toExist()
+				const rows = p.root
+					.all(HtmlLocator.role('listitem'))
+					.map(Locator.textOf)
+				expect(rows[0]).toContain('Wood')
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual(
+					current.inventory
+				)
+			})
+	)
+})
+
+it.effect(
+	'rejects wrong games, invalid quantities, duplicate containers, and unsafe totals',
+	() =>
+		Effect.gen(function* () {
+			for (const invalid of [
+				{ ...snapshot, game: 'another-game' },
+				{
+					...snapshot,
+					containers: [snapshot.containers[0], snapshot.containers[0]],
+				},
+				...[-1, 1.5, Number.MAX_SAFE_INTEGER + 1, '7'].map((qty) => ({
+					...snapshot,
+					containers: [
+						{
+							id: '1',
+							name: 'Chest',
+							kind: 'chest',
+							items: [{ id: 'ore', name: 'Ore', qty }],
+						},
+					],
+				})),
+				{
+					...snapshot,
+					containers: [
+						{
+							id: '1',
+							name: 'Chest',
+							kind: 'chest',
+							items: [
+								{ id: 'ore', name: 'Ore', qty: Number.MAX_SAFE_INTEGER },
+								{ id: 'ore', name: 'Ore', qty: 1 },
+							],
+						},
+					],
+				},
+			]) {
+				const result = yield* readInventorySnapshot(
+					JSON.stringify(invalid),
+					game.id
+				).pipe(Effect.result)
+				expect(result._tag).toBe('Failure')
+			}
+		})
+)

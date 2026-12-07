@@ -7,13 +7,14 @@ import { Component, Router } from 'effect/ui'
 import { BrowserHost, BrowserRouter } from 'effect/ui/html'
 
 import { App } from './App.ts'
+import { ReadInventory } from './components/InventoryImport.ts'
 import { AppRoute } from './routes.ts'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing root element')
 
 const fiber = BrowserHost.mount(
-	App.pipe(Component.provide(GetGame.layer)),
+	App.pipe(Component.provide([GetGame.layer, ReadInventory.layer])),
 	Router.props(AppRoute),
 	root
 ).pipe(

@@ -9,16 +9,18 @@
 		"#state/*": "./src/state/*.ts"
 	},
 	"scripts": {
-		"dev": "vite",
-		"build": "tsc -b && vite build",
+		"dev": "bun run package:mod && vite",
+		"build": "bun run package:mod && tsc -b && vite build",
+		"package:mod": "bun scripts/package-inventory-mod.ts",
 		"preview": "vite preview",
 		"test": "vitest run",
-		"import:enshrouded": "bun scripts/import-enshrouded.ts && oxfmt public/games/enshrouded.json",
+		"import:enshrouded": "bun scripts/import-enshrouded.ts && bun run import:enshrouded-names",
+		"import:enshrouded-names": "bun scripts/import-enshrouded-item-names.ts && oxfmt public/games/enshrouded.json",
 		"lint": "oxlint .",
 		"format": "oxfmt .",
 		"format:check": "oxfmt --check .",
 		"check": "bun run lint && bun run format:check",
-		"deploy": "alchemy deploy",
+		"deploy": "bun run package:mod && alchemy deploy",
 		"destroy": "alchemy destroy"
 	},
 	"dependencies": {

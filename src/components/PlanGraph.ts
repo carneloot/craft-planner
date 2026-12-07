@@ -18,15 +18,19 @@ import {
 	routeMidpoint,
 } from './graphRouting.ts'
 import { RoutedGraph, type RoutingInput } from './graphRoutingRpc.ts'
-import { indexFor, planFor } from './plans.ts'
+import { indexFor, kindsFor, planFor } from './plans.ts'
+import { RecordCraft } from './RecordCraft.ts'
 import { RouteGraph } from './RouteGraph.ts'
 import { TrackViewport } from './TrackViewport.ts'
 import {
 	Button,
-	DoneToggle,
 	formatCraftTime,
 	formatQty,
 	isDone,
+	type ItemKind,
+	kindClass,
+	kindColor,
+	Progress,
 	QtyInput,
 } from './ui.ts'
 
@@ -62,12 +66,12 @@ function layoutPlan(plan: Plan): Laid {
 	const cached = layouts.get(plan)
 	if (cached) return cached
 	// Stable insertion order keeps target selection order out of the layout.
-	const shown = plan.nodes
-		.filter((node) => node.needed > 0)
-		.sort((a, b) => a.item.localeCompare(b.item))
-	const shownEdges = plan.edges
-		.filter((edge) => edge.qty > 0)
-		.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
+	// Items no longer needed stay, so crafting a target doesn't hide the
+	// ingredients it used up.
+	const shown = [...plan.nodes].sort((a, b) => a.item.localeCompare(b.item))
+	const shownEdges = [...plan.edges].sort(
+		(a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to)
+	)
 	const graph = new Graph()
 	graph.setGraph({
 		rankdir: 'LR',
@@ -175,7 +179,7 @@ function supplyChain(plan: Plan, item: string): ReadonlySet<string> {
 		const queue = [item]
 		for (let current = queue.pop(); current; current = queue.pop())
 			for (const edge of plan.edges)
-				if (edge.qty > 0 && edge[to] === current && !chain.has(edge[from])) {
+				if (edge[to] === current && !chain.has(edge[from])) {
 					chain.add(edge[from])
 					queue.push(edge[from])
 				}
@@ -189,6 +193,7 @@ const truncate = (text: string, max: number) =>
 	text.length > max ? `${text.slice(0, max - 1)}…` : text
 
 function subtitle(node: PlanNode) {
+	if (node.needed === 0) return 'No more needed'
 	if (node.needed > 0 && node.fromInventory >= node.needed)
 		return 'Covered by inventory'
 	if (node.recipe) {
@@ -215,6 +220,9 @@ const DraggedNode = Schema.Struct({
 	item: Schema.String,
 	position: NodePosition,
 })
+
+/** A request to show an item; `seq` grows with each request. */
+export const Focus = Schema.Struct({ item: Schema.String, seq: Schema.Number })
 
 const Camera = Schema.Struct({
 	x: Schema.Number,
@@ -258,6 +266,27 @@ function fitCamera(box: Box, laid: Laid): Camera {
 		scale,
 		x: (box.width - (right - left) * scale) / 2 - left * scale,
 		y: (box.height - (bottom - top) * scale) / 2 - top * scale,
+	}
+}
+
+/**
+ * Puts an item's node in the middle of the space left of its panel, zoomed
+ * in to at least 100%.
+ */
+function centreOn(
+	box: Box,
+	laid: Laid,
+	item: string,
+	camera: Camera
+): Camera | undefined {
+	const found = laid.nodes.find(({ node }) => node.item === item)
+	if (!found) return undefined
+	const scale = clampScale(Math.max(camera.scale, 1))
+	const panel = box.width >= 640 ? 300 : 0
+	return {
+		scale,
+		x: (box.width - panel) / 2 - (found.x + WIDTH / 2) * scale,
+		y: box.height / 2 - (found.y + HEIGHT / 2) * scale,
 	}
 }
 
@@ -309,7 +338,12 @@ const PlanGraphMessage = UiSchema.TaggedEnum({
 	ClickedFit: {},
 	ClickedResetLayout: {},
 	ClickedClosePanel: {},
-	ClickedToggleDone: { item: Schema.String, needed: Schema.Number },
+	FocusedItem: { item: Schema.String },
+	RecordedCraft: {
+		item: Schema.String,
+		qty: Schema.Number,
+		change: Schema.Record(Schema.String, Schema.Number),
+	},
 	UpdatedOwned: { item: Schema.String, value: Schema.String },
 	ClickedGatherInstead: { item: Schema.String },
 	ClickedCraft: { item: Schema.String },
@@ -319,7 +353,11 @@ const PlanGraphMessage = UiSchema.TaggedEnum({
 
 /** Edits made in a node's panel, for the planner to save. */
 export const PlanGraphEvents = UiSchema.TaggedEnum({
-	RequestedToggleDone: { item: Schema.String, needed: Schema.Number },
+	RequestedRecord: {
+		item: Schema.String,
+		qty: Schema.Number,
+		change: Schema.Record(Schema.String, Schema.Number),
+	},
 	RequestedOwned: { item: Schema.String, value: Schema.String },
 	RequestedGatherInstead: { item: Schema.String },
 	RequestedCraft: { item: Schema.String },
@@ -363,6 +401,8 @@ export const PlanGraph = Html.component({
 	props: Schema.Struct({
 		gameId: Schema.String,
 		targets: Schema.Array(Schema.String),
+		/** An item to select and centre; a new `seq` asks again. */
+		focus: Schema.optional(Focus),
 	}),
 	model: Schema.Struct({
 		camera: Camera,
@@ -379,6 +419,8 @@ export const PlanGraph = Html.component({
 		hovered: Schema.NullOr(Schema.String),
 		selected: Schema.NullOr(Schema.String),
 		routed: Schema.NullOr(RoutedGraph),
+		/** A node to centre once the box is measured. */
+		pending: Schema.NullOr(Schema.String),
 	}),
 	message: PlanGraphMessage,
 	events: PlanGraphEvents,
@@ -390,7 +432,7 @@ export const PlanGraph = Html.component({
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
 	},
 }).make({
-	init: () => ({
+	init: ($) => ({
 		camera: { x: 0, y: 0, scale: 1 },
 		fitted: true,
 		box: null,
@@ -399,9 +441,14 @@ export const PlanGraph = Html.component({
 		pressedNode: null,
 		draggedNode: null,
 		hovered: null,
-		selected: null,
 		routed: null,
+		selected: $.props.focus?.item ?? null,
+		pending: $.props.focus?.item ?? null,
 	}),
+	onPropsChange: (props, previous) =>
+		props.focus && props.focus.seq !== previous.focus?.seq
+			? PlanGraphMessage.FocusedItem({ item: props.focus.item })
+			: undefined,
 	update: ($, message) => {
 		const { camera, box } = $.model
 		const laid = () =>
@@ -440,11 +487,25 @@ export const PlanGraph = Html.component({
 			},
 			Resized: ({ box }) => {
 				const current = laid()
-				return $.evolve({
-					box,
-					camera: (camera) =>
-						$.model.fitted && current ? fitCamera(box, current) : camera,
-				})
+				const centred =
+					$.model.pending && current
+						? centreOn(box, current, $.model.pending, camera)
+						: undefined
+				return centred
+					? $.evolve({ box, camera: centred, fitted: false, pending: null })
+					: $.evolve({
+							box,
+							camera: (camera) =>
+								$.model.fitted && current ? fitCamera(box, current) : camera,
+						})
+			},
+			FocusedItem: ({ item }) => {
+				const current = laid()
+				const centred =
+					box && current ? centreOn(box, current, item, camera) : undefined
+				return centred
+					? $.evolve({ selected: item, camera: centred, fitted: false })
+					: $.evolve({ selected: item, pending: item })
 			},
 			Wheeled: ({ x, y, deltaY, pinch }) =>
 				box
@@ -601,8 +662,8 @@ export const PlanGraph = Html.component({
 				}).emit(PlanGraphEvents.RequestedResetLayout())
 			},
 			ClickedClosePanel: () => $.evolve({ selected: null }),
-			ClickedToggleDone: ({ item, needed }) =>
-				$.emit(PlanGraphEvents.RequestedToggleDone({ item, needed })),
+			RecordedCraft: ({ item, qty, change }) =>
+				$.emit(PlanGraphEvents.RequestedRecord({ item, qty, change })),
 			UpdatedOwned: ({ item, value }) =>
 				$.emit(PlanGraphEvents.RequestedOwned({ item, value })),
 			ClickedGatherInstead: ({ item }) =>
@@ -620,6 +681,7 @@ export const PlanGraph = Html.component({
 		if (!AsyncResult.isSuccess(game)) return h.div.class('flex-1')
 		const index = indexFor(game.value)
 		const plan = planFor(index, h.reads.saved)
+		const kindOf = kindsFor(index, plan, h.reads.saved.targets)
 		const laid = layoutOf(
 			game,
 			h.reads.saved,
@@ -742,9 +804,11 @@ export const PlanGraph = Html.component({
 														? 'var(--color-ember)'
 														: 'color-mix(in oklab, var(--foreground) 35%, transparent)',
 													'stroke-width': lit ? '2' : '1.5',
+													'stroke-dasharray': edge.qty > 0 ? 'none' : '4 4',
 													'marker-end': 'url(#arrow)',
 												}),
 												mid &&
+													edge.qty > 0 &&
 													h.svgText
 														.attrs({
 															x: String(mid.x),
@@ -762,19 +826,21 @@ export const PlanGraph = Html.component({
 								h.g.children(
 									laid.nodes.map(({ node, x, y }) => {
 										const isSelected = node.item === model.selected
-										const done = isDone(
-											h.reads.saved.inventory[node.item] ?? 0,
-											node.needed
-										)
+										const owned = h.reads.saved.inventory[node.item] ?? 0
+										const done = isDone(owned, node.needed) || node.needed === 0
+										const count =
+											node.needed === 0
+												? ''
+												: owned > 0
+													? `${formatQty(owned)} / ${formatQty(node.needed)}`
+													: formatQty(node.needed)
 										const stroke = isSelected
 											? 'var(--foreground)'
 											: done
 												? 'var(--color-moss)'
 												: targets.has(node.item)
 													? 'var(--color-ember)'
-													: node.recipe
-														? 'color-mix(in oklab, var(--foreground) 35%, transparent)'
-														: 'color-mix(in oklch, var(--color-moss) 50%, transparent)'
+													: `color-mix(in oklch, ${kindColor(kindOf(node.item))} 45%, transparent)`
 										return (
 											h.g
 												.attrs({
@@ -847,9 +913,11 @@ export const PlanGraph = Html.component({
 															x: '12',
 															y: '26',
 															'font-size': '13',
-															fill: 'var(--foreground)',
+															fill: kindColor(kindOf(node.item)),
 														})
-														.children(truncate(node.item, 24)),
+														.children(
+															truncate(node.item, count.length > 5 ? 19 : 24)
+														),
 													h.svgText
 														.attrs({
 															x: String(WIDTH - 12),
@@ -859,16 +927,27 @@ export const PlanGraph = Html.component({
 															'font-weight': '600',
 															fill: 'var(--foreground)',
 														})
-														.children(formatQty(node.needed)),
+														.children(count),
+													owned > 0 &&
+														!done &&
+														h.rect.attrs({
+															x: '12',
+															y: String(HEIGHT - 9),
+															width: String(
+																((WIDTH - 24) * owned) / node.needed
+															),
+															height: '3',
+															rx: '1.5',
+															fill: 'var(--color-ember)',
+														}),
 													h.svgText
 														.attrs({
 															x: '12',
 															y: '46',
 															'font-size': '11',
-															fill:
-																done || !node.recipe
-																	? 'var(--color-moss)'
-																	: 'var(--muted-foreground)',
+															fill: done
+																? 'var(--color-moss)'
+																: 'var(--muted-foreground)',
 														})
 														.children(
 															truncate(
@@ -888,7 +967,9 @@ export const PlanGraph = Html.component({
 						selected,
 						index,
 						h.reads.saved,
-						h.reads.settings.productionSpeed
+						h.reads.settings.productionSpeed,
+						h.props.gameId,
+						kindOf
 					)
 			)
 		return h.div
@@ -962,8 +1043,11 @@ function NodePanel<M extends PlanGraphMessage>(
 	node: PlanNode,
 	index: RecipeIndex,
 	saved: SavedPlan,
-	speed: number
+	speed: number,
+	gameId: string,
+	kindOf: (item: string) => ItemKind
 ) {
+	const owned = saved.inventory[node.item] ?? 0
 	const duration = stepDuration(node, speed)
 	const options = index.get(node.item) ?? []
 	const message = (value: PlanGraphMessage) => value as M
@@ -982,7 +1066,9 @@ function NodePanel<M extends PlanGraphMessage>(
 				.class('flex items-start justify-between gap-2')
 				.children(
 					h.div.children(
-						h.h3.class('text-sm font-semibold').children(node.item),
+						h.h3
+							.class('text-sm font-semibold', kindClass(kindOf(node.item)))
+							.children(node.item),
 						h.p
 							.class('text-xs text-muted-foreground')
 							.children(`${formatQty(node.needed)} needed · ${subtitle(node)}`)
@@ -995,31 +1081,21 @@ function NodePanel<M extends PlanGraphMessage>(
 						)
 						.children('✕')
 				),
-			DoneToggle(
-				h,
-				node.item,
-				isDone(saved.inventory[node.item] ?? 0, node.needed),
-				message(
-					PlanGraphMessage.ClickedToggleDone({
-						item: node.item,
-						needed: node.needed,
-					})
-				)
-			),
+			Progress(h, owned, node.needed),
+			node.recipe &&
+				RecordCraft(h, {
+					key: `record-${node.item}`,
+					props: { gameId, item: node.item, cancellable: false },
+					onEmit: {
+						Recorded: ({ item, qty, change }) =>
+							message(PlanGraphMessage.RecordedCraft({ item, qty, change })),
+						Cancelled: () => undefined,
+					},
+				}),
 			Duration.isPositive(duration) &&
 				h.p
 					.class('text-xs text-ember')
 					.children(`⏱ ${formatCraftTime(duration)}`),
-			node.recipe &&
-				h.p
-					.class('text-xs text-muted-foreground')
-					.children(
-						node.recipe.inputs
-							.map(
-								(input) => `${formatQty(input.qty * node.crafts)} ${input.item}`
-							)
-							.join(' · ')
-					),
 			h.label
 				.class(
 					'flex items-center justify-between gap-2 text-xs text-muted-foreground'
@@ -1028,7 +1104,7 @@ function NodePanel<M extends PlanGraphMessage>(
 					'Have',
 					QtyInput(h, {
 						label: `${node.item} owned`,
-						value: saved.inventory[node.item] ?? 0,
+						value: owned,
 						onInput: (value) =>
 							message(
 								PlanGraphMessage.UpdatedOwned({ item: node.item, value })

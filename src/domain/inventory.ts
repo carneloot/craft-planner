@@ -1,0 +1,133 @@
+import { DateTime, Effect, Option, Schema } from 'effect'
+
+import type { GameData } from './Recipe.ts'
+
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const isAltarProgress = (gameId: string, item: string) =>
+	gameId === 'enshrouded' && /^(Flame|Altar) Level \d+$/.test(item)
+
+/** Versioned, read-only snapshot written by the host's export mod. */
+export const InventorySnapshot = Schema.Struct({
+	version: Schema.Literal(1),
+	game: Schema.NonEmptyString,
+	exportedAt: Schema.String,
+	language: Schema.String,
+	radius: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+	containers: Schema.Array(
+		Schema.Struct({
+			id: Schema.NonEmptyString,
+			name: Schema.NonEmptyString,
+			kind: Schema.Literals(['backpack', 'chest']),
+			items: Schema.Array(
+				Schema.Struct({
+					id: Schema.NonEmptyString,
+					name: Schema.NonEmptyString,
+					qty: Count,
+				})
+			),
+		})
+	),
+}).check(
+	Schema.makeFilter((snapshot) => {
+		if (Option.isNone(DateTime.make(snapshot.exportedAt))) return false
+		const ids = snapshot.containers.map((container) => container.id)
+		if (new Set(ids).size !== ids.length) return false
+		const total = snapshot.containers.reduce(
+			(sum, container) =>
+				container.items.reduce((count, item) => count + item.qty, sum),
+			0
+		)
+		return Number.isSafeInteger(total)
+	})
+)
+export type InventorySnapshot = typeof InventorySnapshot.Type
+
+export const readInventoryFile = Effect.fn('Inventory.readFile')(function* (
+	file: File,
+	gameId: string
+) {
+	if (file.size > 5 * 1024 * 1024)
+		return yield* Effect.fail(
+			'This file is larger than 5 MB. Choose an inventory export, not a world save.'
+		)
+	const text = yield* Effect.tryPromise({
+		try: () => file.text(),
+		catch: () => 'Could not read this file. Choose it again.',
+	})
+	return yield* readInventorySnapshot(text, gameId)
+})
+
+export const readInventorySnapshot = (text: string, gameId: string) =>
+	Schema.decodeUnknownEffect(Schema.fromJsonString(InventorySnapshot))(
+		text
+	).pipe(
+		Effect.mapError(
+			() =>
+				'Not a valid version 1 inventory export. Export again with the Craft Planner mod.'
+		),
+		Effect.flatMap((snapshot) =>
+			snapshot.game === gameId
+				? Effect.succeed(snapshot)
+				: Effect.fail(`This export is for ${snapshot.game}, not ${gameId}.`)
+		)
+	)
+
+/** Exact names only: fuzzy matching could silently count the wrong resource. */
+export function inventoryPreview(
+	snapshot: InventorySnapshot,
+	selected: ReadonlyArray<string>,
+	aliases: Readonly<Record<string, string>>,
+	game: GameData
+) {
+	const names = new Map<string, string>()
+	for (const recipe of game.recipes) {
+		for (const stack of [recipe.output, ...recipe.inputs])
+			if (!isAltarProgress(game.id, stack.item))
+				names.set(stack.item.toLowerCase(), stack.item)
+	}
+	const inventory = new Map<string, number>()
+	const sources = new Map<
+		string,
+		{ id: string; name: string; qty: number; item: string | null }
+	>()
+	for (const container of snapshot.containers) {
+		if (!selected.includes(container.id)) continue
+		for (const stack of container.items) {
+			if (stack.qty === 0) continue
+			const alias = Object.hasOwn(aliases, stack.id)
+				? aliases[stack.id]
+				: undefined
+			const displayName =
+				game.itemNames && Object.hasOwn(game.itemNames, stack.name)
+					? (game.itemNames[stack.name] ?? stack.name)
+					: stack.name
+			const name = names.get((alias ?? displayName).trim().toLowerCase())
+			sources.set(stack.id, {
+				...stack,
+				name: displayName,
+				qty: (sources.get(stack.id)?.qty ?? 0) + stack.qty,
+				item: name ?? null,
+			})
+			if (name) inventory.set(name, (inventory.get(name) ?? 0) + stack.qty)
+		}
+	}
+	return {
+		inventory: Object.fromEntries(inventory),
+		unknown: [...sources.values()].filter((source) => source.item === null),
+		sources: [...sources.values()],
+	}
+}
+
+/** Snapshot imports replace item counts, but altar progress is not inventory. */
+export function replaceInventory(
+	current: Readonly<Record<string, number>>,
+	incoming: Readonly<Record<string, number>>,
+	gameId: string
+) {
+	return {
+		...Object.fromEntries(
+			Object.entries(current).filter(([item]) => isAltarProgress(gameId, item))
+		),
+		...incoming,
+	}
+}
