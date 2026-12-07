@@ -7,7 +7,7 @@ import { PlanGraph } from '../../src/components/PlanGraph.ts'
 import { RouteGraph } from '../../src/components/RouteGraph.ts'
 import { TrackViewport } from '../../src/components/TrackViewport.ts'
 import { GetGame } from '../../src/queries/GetGame.ts'
-import { game, helmetPlan, uiLayer } from '../fixtures.ts'
+import { emptyPlan, game, helmetPlan, uiLayer } from '../fixtures.ts'
 
 const graph = HtmlLocator.role('img')
 const bars = HtmlLocator.role('button', { name: /^Bars, 8 needed/ })
@@ -263,6 +263,148 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				expect(paths()).toEqual(originalPaths)
 				yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
 			})
+	)
+})
+
+const fiberGame = {
+	...game,
+	ingredientGroups: {
+		'Any Fiber': { mode: 'units' as const, members: ['Fiber', 'Reed'] },
+	},
+	recipes: [
+		{
+			id: 'wax',
+			output: { item: 'Wax', qty: 1 },
+			inputs: [{ item: 'Any Fiber', qty: 2 }],
+			stations: [],
+		},
+		{
+			id: 'string',
+			output: { item: 'String', qty: 1 },
+			inputs: [{ item: 'Any Fiber', qty: 5 }],
+			stations: [],
+		},
+	],
+}
+
+for (const owned of [0, 5, 9]) {
+	const covered = Math.min(owned, 7)
+	layer(
+		uiLayer(
+			{
+				...emptyPlan,
+				targets: [
+					{ item: 'Wax', qty: 1 },
+					{ item: 'String', qty: 1 },
+				],
+				inventory: { Fiber: owned },
+			},
+			'/',
+			fiberGame
+		),
+		{ buildPerTest: true }
+	)(`PlanGraph shared fiber with ${owned} owned`, (it) => {
+		it.effect(
+			'merges requirements and stock without duplicate connections',
+			() =>
+				Effect.gen(function* () {
+					const p = yield* HtmlPlay.make(PlanGraph, {
+						gameId: game.id,
+						targets: ['Wax', 'String'],
+					})
+					const choices = HtmlLocator.role('button', {
+						name: /^Any Fiber for /,
+					})
+					expect(p.root.all(choices)).toHaveLength(1)
+					expect(p.root.get(choices).attrs!['aria-label']).toContain('7 needed')
+					expect(p.root.get(choices).attrs!['aria-label']).toContain(
+						covered === 7 ? 'Covered by inventory' : `${7 - covered} short`
+					)
+					// Two consumers, plus each visible native option, each have one connection.
+					expect(p.root.all(connections)).toHaveLength(covered === 7 ? 3 : 4)
+					yield* p.keydown(choices, 'Enter')
+					yield* p
+						.expect(HtmlLocator.role('dialog', { name: 'Any Fiber' }))
+						.toExist()
+					yield* p
+						.expect(Locator.text('Any mix of these items, one per unit.'))
+						.toExist()
+					if (covered > 0)
+						yield* p
+							.expect(
+								Locator.text(
+									`Covered by: ${covered} Fiber. Specific item requirements are reserved first.`
+								)
+							)
+							.toExist()
+					yield* p.type(
+						HtmlLocator.role('spinbutton', { name: 'Reed owned' }),
+						'3'
+					)
+					expect(p.root.emitted).toEqual([
+						{ _tag: 'RequestedOwned', item: 'Reed', value: '3' },
+					])
+				})
+		)
+	})
+}
+
+layer(
+	uiLayer(
+		{
+			...emptyPlan,
+			targets: [
+				{ item: 'Wax', qty: 1 },
+				{ item: 'String', qty: 1 },
+			],
+		},
+		'/',
+		{
+			...fiberGame,
+			ingredientGroups: {
+				'Any Fiber': {
+					mode: 'batches',
+					costs: {
+						'2': [
+							{ item: 'Fiber', qty: 2 },
+							{ item: 'Reed', qty: 1 },
+						],
+						'5': [
+							{ item: 'Fiber', qty: 5 },
+							{ item: 'Reed', qty: 3 },
+						],
+					},
+				},
+			},
+		}
+	),
+	{ buildPerTest: true }
+)('PlanGraph batch alternatives', (it) => {
+	it.effect('keeps different per-recipe substitution costs separate', () =>
+		Effect.gen(function* () {
+			const p = yield* HtmlPlay.make(PlanGraph, {
+				gameId: game.id,
+				targets: ['Wax', 'String'],
+			})
+			expect(
+				p.root.all(HtmlLocator.role('button', { name: /^Any Fiber for / }))
+			).toHaveLength(2)
+			yield* p.keydown(
+				HtmlLocator.role('button', { name: /^Any Fiber for Wax,/ }),
+				'Enter'
+			)
+			yield* p
+				.expect(Locator.text('Each missing craft needs 2 Fiber or 1 Reed.'))
+				.toExist()
+			yield* p.click(HtmlLocator.role('button', { name: 'Close' }))
+			yield* p.keydown(
+				HtmlLocator.role('button', { name: /^Any Fiber for String,/ }),
+				'Enter'
+			)
+			yield* p
+				.expect(Locator.text('Each missing craft needs 5 Fiber or 3 Reed.'))
+				.toExist()
+		})
 	)
 })
 

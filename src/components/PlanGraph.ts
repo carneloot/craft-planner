@@ -53,10 +53,10 @@ const MAX_SCALE = 3
 /** Movement in pixels under which a press counts as a click, not a drag. */
 const CLICK_SLOP = 4
 
-/** One recipe's ingredient-group requirement, shown as its own junction. */
+/** A shared unit requirement, or one recipe's batch-specific requirement. */
 interface Choice {
 	readonly group: string
-	readonly consumer: string
+	readonly consumers: ReadonlyArray<string>
 	readonly mode: IngredientGroup['mode']
 	/** Recipe batches, and the group amount each one needs. */
 	readonly batches: number
@@ -102,10 +102,10 @@ const choiceId = (group: string, consumer: string) =>
 const graphs = new WeakMap<Plan, GraphPlan>()
 
 /**
- * Replaces each shared group node with one junction per consuming recipe, fed
- * by the native members the player owns or uses. A short junction shows every
- * option, since any of them could be gathered. Costs differ per recipe, so a
- * junction belongs to its recipe. Groups that are targets keep their node.
+ * Shows unit groups as shared junctions, fed by the native members the player
+ * owns or uses. Batch groups keep one junction per recipe because their costs
+ * differ. A short junction shows every option that could be gathered.
+ * Groups that are targets keep their node.
  */
 function choiceGraph(
 	plan: Plan,
@@ -133,7 +133,8 @@ function choiceGraph(
 			continue
 		}
 		replaced.add(edge.from)
-		const id = choiceId(edge.from, edge.to)
+		const id = choiceId(edge.from, group.mode === 'units' ? '' : edge.to)
+		const previous = extra.get(id)
 		const options = ingredientOptions(input, groups)
 		const stocks = groupNode.inventoryByConsumer?.[edge.to] ?? []
 		// Units per native item: a batch option pays `qty` for `perBatch` units.
@@ -152,14 +153,19 @@ function choiceGraph(
 			const owned = (inventory[item] ?? 0) > 0
 			if (used === 0 && !owned && (!short || item === edge.from)) continue
 			const option = options.find((option) => option.item === item)
-			edges.push({
-				from: item,
-				to: id,
-				qty: used,
-				...(used === 0 && option && group.mode === 'batches'
-					? { note: `${formatQty(option.qty)}/batch` }
-					: {}),
-			})
+			const connection = edges.find(
+				(edge) => edge.from === item && edge.to === id
+			)
+			if (connection) connection.qty += used
+			else
+				edges.push({
+					from: item,
+					to: id,
+					qty: used,
+					...(used === 0 && option && group.mode === 'batches'
+						? { note: `${formatQty(option.qty)}/batch` }
+						: {}),
+				})
 			// Stock entered for the group itself becomes its own native node.
 			const known =
 				extra.get(item) ?? (item === edge.from ? undefined : byItem.get(item))
@@ -183,17 +189,25 @@ function choiceGraph(
 						}
 			)
 		}
+		const inventoryUsed = new Map(
+			previous?.inventoryUsed?.map((stock) => [stock.item, stock.qty])
+		)
+		for (const stock of stocks)
+			inventoryUsed.set(
+				stock.item,
+				(inventoryUsed.get(stock.item) ?? 0) + stock.qty
+			)
 		extra.set(id, {
 			item: id,
-			needed: edge.qty,
-			fromInventory: covered,
-			inventoryUsed: stocks,
+			needed: (previous?.needed ?? 0) + edge.qty,
+			fromInventory: (previous?.fromInventory ?? 0) + covered,
+			inventoryUsed: [...inventoryUsed].map(([item, qty]) => ({ item, qty })),
 			crafts: 0,
 			surplus: 0,
-			gather: edge.qty - covered,
+			gather: (previous?.gather ?? 0) + edge.qty - covered,
 			choice: {
 				group: edge.from,
-				consumer: edge.to,
+				consumers: [...(previous?.choice?.consumers ?? []), edge.to],
 				mode: group.mode,
 				batches: consumer.crafts,
 				perBatch: input.qty,
@@ -1066,7 +1080,7 @@ export const PlanGraph = Html.component({
 													opacity: dimmed(node.item) ? '0.25' : '1',
 													role: 'button',
 													tabindex: '0',
-													'aria-label': `${nameOf(node.item)}${node.choice ? ` for ${nameOf(node.choice.consumer)}` : ''}, ${node.spare ? `${formatQty(owned)} owned` : `${formatQty(node.needed)} needed`}. ${done ? 'Done. ' : ''}${subtitle(node)}${activity ? `. ${activity.label}` : ''}${collection ? `. ${collection.label}` : ''}`,
+													'aria-label': `${nameOf(node.item)}${node.choice ? ` for ${node.choice.consumers.map(nameOf).join(', ')}` : ''}, ${node.spare ? `${formatQty(owned)} owned` : `${formatQty(node.needed)} needed`}. ${done ? 'Done. ' : ''}${subtitle(node)}${activity ? `. ${activity.label}` : ''}${collection ? `. ${collection.label}` : ''}`,
 													'aria-pressed': isSelected ? 'true' : 'false',
 													'aria-description': `Drag or use arrow keys to move. Press Enter to edit.${activity ? ` ${activity.detail}` : ''}${collection ? ` ${collection.detail}` : ''}`,
 												})
@@ -1340,7 +1354,7 @@ function NodePanel<M extends PlanGraphMessage>(
 						h.p
 							.class('text-xs text-muted-foreground')
 							.children(
-								`${formatQty(node.needed)} needed${choice ? ` for ${itemName(game, choice.consumer)}` : ''} · ${subtitle(node)}`
+								`${formatQty(node.needed)} needed${choice ? ` for ${choice.consumers.map((item) => itemName(game, item)).join(', ')}` : ''} · ${subtitle(node)}`
 							)
 					),
 					h.button
@@ -1491,7 +1505,7 @@ function NodePanel<M extends PlanGraphMessage>(
 		)
 }
 
-/** One recipe's group requirement: its options, their use, and the shortfall. */
+/** A group's options, their combined use, and the shortfall. */
 function ChoiceDetails<M extends PlanGraphMessage>(
 	h: Html.H<M>,
 	node: GraphNode,
