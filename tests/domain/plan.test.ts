@@ -158,11 +158,100 @@ describe('planCrafting', () => {
 		}
 	})
 
+	it('prefers the largest available stack after reserving exact requirements', () => {
+		for (const members of [
+			['Bones', 'Scales'],
+			['Scales', 'Bones'],
+		]) {
+			const result = plan(
+				[
+					['Dust', 1],
+					['Tool', 1],
+				],
+				{
+					inventory: { Bones: 12, Scales: 6 },
+					ingredientGroups: { Parts: { mode: 'units', members } },
+				},
+				[
+					recipe('dust', ['Dust', 1], [['Parts', 3]]),
+					recipe('tool', ['Tool', 1], [['Bones', 8]]),
+				]
+			)
+			expect(raw(result)).toEqual({})
+			expect(node(result, 'Dust')?.groupInventory).toEqual([
+				{ item: 'Scales', qty: 3 },
+			])
+			expect(node(result, 'Bones')?.fromInventory).toBe(8)
+		}
+	})
+
+	it('prefers the largest stack for weighted alternatives, not the cheapest payment', () => {
+		const result = plan(
+			[['Dust', 3]],
+			{
+				inventory: { Teeth: 4, Bones: 21 },
+				ingredientGroups: {
+					Parts: {
+						mode: 'batches',
+						costs: {
+							'1': [
+								{ item: 'Teeth', qty: 1 },
+								{ item: 'Bones', qty: 5 },
+							],
+						},
+					},
+				},
+			},
+			[recipe('dust', ['Dust', 1], [['Parts', 1]])]
+		)
+		expect(raw(result)).toEqual({})
+		expect(node(result, 'Dust')?.groupInventory).toEqual([
+			{ item: 'Bones', qty: 15 },
+		])
+	})
+
+	it('prefers abundant stock between equally covered mixed batch and unit plans', () => {
+		const result = plan(
+			[['Product', 1]],
+			{
+				inventory: { A: 4, B: 0, C: 1 },
+				ingredientGroups: {
+					First: {
+						mode: 'batches',
+						costs: {
+							'1': [
+								{ item: 'A', qty: 3 },
+								{ item: 'B', qty: 3 },
+							],
+						},
+					},
+					Second: { mode: 'units', members: ['A', 'C'] },
+				},
+			},
+			[
+				recipe(
+					'product',
+					['Product', 1],
+					[
+						['First', 1],
+						['Second', 3],
+					]
+				),
+			]
+		)
+		// Either allocation covers three units. Prefer three A in Second over
+		// three A in First plus one A and one C in Second.
+		expect(raw(result)).toEqual({ First: 1 })
+		expect(node(result, 'Second')?.inventoryUsed).toEqual([
+			{ item: 'A', qty: 3 },
+		])
+	})
+
 	it('shares stock between overlapping groups without false shortages', () => {
 		const result = plan(
 			[['Product', 1]],
 			{
-				inventory: { A: 2, B: 3, C: 1 },
+				inventory: { A: 4, B: 3, C: 0 },
 				ingredientGroups: {
 					First: { mode: 'units', members: ['A', 'B'] },
 					Second: { mode: 'units', members: ['A', 'C'] },
@@ -174,14 +263,14 @@ describe('planCrafting', () => {
 					['Product', 1],
 					[
 						['First', 3],
-						['Second', 3],
+						['Second', 4],
 					]
 				),
 			]
 		)
 		expect(raw(result)).toEqual({})
 		expect(node(result, 'First')?.fromInventory).toBe(3)
-		expect(node(result, 'Second')?.fromInventory).toBe(3)
+		expect(node(result, 'Second')?.fromInventory).toBe(4)
 	})
 
 	it('selects shared group costs by required quantity and reallocates scarce stock', () => {

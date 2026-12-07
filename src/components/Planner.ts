@@ -93,6 +93,8 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	AddedCraftItems: { items: Schema.Array(Schema.String), qty: Schema.Number },
 	UpdatedTargetQty: { item: Schema.String, value: Schema.String },
 	ClickedRemoveTarget: { item: Schema.String },
+	ClickedClearTargets: {},
+	ClickedShowFinished: { show: Schema.Boolean },
 	UpdatedOwned: { item: Schema.String, value: Schema.String },
 	ClickedGatherInstead: { item: Schema.String },
 	ClickedCraft: { item: Schema.String },
@@ -162,6 +164,7 @@ type SavedPlanMessage = Exclude<
 			| 'RecordedCraft'
 			| 'ClickedUndo'
 			| 'ClickedShow'
+			| 'ClickedShowFinished'
 			| 'ChangedRoomInventory'
 			| 'ChangedGraphCollapsed'
 	}
@@ -205,6 +208,8 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 						: target
 				),
 			}
+		case 'ClickedClearTargets':
+			return { ...saved, targets: [], recipeChoice: {}, gather: [] }
 		case 'ClickedRemoveTarget': {
 			const targets = saved.targets.filter(
 				(target) => target.item !== message.item
@@ -267,6 +272,8 @@ export const Planner = Html.component({
 		inventorySync: Schema.NullOr(InventorySync),
 		/** Recorded crafts, oldest first. Undo reverses the newest. */
 		recorded: Schema.Array(RecordedCraft),
+		/** Shows finished items in the graph and finished steps in Steps. */
+		showFinished: Schema.Boolean,
 	}),
 	message: PlannerMessage,
 	reads: {
@@ -293,6 +300,7 @@ export const Planner = Html.component({
 		liveInventory: false,
 		inventorySync: null,
 		recorded: [],
+		showFinished: false,
 	}),
 	update: ($, message) => {
 		switch (message._tag) {
@@ -325,9 +333,22 @@ export const Planner = Html.component({
 				return $.evolve({ graphCollapsed: message.items })
 			case 'ClickedShow': {
 				const tab = $.model.tab === 'uses' ? 'graph' : $.model.tab
+				const game = $.queries.game
+				const node = AsyncResult.isSuccess(game)
+					? planFor(indexFor(game.value), $.reads.saved).nodes.find(
+							(node) => node.item === message.item
+						)
+					: undefined
+				// A finished item is folded away, so showing it unfolds the rest.
+				const finished =
+					node !== undefined &&
+					(node.needed === 0 ||
+						(tab === 'steps' &&
+							isDone($.reads.saved.inventory[node.item] ?? 0, node.needed)))
 				const next = $.evolve({
 					tab,
 					...($.model.tab === 'uses' ? { graphCollapsed: [] } : {}),
+					...(finished ? { showFinished: true } : {}),
 					focus: { item: message.item, seq: ($.model.focus?.seq ?? 0) + 1 },
 				})
 				return tab === 'steps'
@@ -345,6 +366,8 @@ export const Planner = Html.component({
 							: { item: message.item, panel },
 				})
 			}
+			case 'ClickedShowFinished':
+				return $.evolve({ showFinished: message.show })
 			case 'ClosedStep':
 				return $.evolve({ open: null })
 			case 'OpenedInventory':
@@ -484,6 +507,13 @@ export const Planner = Html.component({
 						.map((node) => ({ item: node.item, qty: 0 })),
 				]
 				const steps = plan.nodes.filter((node) => node.recipe)
+				// An ingredient its consumers no longer need is finished too.
+				// Stock still to collect from storage keeps its step open.
+				const stepDone = (step: PlanNode) =>
+					!collections[step.item] &&
+					(isDone(saved.inventory[step.item] ?? 0, step.needed) ||
+						step.needed === 0)
+				const openSteps = steps.filter((step) => !stepDone(step))
 				const speed = h.reads.settings.productionSpeed
 				const total = steps.reduce(
 					(sum, step) => Duration.sum(sum, stepDuration(step, speed)),
@@ -673,7 +703,7 @@ export const Planner = Html.component({
 										value: model.tab,
 										items: [
 											{ value: 'graph', label: 'Graph' },
-											{ value: 'steps', label: `Steps (${steps.length})` },
+											{ value: 'steps', label: `Steps (${openSteps.length})` },
 											{ value: 'uses', label: 'Uses' },
 										],
 										onSelect: (value) =>
@@ -758,6 +788,7 @@ export const Planner = Html.component({
 												activities,
 												collections,
 												...(model.focus ? { focus: model.focus } : {}),
+												showFinished: model.showFinished,
 											},
 											onEmit: {
 												ChangedCollapsed: ({ items }) =>
@@ -778,12 +809,18 @@ export const Planner = Html.component({
 													PlannerMessage.MovedGraphNode({ item, position }),
 												RequestedResetLayout: () =>
 													PlannerMessage.ResetGraphLayout(),
+												RequestedShowFinished: ({ show }) =>
+													PlannerMessage.ClickedShowFinished({ show }),
+												RequestedClearTargets: () =>
+													PlannerMessage.ClickedClearTargets(),
 											},
 										})
 									: StepItems(
 											h,
 											game,
 											steps.toReversed(),
+											stepDone,
+											model.showFinished,
 											kindOf,
 											model.focus?.item ?? null,
 											index,
@@ -806,6 +843,8 @@ function StepItems<M extends PlannerMessage>(
 	h: Html.H<M>,
 	game: GameData,
 	steps: ReadonlyArray<PlanNode>,
+	stepDone: (step: PlanNode) => boolean,
+	showFinished: boolean,
 	kindOf: (item: string) => ItemKind,
 	focus: string | null,
 	index: RecipeIndex,
@@ -818,177 +857,206 @@ function StepItems<M extends PlannerMessage>(
 ) {
 	const message = (value: PlannerMessage) => value as M
 	const nameOf = (item: string) => itemName(game, item)
-	return h.ol
-		.class('flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-4')
+	const remaining = steps.filter((step) => !stepDone(step))
+	const finished = steps.filter(stepDone)
+	return h.div
+		.class('flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4')
 		.children(
-			steps.map((step, position) => {
-				const recipe = step.recipe
-				if (!recipe) return null
-				const options = index.get(step.item) ?? []
-				const duration = stepDuration(step, speed)
-				const owned = saved.inventory[step.item] ?? 0
-				// An ingredient its consumers no longer need is finished too.
-				const done = isDone(owned, step.needed) || step.needed === 0
-				const panel = open?.item === step.item ? open.panel : null
-				// A gathered item shows the steps that use it.
-				const focused =
-					focus !== null &&
-					(step.item === focus ||
-						recipe.inputs.some((input) => input.item === focus))
-				return h.li
-					.key(step.item)
-					.attr('aria-current', focused ? 'true' : 'false')
-					.class(
-						focused && 'ring-2 ring-ember',
-						'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-surface-3 px-4 py-3',
-						collections[step.item]
-							? 'border-ember/60'
-							: done && 'plan-item-done'
-					)
-					.children(
-						DoneMark(h, done),
-						h.span
-							.class('w-6 text-sm text-muted-foreground')
-							.children(`${position + 1}.`),
-						h.div.class('min-w-48 flex-1').children(
-							step.crafts === 0
-								? h.p
-										.class('text-sm text-muted-foreground')
-										.children(
-											ItemName(h, nameOf(step.item), kindOf(step.item)),
-											`: ${step.needed === 0 ? 'no more needed' : 'covered by inventory'}`
-										)
-								: h.p
-										.class('text-sm')
-										.children(
-											'Craft ',
-											h.b(`${formatQty(step.crafts)}×`),
-											' ',
-											ItemName(h, nameOf(step.item), kindOf(step.item)),
-											h.span
-												.class('text-muted-foreground')
-												.children(
-													` → ${formatQty(step.crafts * recipe.output.qty)}`,
-													step.surplus > 0
-														? `, ${formatQty(step.surplus)} spare`
-														: ''
-												)
-										),
-							step.crafts > 0 &&
-								h.p.class('text-xs text-muted-foreground').children(
-									...StackList(
-										h,
-										recipe.inputs.map((input) => ({
-											item: input.item,
-											qty: input.qty * step.crafts,
-										})),
-										kindOf,
-										game
-									)
-								),
-							ActivityBar(h, nameOf(step.item), activities[step.item]),
-							CollectionWarning(h, nameOf(step.item), collections[step.item])
-						),
-						Duration.isPositive(duration) &&
+			remaining.length > 0 &&
+				h.ol
+					.class('flex flex-col gap-2')
+					.children(remaining.map((step, position) => Step(step, position))),
+			finished.length > 0 &&
+				h.section.class('flex flex-col gap-2').children(
+					h.button
+						.attrs({
+							type: 'button',
+							'aria-expanded': showFinished ? 'true' : 'false',
+						})
+						.class(
+							'flex min-h-11 cursor-pointer items-center gap-2 self-start rounded-md px-2 text-sm text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember'
+						)
+						.on(
+							'click',
+							message(
+								PlannerMessage.ClickedShowFinished({ show: !showFinished })
+							)
+						)
+						.children(
 							h.span
-								.class('text-sm text-ember')
-								.children(`⏱ ${formatCraftTime(duration)}`),
-						Progress(h, owned, step.needed),
-						FluidButton(h, {
-							children: 'Record',
-							label: `Record ${nameOf(step.item)}`,
-							variant: done ? 'tertiary' : 'secondary',
-							size: 'compact',
-							'aria-expanded': panel === 'record',
-							disabled: inventoryReadOnly,
-							onPress: message(
-								PlannerMessage.ClickedRecord({ item: step.item })
-							),
-						}),
-						FluidButton(h, {
-							children: '⋯',
-							label: `More for ${nameOf(step.item)}`,
-							variant: 'ghost',
-							size: 'compact',
-							'aria-expanded': panel === 'more',
-							onPress: message(PlannerMessage.ClickedMore({ item: step.item })),
-						}),
-						panel === 'record' &&
-							h.div.class('basis-full').children(
-								RecordCraft(h, {
-									key: `record-${step.item}`,
-									props: {
-										gameId: game.id,
-										item: step.item,
-										cancellable: true,
-										disabled: inventoryReadOnly,
-									},
-									onEmit: {
-										Recorded: ({ item, qty, change }) =>
-											message(
-												PlannerMessage.RecordedCraft({ item, qty, change })
-											),
-										Cancelled: () => message(PlannerMessage.ClosedStep()),
-									},
-								})
-							),
-						panel === 'more' &&
-							h.div
-								.class('flex basis-full flex-wrap items-center gap-x-4 gap-y-2')
-								.children(
-									options.length > 1
-										? Select(h, {
-												key: `recipe-${step.item}`,
-												props: {
-													label: `Recipe for ${nameOf(step.item)}`,
-													value: recipe.id,
-													size: 'compact',
-													items: options.map((option) => ({
-														value: option.id,
-														label: recipeLabel(option),
-													})),
-												},
-												onPick: (recipeId) =>
-													message(
-														PlannerMessage.PickedRecipe({
-															item: step.item,
-															recipeId,
-														})
-													),
-											})
-										: h.span
-												.class('text-sm text-muted-foreground')
-												.children(recipeLabel(recipe)),
-									h.label
-										.class(
-											'flex items-center gap-2 text-xs text-muted-foreground'
-										)
-										.children(
-											'Have',
-											QtyInput(h, {
-												label: `${nameOf(step.item)} owned`,
-												value: owned,
-												disabled: inventoryReadOnly,
-												onInput: (value) =>
-													message(
-														PlannerMessage.UpdatedOwned({
-															item: step.item,
-															value,
-														})
-													),
-											})
-										),
-									Button(
-										h,
-										'Gather instead',
-										message(
-											PlannerMessage.ClickedGatherInstead({ item: step.item })
-										)
-									)
+								.attr('aria-hidden', 'true')
+								.class(
+									'inline-block transition-transform duration-150',
+									showFinished && 'rotate-90'
 								)
-					)
-			})
+								.children('▸'),
+							`Done (${finished.length})`
+						),
+					showFinished &&
+						h.ol
+							.class('flex flex-col gap-2')
+							.children(finished.map((step) => Step(step, null)))
+				)
 		)
+
+	function Step(step: PlanNode, position: number | null) {
+		const recipe = step.recipe
+		if (!recipe) return null
+		const options = index.get(step.item) ?? []
+		const duration = stepDuration(step, speed)
+		const owned = saved.inventory[step.item] ?? 0
+		const done = position === null
+		const panel = open?.item === step.item ? open.panel : null
+		// A gathered item shows the steps that use it.
+		const focused =
+			focus !== null &&
+			(step.item === focus ||
+				recipe.inputs.some((input) => input.item === focus))
+		return h.li
+			.key(step.item)
+			.attr('aria-current', focused ? 'true' : 'false')
+			.class(
+				focused && 'ring-2 ring-ember',
+				'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-surface-3 px-4 py-3',
+				collections[step.item] ? 'border-ember/60' : done && 'plan-item-done'
+			)
+			.children(
+				DoneMark(h, done),
+				h.span
+					.class('w-6 text-sm text-muted-foreground')
+					.children(position === null ? '' : `${position + 1}.`),
+				h.div.class('min-w-48 flex-1').children(
+					step.crafts === 0
+						? h.p
+								.class('text-sm text-muted-foreground')
+								.children(
+									ItemName(h, nameOf(step.item), kindOf(step.item)),
+									`: ${step.needed === 0 ? 'no more needed' : 'covered by inventory'}`
+								)
+						: h.p
+								.class('text-sm')
+								.children(
+									'Craft ',
+									h.b(`${formatQty(step.crafts)}×`),
+									' ',
+									ItemName(h, nameOf(step.item), kindOf(step.item)),
+									h.span
+										.class('text-muted-foreground')
+										.children(
+											` → ${formatQty(step.crafts * recipe.output.qty)}`,
+											step.surplus > 0
+												? `, ${formatQty(step.surplus)} spare`
+												: ''
+										)
+								),
+					step.crafts > 0 &&
+						h.p.class('text-xs text-muted-foreground').children(
+							...StackList(
+								h,
+								recipe.inputs.map((input) => ({
+									item: input.item,
+									qty: input.qty * step.crafts,
+								})),
+								kindOf,
+								game
+							)
+						),
+					ActivityBar(h, nameOf(step.item), activities[step.item]),
+					CollectionWarning(h, nameOf(step.item), collections[step.item])
+				),
+				Duration.isPositive(duration) &&
+					h.span
+						.class('text-sm text-ember')
+						.children(`⏱ ${formatCraftTime(duration)}`),
+				Progress(h, owned, step.needed),
+				FluidButton(h, {
+					children: 'Record',
+					label: `Record ${nameOf(step.item)}`,
+					variant: done ? 'tertiary' : 'secondary',
+					size: 'compact',
+					'aria-expanded': panel === 'record',
+					disabled: inventoryReadOnly,
+					onPress: message(PlannerMessage.ClickedRecord({ item: step.item })),
+				}),
+				FluidButton(h, {
+					children: '⋯',
+					label: `More for ${nameOf(step.item)}`,
+					variant: 'ghost',
+					size: 'compact',
+					'aria-expanded': panel === 'more',
+					onPress: message(PlannerMessage.ClickedMore({ item: step.item })),
+				}),
+				panel === 'record' &&
+					h.div.class('basis-full').children(
+						RecordCraft(h, {
+							key: `record-${step.item}`,
+							props: {
+								gameId: game.id,
+								item: step.item,
+								cancellable: true,
+								disabled: inventoryReadOnly,
+							},
+							onEmit: {
+								Recorded: ({ item, qty, change }) =>
+									message(PlannerMessage.RecordedCraft({ item, qty, change })),
+								Cancelled: () => message(PlannerMessage.ClosedStep()),
+							},
+						})
+					),
+				panel === 'more' &&
+					h.div
+						.class('flex basis-full flex-wrap items-center gap-x-4 gap-y-2')
+						.children(
+							options.length > 1
+								? Select(h, {
+										key: `recipe-${step.item}`,
+										props: {
+											label: `Recipe for ${nameOf(step.item)}`,
+											value: recipe.id,
+											size: 'compact',
+											items: options.map((option) => ({
+												value: option.id,
+												label: recipeLabel(option),
+											})),
+										},
+										onPick: (recipeId) =>
+											message(
+												PlannerMessage.PickedRecipe({
+													item: step.item,
+													recipeId,
+												})
+											),
+									})
+								: h.span
+										.class('text-sm text-muted-foreground')
+										.children(recipeLabel(recipe)),
+							h.label
+								.class('flex items-center gap-2 text-xs text-muted-foreground')
+								.children(
+									'Have',
+									QtyInput(h, {
+										label: `${nameOf(step.item)} owned`,
+										value: owned,
+										disabled: inventoryReadOnly,
+										onInput: (value) =>
+											message(
+												PlannerMessage.UpdatedOwned({
+													item: step.item,
+													value,
+												})
+											),
+									})
+								),
+							Button(
+								h,
+								'Gather instead',
+								message(
+									PlannerMessage.ClickedGatherInstead({ item: step.item })
+								)
+							)
+						)
+			)
+	}
 }
 
 /** The newest recorded craft, with Undo; earlier ones undo in turn. */

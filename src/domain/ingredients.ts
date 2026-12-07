@@ -69,6 +69,7 @@ export function recipeIngredients(
  * Weighted alternatives pay for complete batches, while ordinary groups can mix
  * individual items. Solving them together avoids false shortages when groups
  * overlap or the same group has different costs in different recipes.
+ * Among equally covered plans, prefer the largest remaining native stacks.
  * Never mutates inventory.
  */
 export function allocateIngredients(
@@ -97,41 +98,54 @@ export function allocateIngredients(
 		remaining.set(item, (remaining.get(item) ?? 0) - used)
 	}
 
-	const model = new solver.Model().maximize()
-	const stockLimits = new Map<string, ReturnType<typeof model.smallerThan>>()
-	const choices = inputs.flatMap((input) => {
-		const group = groups[input.item]
-		if (!group || input.qty <= 0) return []
-		const wholeBatches = group.mode === 'batches'
-		const batches = wholeBatches ? (input.batches ?? 1) : input.qty
-		const units = input.qty / batches
-		const limit = model.smallerThan(batches)
-		// Legacy manually entered group stock stays usable without duplicating it.
-		const alternatives = [
-			{ item: input.item, qty: units },
-			...ingredientOptions({ item: input.item, qty: units }, groups),
-		]
-		return alternatives.flatMap((stock) => {
-			const available = remaining.get(stock.item) ?? 0
-			if (available < stock.qty) return []
-			let stockLimit = stockLimits.get(stock.item)
-			if (!stockLimit) {
-				stockLimit = model.smallerThan(available)
-				stockLimits.set(stock.item, stockLimit)
-			}
-			const variable = model.addVariable(
-				units,
-				`choice${model.variables.length}`,
-				wholeBatches
-			)
-			limit.addTerm(1, variable)
-			stockLimit.addTerm(stock.qty, variable)
-			return [{ input, stock, units, variable, wholeBatches }]
+	const solve = (covered?: number) => {
+		const model = new solver.Model().maximize()
+		const coverage = covered === undefined ? undefined : model.equal(covered)
+		const stockLimits = new Map<string, ReturnType<typeof model.smallerThan>>()
+		const choices = inputs.flatMap((input) => {
+			const group = groups[input.item]
+			if (!group || input.qty <= 0) return []
+			const wholeBatches = group.mode === 'batches'
+			const batches = wholeBatches ? (input.batches ?? 1) : input.qty
+			const units = input.qty / batches
+			const limit = model.smallerThan(batches)
+			// Legacy manually entered group stock stays usable without duplicating it.
+			const alternatives = [
+				{ item: input.item, qty: units },
+				...ingredientOptions({ item: input.item, qty: units }, groups),
+			]
+			return alternatives.flatMap((stock) => {
+				const available = remaining.get(stock.item) ?? 0
+				if (available < stock.qty) return []
+				let stockLimit = stockLimits.get(stock.item)
+				if (!stockLimit) {
+					stockLimit = model.smallerThan(available)
+					stockLimits.set(stock.item, stockLimit)
+				}
+				const variable = model.addVariable(
+					covered === undefined ? units : available * units,
+					`choice${model.variables.length}`,
+					wholeBatches
+				)
+				limit.addTerm(1, variable)
+				stockLimit.addTerm(stock.qty, variable)
+				coverage?.addTerm(units, variable)
+				return [{ input, stock, units, variable, wholeBatches }]
+			})
 		})
-	})
-	if (choices.length === 0) return result
-	model.solve()
-	for (const { input, stock, units, variable, wholeBatches } of choices) {
+		if (choices.length > 0) model.solve()
+		return choices
+	}
+	const covered = solve().reduce(
+		(sum, { units, variable }) => sum + units * variable.value,
+		0
+	)
+	if (covered <= 0) return result
+	// Fix maximum coverage before preferring abundant stock. Separate solves
+	// also honor the preference across integer batch-allocation branches.
+	for (const { input, stock, units, variable, wholeBatches } of solve(
+		covered
+	)) {
 		const batches = wholeBatches ? Math.round(variable.value) : variable.value
 		if (batches <= 0) continue
 		const allocation = result.get(input.item)!
