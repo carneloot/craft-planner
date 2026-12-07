@@ -22,6 +22,65 @@ const pointsOf = (path: string) => {
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 	it.effect(
+		'preserves zoom and pan when collapsing and expanding ingredients',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet'],
+				})
+				const viewport = {
+					_tag: 'Resized' as const,
+					left: 20,
+					top: 30,
+					width: 1000,
+					height: 600,
+				}
+				yield* p.mounted(TrackViewport, viewport)
+				const camera = Locator.attr('transform', /^translate\(.+ scale\(/)
+				const positions = new Map(
+					p.root
+						.all(Locator.attr('role', 'button'))
+						.map((node) => [node.attrs?.['aria-label'], node.attrs?.transform])
+				)
+				for (const adjusted of [false, true]) {
+					if (adjusted) {
+						yield* p.click(HtmlLocator.role('button', { name: 'Zoom in' }))
+						yield* p.fire(graph, 'pointerdown', {
+							pointerId: 1,
+							x: 100,
+							y: 100,
+							button: 0,
+							pointerType: 'mouse',
+						})
+						yield* p.fire(graph, 'pointermove', {
+							pointerId: 1,
+							x: 145,
+							y: 120,
+						})
+						yield* p.fire(graph, 'pointerup', { pointerId: 1 })
+					}
+					const before = p.root.get(camera).attrs!.transform
+					for (const name of [
+						'Collapse ingredients for Bars',
+						'Expand ingredients for Bars',
+						'Collapse ingredients for Helmet',
+						'Expand all',
+					]) {
+						yield* p.click(HtmlLocator.role('button', { name }))
+						expect(p.root.get(camera).attrs!.transform).toBe(before)
+						yield* p.mounted(TrackViewport, viewport)
+						expect(p.root.get(camera).attrs!.transform).toBe(before)
+						for (const node of p.root.all(Locator.attr('role', 'button')))
+							expect(node.attrs?.transform).toBe(
+								positions.get(node.attrs?.['aria-label'])
+							)
+					}
+				}
+			})
+	)
+
+	it.effect(
 		'keeps nested collapse choices until Expand all restores the graph',
 		() =>
 			Effect.gen(function* () {

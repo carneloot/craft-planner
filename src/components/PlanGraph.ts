@@ -630,10 +630,22 @@ function layoutOf(
 	collapsed: ReadonlyArray<string> = []
 ) {
 	if (!AsyncResult.isSuccess(game)) return undefined
-	let laid = positionLayout(
-		layoutPlan(graphFor(game.value, saved, collapsed)),
-		saved.nodePositions ?? {}
-	)
+	let laid = layoutPlan(graphFor(game.value, saved))
+	if (collapsed.length > 0) {
+		const visible = new Set(
+			graphFor(game.value, saved, collapsed).nodes.map((node) => node.item)
+		)
+		const folded = new Set(collapsed)
+		// Hide branches without moving the nodes the user is looking at.
+		laid = {
+			nodes: laid.nodes.filter(({ node }) => visible.has(node.item)),
+			edges: laid.edges.filter(
+				(edge) =>
+					visible.has(edge.from) && visible.has(edge.to) && !folded.has(edge.to)
+			),
+		}
+	}
+	laid = positionLayout(laid, saved.nodePositions ?? {})
 	if (routed?.routes && routed.key === JSON.stringify(routingInput(laid))) {
 		const routes = routed.routes
 		laid = {
@@ -744,8 +756,7 @@ export const PlanGraph = Html.component({
 					current && $.model.selected && graphItem(current, $.model.selected)
 						? $.model.selected
 						: null,
-				fitted: true,
-				...(box && current ? { camera: fitCamera(box, current) } : {}),
+				fitted: false,
 			}).emit(PlanGraphEvents.ChangedCollapsed({ items: collapsed }))
 		}
 		const zoomCentre = (factor: number) =>
