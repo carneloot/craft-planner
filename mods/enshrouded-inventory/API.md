@@ -34,6 +34,93 @@ The IDs and names above are illustrative. `exportedAt` is an ISO 8601 UTC timest
 
 Exporter 0.1.1 also writes an optional `diagnostics` object. It contains the exporter version, unique non-host entity counts (`scanned`, `no_position`, `outside_radius`, `nearby`, `accepted`), rejection counts keyed by first failed check, and `candidates` keyed by rejected nearby inventory-owner entity ID. Candidate values contain `reason`, `distance`, and `placedItem`, not inventory contents. Empty maps encode as `{}`. These fields are diagnostic metadata, not additional containers or item quantities; the planner's version-1 decoder ignores them.
 
+## Live snapshots in 0.3.0
+
+The `live_export` boolean setting defaults to false and enables either live transport. The `live_transport` select setting has string values `folder` and `api`, with `folder` as the default. Folder mode writes only `export/inventory-live.json` heartbeats. API mode writes only `export/inventory-api.json` heartbeats. Both use the same version-1 snapshot contract and add this object:
+
+```json
+{
+	"live": {
+		"session": "<emf.session_token()>:<emf.session()>:<reload generation>:<transport>:<transport generation>",
+		"sequence": 0,
+		"transport": "folder",
+		"intervalSeconds": 2
+	}
+}
+```
+
+`session` is a nonempty opaque string. The framework token identifies the game process and hosted session. The explicit session number also comes from the framework. An in-memory transport generation increases when switching between active transports, so switching back cannot reuse an earlier session with reset sequences. Neither container entity IDs nor the current timestamp establishes session identity. Sequence starts at zero when the identity changes and increases for each encoded snapshot attempt, including failed writes. It never exceeds JavaScript's maximum safe integer, 9007199254740991. `live.transport` must match the consumer's mode, `folder` or `api`. Manual timestamped exports omit `live`.
+
+Version 0.3.1 adds the live slider `live_interval`, from 1 to 60 whole seconds, default 2. Its value is published as `live.intervalSeconds`. Missing interval metadata from an older mod means 2 seconds. Invalid interval metadata is rejected. The browser schedules its next poll using the last successful snapshot's interval and retries failed reads after two seconds. Snapshot expiry is `max(10, intervalSeconds * 3)` seconds for both consumers, with the existing five-second future allowance.
+
+On the first tick after a Lua load or an effective mode change, both live JSON destinations are opened with `wb`, written as `{"disabled":true}` plus a newline, and closed. This includes disabling live export and starting with live export disabled. Only after both closes succeed may the selected mode publish a valid snapshot. Invalid transport settings behave as disabled. A clear failure blocks publication and retries after two seconds, without scanning inventory on each frame. An old destination that cannot be opened may remain readable until its timestamp expires, but no new-mode snapshot is published while clearing has failed. This ordering prevents simultaneous valid files during a successful mode switch. No sidecar metadata or cross-file reader protocol is needed.
+
+Tombstones are not snapshots and must never be accepted, even if the consumer recently received a valid heartbeat. Partial tombstones and partial heartbeat writes also fail validation. No tick after game shutdown means no invalidation; age checks still apply. The generation file and timestamped manual exports are never cleared by mode changes.
+
+The exporter reserves a reload generation in the fixed file `export/inventory-live-generation.txt` before its first live snapshot per Lua load. Its strict record format is `generation:<integer>:end` followed by a newline, so a truncated prefix is invalid. Successful reservation increments the previous value. A failed, corrupt, inaccessible, or exhausted generation reservation prevents live JSON writes rather than reusing an identity. The mod does not use random nonces: the pinned framework's Lua random initialization uses only seconds and the state address, which can repeat across rapid reloads.
+
+The following evidence comes from the same pinned upstream revision as the inventory traversal:
+
+- [`host.cpp`, lines 705-727](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/src/lua_host/host.cpp#L705-L727) binds `emf.session()` to `server_session()` and constructs `emf.session_token()` from process creation time, process ID, and that session. The token alone does not change on a Lua reload, which is why the exporter adds its own persisted generation.
+- [Lua callback and session documentation, lines 142-156](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/modding/lua.md#L142-L156) documents `emf.on_tick(fn)`, `fn(world)`, both server and client delivery, session changes on world load, and boolean settings. The live path returns before scanning on a client world or with live export disabled. The shared snapshot reader then requires a nonzero local player with `PlayerState`, initialized inventory, and a position.
+- [`host.cpp`, lines 914-926](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/src/lua_host/host.cpp#L914-L926) opens standard Lua libraries for every new state. [Its sandbox, lines 152-163](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/src/lua_host/host.cpp#L152-L163) removes `os.exit`, `os.execute`, and `io.popen`, but retains `os.time`, `os.date`, and own-file I/O. The pinned public Lua API provides no monotonic elapsed-time function. Its native `GetTickCount64` is internal to the host, not a Lua binding. `os.clock` measures CPU time and is not used.
+- [Vendored Lua random initialization, lines 624-632](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/third_party/lua/lmathlib.c#L624-L632) seeds from `time(NULL)` and the Lua state address.
+- [UTF-8 Windows file wrappers](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/src/lua_host/lua_files.cpp#L24-L50) use `_wfopen` and `_wrename`. The exporter does not assume POSIX replace-on-rename semantics.
+
+Scheduling uses `os.time()` wall seconds inside `on_tick`. The first eligible server callback exports immediately, then attempts occur after the configured number of wall-clock seconds have advanced, at the clock's one-second resolution. A live interval change triggers an immediate attempt with the same session and increasing sequence. Invalid settings stop publication until corrected. No frame count or assumed tick rate controls the interval. A backward clock adjustment rebases the deadline. Missed intervals do not trigger catch-up scans. Inventory traversal occurs only on due callbacks, and unchanged counts still produce a new timestamp and sequence. No ECS proxies survive a callback.
+
+Live heartbeat writes open only the selected fixed JSON destination with `wb`, after reading and encoding the complete snapshot. Mode invalidation and the generation reservation are separate writes. The Lua mod makes no rename, network request, subprocess launch, or game mutation. A concurrent reader can observe an empty or partial JSON file, or a Windows sharing violation. The browser must keep its last valid counts and retry. It must accept only the selected transport and connected session with increasing sequence, reject timestamps older than the configured expiry limit or more than 5 seconds in the future, and freeze if any selected container disappears. A new session requires review rather than automatic entity-ID reuse.
+
+All live work runs inside a protected call, and repeated identical errors are logged once until a successful snapshot. Failures remain throttled and do not pause the mod. When no world ticks after shutdown, no heartbeat occurs. A nil world, a client world, an inactive session, or a missing local host prevents heartbeats. Mode invalidation can still write tombstones without inventory access. With no further ticks, the old file remains and expires in the browser. This is not an unload callback or a final shutdown write.
+
+## Companion HTTP API in 0.3.0
+
+`companion.py` uses only Python 3's standard library. It starts manually, without EMF or Lua launching a process. `start-companion.cmd` runs it with `py -3`, falling back to `python` when the Windows launcher is absent. Its only inventory input is `export/inventory-api.json`, resolved relative to the installed script's real location, not the working directory. No command-line option changes the input path.
+
+The listener binds IPv4 `127.0.0.1` only. The default port is 43189. `--port N` accepts 0 through 65535; zero chooses an ephemeral port. `--origin ORIGIN` adds an exact HTTP or HTTPS website origin and may be repeated for development. Paths, trailing slashes, credentials, and wildcards are rejected. `https://craft.carneloot.com` is always allowed.
+
+Startup prints the endpoint and a new random 256-bit URL-safe pairing token to the local console. The token lives in process memory, is not accepted as an argument, and changes on every launch. Request logging is disabled, including errors. Tokens must not appear in URLs. The companion sets no cookies and accepts no cookie-based authentication.
+
+The only data route is `GET /v1/inventory`, without a query string. Each request requires exactly one of each header:
+
+```http
+Host: 127.0.0.1:43189
+Origin: https://craft.carneloot.com
+Authorization: Bearer <token from the companion console>
+```
+
+`Host` must exactly match the IPv4 address and the actual listener port, even when port 0 selected that port. Hostnames such as `localhost`, remote names, missing headers, duplicate headers, and other ports are rejected. `Origin` must exactly match an allowed origin. Missing, `null`, wildcard, and prefix-matched origins are not allowed. Authorization uses a constant-time comparison. Requests have no body; nonzero `Content-Length` and `Transfer-Encoding` are rejected.
+
+An allowed browser may send an unauthenticated preflight to `OPTIONS /v1/inventory`, with the same Host and Origin checks:
+
+```http
+Access-Control-Request-Method: GET
+Access-Control-Request-Headers: authorization
+```
+
+A valid preflight returns 204, an exact `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods: GET`, and `Access-Control-Allow-Headers: Authorization`. Only the authorization header is allowed, case-insensitively. A trusted preflight with `Access-Control-Request-Private-Network: true` also receives `Access-Control-Allow-Private-Network: true`. There is no wildcard origin, credential allowance, or preflight cache. Browser local-network permission remains a separate user decision; CORS does not grant it.
+
+Responses have `Cache-Control: no-store`, `Pragma: no-cache`, `Vary: Origin`, `X-Content-Type-Options: nosniff`, and `Connection: close`. Responses to an allowed Origin include its exact `Access-Control-Allow-Origin`, including authentication and availability failures. Conditional headers never produce cached or 304 responses.
+
+| Status | Meaning                                                                                                     |
+| ------ | ----------------------------------------------------------------------------------------------------------- |
+| 200    | The body is the current UTF-8 version-1 live API snapshot, unchanged from the file.                         |
+| 204    | Valid authorization preflight. No body.                                                                     |
+| 400    | Invalid preflight or an unexpected request body.                                                            |
+| 401    | Missing, duplicated, or incorrect Bearer authorization.                                                     |
+| 403    | Missing, duplicated, or untrusted Host or Origin.                                                           |
+| 404    | Any other path, absolute URL target, or query string.                                                       |
+| 405    | A known method other than GET or OPTIONS. Unknown methods return 501.                                       |
+| 503    | The fixed API file is absent, locked, oversized, partial, malformed, stale, disabled, or otherwise invalid. |
+
+Security checks run before route handling, so an untrusted Host or Origin returns 403 even for an invalid path. Error bodies are empty. No static files, write endpoints, shutdown endpoint, or arbitrary commands are exposed.
+
+The maximum file and successful response size is 5 MiB, including whitespace. The reader loads at most 5 MiB plus one byte. It requires valid UTF-8 and JSON without duplicate keys or non-JSON constants. It validates version 1, game `enshrouded`, UTC `exportedAt`, a live session, a nonnegative JavaScript-safe integer sequence, and `live.transport: "api"`. Explicit disabled metadata is rejected. Invalid intervals, snapshots older than `max(10, intervalSeconds * 3)` seconds, or timestamps more than 5 seconds in the future return 503. Language, radius, unique container IDs, names, kinds, item arrays, positive integer quantities, and safe total counts are checked too. No last-known-good response or folder-mode fallback is served. The next valid file recovers without restarting the companion.
+
+The browser still owns review of session changes, increasing sequences, selected-container disappearance, and item mappings. The companion validates each file independently and does not treat repeated reads of one heartbeat as new updates.
+
+Socket operations time out after two seconds. At most eight request threads run, with an eight-connection listener backlog. Excess accepted connections are closed. Responses close the connection rather than retaining keep-alive sockets. Worker threads are daemon threads and are not joined at shutdown, so idle clients cannot hold the process open. Ctrl+C closes the listener without calling `shutdown()` from the serving thread.
+
 ## Read-only inventory traversal
 
 - [`inventory.hpp`, lines 4-6 and 33-48](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/sdk/include/emf/inventory.hpp#L4-L48) describes owner inventories and the linked inventory entities. The SDK reads each `Inventory.slots` stack's item ID and `data.count`, then follows `InventorySetup.linksEntities`.
@@ -64,5 +151,5 @@ All exclusions and the initialized-inventory, placement, and radius checks still
 - [Lua API version history, lines 82-87](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/modding/lua.md#L82-L87) places JSON in Lua 1.18 and names/language in Lua 1.21, API 29. The manifest requires Lua 1.21 and API 29.
 - [Command registration and sender bindings, lines 538-617](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/src/lua_host/host.cpp#L538-L617) define the default private command flag and `emf.sender().chat`. Omitting `{players = true}` is not enough because chat admins may still run commands. The exporter explicitly rejects every chat sender, requires a server world, and requires a nonzero local player with PlayerState.
 - [JSON documentation, lines 273-291](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/modding/lua.md#L273-L291) and [encoder source, lines 187-201](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/src/lua_host/lua_json.cpp#L187-L201) establish that an empty table encodes as `{}`. The exporter explicitly writes the two array boundaries and encodes all scalar/object content through `emf.json.encode`. Encoder errors return `nil, message`, which aborts before the file opens.
-- [Own-file documentation, lines 1050-1060](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/modding/lua.md#L1050-L1060) documents `io.open` under `emf.dir`. The exporter uses only `<mod directory>\export\inventory-YYYYMMDDTHHMMSSZ.json`, with the export directory shipped in the package. The UTC timestamp comes from the snapshot's `exportedAt`. Existing files are checked with `io.open(path, "rb")`; collisions get numeric suffixes starting at `-2`, including after a mod reload. Only the chosen new export is opened for writing. No caller-supplied path is accepted.
+- [Own-file documentation, lines 1050-1060](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/modding/lua.md#L1050-L1060) documents `io.open` under `emf.dir`. The manual command writes `<mod directory>\export\inventory-YYYYMMDDTHHMMSSZ.json`, with the export directory shipped in the package. The UTC timestamp comes from the snapshot's `exportedAt`. Existing files are checked with `io.open(path, "rb")`; collisions get numeric suffixes starting at `-2`, including after a mod reload. Only the chosen new manual export is opened for writing. Live export uses the two fixed JSON files and the generation file documented above. No caller-supplied path is accepted.
 - [World access and position documentation, lines 910-921](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/modding/lua.md#L910-L921) defines server/client checks, entity enumeration, components, templates, and positions in metres. The exporter uses Euclidean 3D distance and never retains component proxies beyond the callback.

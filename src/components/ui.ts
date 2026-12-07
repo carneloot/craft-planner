@@ -147,6 +147,7 @@ export function QtyInput<M>(
 		readonly label: string
 		readonly value: number
 		readonly readOnly?: boolean
+		readonly disabled?: boolean
 		readonly onInput: (value: string) => M
 	}
 ) {
@@ -160,6 +161,7 @@ export function QtyInput<M>(
 			ariaLabel: options.label,
 			value: options.value ? String(options.value) : '',
 			readOnly: options.readOnly,
+			disabled: options.disabled,
 			onInput: options.onInput,
 		})
 	)

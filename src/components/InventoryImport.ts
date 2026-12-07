@@ -4,6 +4,11 @@ import {
 	replaceInventory,
 } from '#domain/inventory'
 import { GetGame } from '#queries/GetGame'
+import {
+	InventoryLiveSelection,
+	InventorySource,
+	readLiveInventory,
+} from '#state/inventoryLive'
 import { Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
 import { DateTime, Effect, Schema } from 'effect'
@@ -25,6 +30,17 @@ const ImportMessage = UiSchema.TaggedEnum({
 	ChangedStage: { stage: Stage },
 	ChangedPage: { page: Schema.Number },
 	PickedFile: { file: Schema.NullOr(Schema.instanceOf(File)) },
+	ChangedTransport: { transport: Schema.Literals(['folder', 'api']) },
+	ChangedPort: { value: Schema.String },
+	ChangedToken: { value: Schema.String },
+	ConnectedApi: {},
+	PickedFolder: {},
+	ReadLive: {
+		request: Schema.Number,
+		source: Schema.NullOr(InventorySource),
+		snapshot: Schema.NullOr(InventorySnapshot),
+		error: Schema.String,
+	},
 	ReadFile: {
 		request: Schema.Number,
 		snapshot: Schema.NullOr(InventorySnapshot),
@@ -41,7 +57,70 @@ const ImportMessage = UiSchema.TaggedEnum({
 export const InventoryImportEvents = UiSchema.TaggedEnum({
 	Replaced: {},
 	Cancelled: {},
+	StartedLive: { connection: InventoryLiveSelection },
 })
+
+const ChooseInventoryFolder = Command.make(
+	'ChooseInventoryFolder',
+	{ args: { gameId: Schema.String, request: Schema.Number } },
+	({ gameId, request }) =>
+		Effect.gen(function* () {
+			const folder = yield* Effect.tryPromise({
+				try: () => {
+					if (!window.showDirectoryPicker) throw new Error('unsupported')
+					return window.showDirectoryPicker({
+						mode: 'read',
+						id: 'craft-planner-inventory',
+					})
+				},
+				catch: (error) =>
+					error instanceof DOMException && error.name === 'AbortError'
+						? ''
+						: 'Folder access was not granted. Use desktop Chrome or Edge and allow read access, or import a snapshot instead.',
+			})
+			const source = { kind: 'folder' as const, folder }
+			const snapshot = yield* readLiveInventory(source, gameId)
+			return ImportMessage.ReadLive({ request, source, snapshot, error: '' })
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.succeed(
+					ImportMessage.ReadLive({
+						request,
+						source: null,
+						snapshot: null,
+						error,
+					})
+				)
+			)
+		)
+)
+
+const ConnectInventoryApi = Command.make(
+	'ConnectInventoryApi',
+	{
+		args: {
+			source: InventorySource,
+			gameId: Schema.String,
+			request: Schema.Number,
+		},
+	},
+	({ source, gameId, request }) =>
+		readLiveInventory(source, gameId).pipe(
+			Effect.map((snapshot) =>
+				ImportMessage.ReadLive({ request, source, snapshot, error: '' })
+			),
+			Effect.catch((error) =>
+				Effect.succeed(
+					ImportMessage.ReadLive({
+						request,
+						source: null,
+						snapshot: null,
+						error,
+					})
+				)
+			)
+		)
+)
 
 export class ReadInventory extends Command.Service<ReadInventory>()(
 	'inventory/ReadInventory',
@@ -70,7 +149,11 @@ export class ReadInventory extends Command.Service<ReadInventory>()(
 /** A staged local preview. Only the final Replace action writes saved counts. */
 export const InventoryImport = Html.component({
 	name: 'InventoryImport',
-	props: Schema.Struct({ gameId: Schema.String }),
+	restore: false,
+	props: Schema.Struct({
+		gameId: Schema.String,
+		live: Schema.optionalKey(Schema.Boolean),
+	}),
 	model: Schema.Struct({
 		stage: Stage,
 		page: Schema.Number,
@@ -83,6 +166,10 @@ export const InventoryImport = Html.component({
 		loading: Schema.Boolean,
 		request: Schema.Number,
 		fileKey: Schema.Number,
+		transport: Schema.Literals(['folder', 'api']),
+		port: Schema.String,
+		token: Schema.String,
+		source: Schema.NullOr(InventorySource),
 	}),
 	message: ImportMessage,
 	events: InventoryImportEvents,
@@ -106,6 +193,10 @@ export const InventoryImport = Html.component({
 		loading: false,
 		request: 0,
 		fileKey: 0,
+		transport: 'folder' as const,
+		port: '43189',
+		token: '',
+		source: null,
 	}),
 	update: ($, message) => {
 		switch (message._tag) {
@@ -115,6 +206,87 @@ export const InventoryImport = Html.component({
 				return $.evolve({ page: Math.max(0, message.page) })
 			case 'ToggledMatches':
 				return $.evolve({ adjustMatches: !$.model.adjustMatches, page: 0 })
+			case 'ChangedTransport':
+				return $.evolve({
+					transport: message.transport,
+					request: $.model.request + 1,
+					loading: false,
+					snapshot: null,
+					source: null,
+					selected: [],
+					fileName: '',
+					error: '',
+					token: '',
+				})
+			case 'ChangedPort':
+				return $.evolve({
+					port: message.value,
+					snapshot: null,
+					source: null,
+					selected: [],
+					error: '',
+				})
+			case 'ChangedToken':
+				return $.evolve({
+					token: message.value,
+					snapshot: null,
+					source: null,
+					selected: [],
+					error: '',
+				})
+			case 'ConnectedApi': {
+				const port = Number($.model.port)
+				if (
+					$.model.loading ||
+					!$.model.token.trim() ||
+					!Number.isInteger(port) ||
+					port < 1 ||
+					port > 65535
+				)
+					return $.model
+				const request = $.model.request + 1
+				return $.evolve({
+					request,
+					loading: true,
+					snapshot: null,
+					source: null,
+					selected: [],
+					error: '',
+				}).run(
+					ConnectInventoryApi.make({
+						source: { kind: 'api', port, token: $.model.token.trim() },
+						gameId: $.props.gameId,
+						request,
+					})
+				)
+			}
+			case 'PickedFolder': {
+				const request = $.model.request + 1
+				return $.evolve({
+					request,
+					loading: true,
+					error: '',
+					snapshot: null,
+					source: null,
+					selected: [],
+				}).run(ChooseInventoryFolder.make({ gameId: $.props.gameId, request }))
+			}
+			case 'ReadLive':
+				if (message.request !== $.model.request) return $.model
+				return $.evolve({
+					source: message.source,
+					snapshot: message.snapshot,
+					selected:
+						message.snapshot?.containers.map((container) => container.id) ?? [],
+					fileName:
+						message.source?.kind === 'folder'
+							? message.source.folder.name
+							: message.source
+								? 'Local companion API'
+								: '',
+					error: message.error,
+					loading: false,
+				})
 			case 'PickedFile': {
 				if (!message.file) return $.model
 				const request = $.model.request + 1
@@ -159,6 +331,8 @@ export const InventoryImport = Html.component({
 			case 'Cancelled':
 				return $.evolve({
 					stage: 'containers',
+					source: null,
+					token: '',
 					snapshot: null,
 					selected: [],
 					fileName: '',
@@ -189,6 +363,22 @@ export const InventoryImport = Html.component({
 					Object.keys(preview.inventory).length === 0
 				)
 					return $.model
+				if ($.props.live) {
+					if (!$.model.source || !$.model.snapshot.live) return $.model
+					return $.emit(
+						InventoryImportEvents.StartedLive({
+							connection: {
+								source: $.model.source,
+								session: $.model.snapshot.live.session,
+								selected: $.model.selected,
+								backpacks: $.model.snapshot.containers
+									.filter((container) => container.kind === 'backpack')
+									.map((container) => container.id),
+								aliases: $.model.aliases,
+							},
+						})
+					)
+				}
 				return $.evolve({
 					stage: 'containers',
 					snapshot: null,
@@ -285,10 +475,16 @@ export const InventoryImport = Html.component({
 					h.p
 						.class('text-sm text-muted-foreground')
 						.children(
-							h.reads.room.id !== null
-								? 'Export your backpack and nearby chests with the host-only mod. Files stay in this browser; replacing inventory shares the counts with everyone in this room.'
+							h.props.live
+								? 'Enable Live inventory export while hosting, then choose the connection method set in the mod. Review containers and item matches before syncing.'
 								: 'Export your backpack and nearby chests with the host-only mod. Files stay in this browser.'
 						),
+					h.reads.room.id !== null &&
+						h.p
+							.class('text-sm text-muted-foreground')
+							.children(
+								'Replacing or live syncing inventory shares the counts with everyone in this room. Files and pairing tokens stay in this browser.'
+							),
 					h.a
 						.attrs({
 							href: '/downloads/enshrouded-inventory.zip',
@@ -303,23 +499,134 @@ export const InventoryImport = Html.component({
 						.children(
 							'Experimental mod. Back up your saves before installing. Only loaded chests within the export radius are included.'
 						),
-					h.label
-						.attr('for', 'inventory-file')
-						.class('text-sm')
-						.children('Inventory export file'),
-					Input(h, {
-						id: 'inventory-file',
-						type: 'file',
-						accept: '.json,application/json',
-						disabled: model.loading,
-						ariaLabel: 'Inventory export file',
-						onFiles: (files) =>
-							ImportMessage.PickedFile({ file: files[0] ?? null }),
-					}).key(`inventory-file-${model.fileKey}`),
+					h.props.live &&
+						h.fieldset.class('flex flex-wrap gap-x-5 gap-y-2').children(
+							h.legend
+								.class('mb-1 text-sm font-medium')
+								.children('Connection method'),
+							(['folder', 'api'] as const).map((transport) =>
+								h.label
+									.class(
+										'flex min-h-11 cursor-pointer items-center gap-2 text-sm'
+									)
+									.children(
+										h.input
+											.attrs({
+												type: 'radio',
+												name: 'inventory-transport',
+												value: transport,
+											})
+											.checked(model.transport === transport)
+											.on(
+												'change',
+												ImportMessage.ChangedTransport({ transport })
+											),
+										transport === 'folder' ? 'Export folder' : 'Companion API'
+									)
+							)
+						),
+					h.props.live &&
+						model.transport === 'folder' &&
+						FluidButton(h, {
+							children: model.loading
+								? 'Reading folder…'
+								: 'Choose export folder',
+							variant: 'secondary',
+							disabled:
+								model.loading ||
+								typeof window.showDirectoryPicker !== 'function',
+							onPress: ImportMessage.PickedFolder(),
+						}),
+					h.props.live &&
+						model.transport === 'folder' &&
+						typeof window.showDirectoryPicker !== 'function' &&
+						h.p
+							.class('text-sm text-muted-foreground')
+							.children(
+								'Folder access requires desktop Chrome or Edge on HTTPS. You can use Companion API or manual snapshot import instead.'
+							),
+					h.props.live &&
+						model.transport === 'api' &&
+						h.form
+							.class('flex flex-col gap-3')
+							.on('submit', ImportMessage.ConnectedApi(), {
+								preventDefault: true,
+							})
+							.children(
+								h.p
+									.class('text-sm text-muted-foreground')
+									.children(
+										'Set the mod to Companion API and run start-companion.cmd from the installed mod folder. Paste the pairing token shown in its window. Allow local-network access if your browser asks.'
+									),
+								h.label
+									.attr('for', 'inventory-api-port')
+									.class('text-sm font-medium')
+									.children('Companion port'),
+								Input(h, {
+									id: 'inventory-api-port',
+									type: 'number',
+									value: model.port,
+									min: 1,
+									max: 65535,
+									step: 1,
+									required: true,
+									disabled: model.loading,
+									onInput: (value) => ImportMessage.ChangedPort({ value }),
+								}),
+								h.label
+									.attr('for', 'inventory-api-token')
+									.class('text-sm font-medium')
+									.children('Pairing token'),
+								Input(h, {
+									id: 'inventory-api-token',
+									type: 'password',
+									value: model.token,
+									autoComplete: 'off',
+									required: true,
+									maxLength: 256,
+									disabled: model.loading,
+									onInput: (value) => ImportMessage.ChangedToken({ value }),
+								}),
+								h.p
+									.class('text-xs text-muted-foreground')
+									.children(
+										'Connects only to this PC. The token is kept in memory until you disconnect or leave the planner.'
+									),
+								FluidButton(h, {
+									type: 'submit',
+									children: model.loading
+										? 'Connecting…'
+										: 'Connect to companion',
+									variant: 'secondary',
+									disabled:
+										model.loading ||
+										!model.token.trim() ||
+										!Number.isInteger(Number(model.port)) ||
+										Number(model.port) < 1 ||
+										Number(model.port) > 65535,
+								})
+							),
+					!h.props.live &&
+						h.label
+							.attr('for', 'inventory-file')
+							.class('text-sm')
+							.children('Inventory export file'),
+					!h.props.live &&
+						Input(h, {
+							id: 'inventory-file',
+							type: 'file',
+							accept: '.json,application/json',
+							disabled: model.loading,
+							ariaLabel: 'Inventory export file',
+							onFiles: (files) =>
+								ImportMessage.PickedFile({ file: files[0] ?? null }),
+						}).key(`inventory-file-${model.fileKey}`),
 					model.fileName &&
 						h.p
 							.class('text-xs text-muted-foreground')
-							.children(`Selected file: ${model.fileName}`),
+							.children(
+								`Selected ${h.props.live ? 'source' : 'file'}: ${model.fileName}`
+							),
 					model.loading &&
 						h.p
 							.attr('role', 'status')
@@ -506,7 +813,13 @@ export const InventoryImport = Html.component({
 							.class('text-sm text-muted-foreground')
 							.children(
 								'Replaces all current item counts, including items absent from this snapshot. Crafting targets and Flame / Altar progress stay unchanged. Recorded-craft undo history is cleared.'
-							)
+							),
+						h.props.live &&
+							h.p
+								.class('text-sm text-muted-foreground')
+								.children(
+									'Game counts will replace inventory at the sync interval set in the mod. Manual edits and craft recording stay locked until you disconnect. Only the selected containers are tracked. Missing containers pause updates; a new game session requires reconnecting.'
+								)
 					),
 			h.div.class('flex flex-wrap gap-2').children(
 				model.stage !== 'containers' &&
@@ -524,9 +837,11 @@ export const InventoryImport = Html.component({
 							? 'Match items'
 							: model.stage === 'matches'
 								? 'Review replacement'
-								: preview && preview.unknown.length > 0
-									? `Replace inventory, skip ${preview.unknown.length} unmapped`
-									: 'Replace inventory',
+								: h.props.live
+									? 'Start live sync'
+									: preview && preview.unknown.length > 0
+										? `Replace inventory, skip ${preview.unknown.length} unmapped`
+										: 'Replace inventory',
 					onPress:
 						model.stage === 'review'
 							? ImportMessage.Applied()

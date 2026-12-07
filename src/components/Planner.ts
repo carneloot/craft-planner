@@ -102,6 +102,7 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	OpenedInventory: {},
 	ClosedInventory: {},
 	ReplacedInventory: {},
+	SyncChanged: { active: Schema.Boolean },
 	RecordedCraft: {
 		item: Schema.String,
 		qty: Schema.Number,
@@ -143,6 +144,7 @@ type SavedPlanMessage = Exclude<
 			| 'OpenedInventory'
 			| 'ClosedInventory'
 			| 'ReplacedInventory'
+			| 'SyncChanged'
 			| 'RecordedCraft'
 			| 'ClickedUndo'
 			| 'ClickedShow'
@@ -229,6 +231,7 @@ const recipeLabel = (recipe: Recipe) =>
 /** Targets, the gather list and the plan, for one game. */
 export const Planner = Html.component({
 	name: 'Planner',
+	restore: (model) => ({ ...model, liveInventory: false }),
 	props: Schema.Struct({ gameId: Schema.String }),
 	model: Schema.Struct({
 		tab: Tab,
@@ -239,6 +242,7 @@ export const Planner = Html.component({
 		focus: Schema.NullOr(Focus),
 		open: Schema.NullOr(OpenStep),
 		inventoryOpen: Schema.Boolean,
+		liveInventory: Schema.Boolean,
 		/** Recorded crafts, oldest first. Undo reverses the newest. */
 		recorded: Schema.Array(RecordedCraft),
 	}),
@@ -263,6 +267,7 @@ export const Planner = Html.component({
 		focus: null,
 		open: null,
 		inventoryOpen: false,
+		liveInventory: false,
 		recorded: [],
 	}),
 	update: ($, message) => {
@@ -321,10 +326,17 @@ export const Planner = Html.component({
 				return $.evolve({ inventoryOpen: false })
 			case 'ReplacedInventory':
 				return $.evolve({ recorded: [], open: null })
+			case 'SyncChanged':
+				return $.evolve({
+					liveInventory: message.active,
+					recorded: [],
+					open: null,
+				})
 			case 'RecordedCraft': {
 				if (
-					$.reads.room.id &&
-					($.reads.room.status !== 'connected' || $.reads.room.pending)
+					$.model.liveInventory ||
+					($.reads.room.id !== null &&
+						($.reads.room.status !== 'connected' || $.reads.room.pending))
 				)
 					return $.model
 				const { item, qty, change } = message
@@ -341,7 +353,7 @@ export const Planner = Html.component({
 				)
 			}
 			case 'ClickedUndo': {
-				if ($.reads.room.id) return $.model
+				if ($.reads.room.id || $.model.liveInventory) return $.model
 				const last = $.model.recorded.at(-1)
 				if (!last) return $.model
 				return $.evolve({ recorded: $.model.recorded.slice(0, -1) }).run(
@@ -363,6 +375,8 @@ export const Planner = Html.component({
 					)
 				)
 			default:
+				if (message._tag === 'UpdatedOwned' && $.model.liveInventory)
+					return $.model
 				return $.run(
 					SavedPlans.set($.props.gameId, change($.reads.saved, message))
 				)
@@ -382,7 +396,8 @@ export const Planner = Html.component({
 			onSuccess: ({ value: game }) => {
 				const saved = h.reads.saved
 				const inventoryReadOnly =
-					h.reads.room.id !== null && h.reads.room.status !== 'connected'
+					model.liveInventory ||
+					(h.reads.room.id !== null && h.reads.room.status !== 'connected')
 				const index = indexFor(game)
 				const plan = planFor(index, saved)
 				const kindOf = kindsFor(index, plan, saved.targets)
@@ -499,6 +514,8 @@ export const Planner = Html.component({
 											Opened: () => PlannerMessage.OpenedInventory(),
 											Closed: () => PlannerMessage.ClosedInventory(),
 											Replaced: () => PlannerMessage.ReplacedInventory(),
+											SyncChanged: ({ active }) =>
+												PlannerMessage.SyncChanged({ active }),
 										},
 									})
 								),
@@ -547,7 +564,7 @@ export const Planner = Html.component({
 												QtyInput(h, {
 													label: `${stack.item} owned`,
 													value: saved.inventory[stack.item] ?? 0,
-													readOnly: inventoryReadOnly,
+													disabled: inventoryReadOnly,
 													onInput: (value) =>
 														PlannerMessage.UpdatedOwned({
 															item: stack.item,
@@ -653,6 +670,7 @@ export const Planner = Html.component({
 											props: {
 												gameId: h.props.gameId,
 												targets: saved.targets.map((target) => target.item),
+												inventoryReadOnly,
 												...(model.focus ? { focus: model.focus } : {}),
 											},
 											onEmit: {
@@ -784,6 +802,7 @@ function StepItems<M extends PlannerMessage>(
 							variant: done ? 'tertiary' : 'secondary',
 							size: 'compact',
 							'aria-expanded': panel === 'record',
+							disabled: inventoryReadOnly,
 							onPress: message(
 								PlannerMessage.ClickedRecord({ item: step.item })
 							),
@@ -800,7 +819,12 @@ function StepItems<M extends PlannerMessage>(
 							h.div.class('basis-full').children(
 								RecordCraft(h, {
 									key: `record-${step.item}`,
-									props: { gameId, item: step.item, cancellable: true },
+									props: {
+										gameId,
+										item: step.item,
+										cancellable: true,
+										disabled: inventoryReadOnly,
+									},
 									onEmit: {
 										Recorded: ({ item, qty, change }) =>
 											message(
@@ -846,7 +870,7 @@ function StepItems<M extends PlannerMessage>(
 											QtyInput(h, {
 												label: `${step.item} owned`,
 												value: owned,
-												readOnly: inventoryReadOnly,
+												disabled: inventoryReadOnly,
 												onInput: (value) =>
 													message(
 														PlannerMessage.UpdatedOwned({

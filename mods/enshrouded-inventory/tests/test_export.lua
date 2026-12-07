@@ -1,7 +1,11 @@
 -- Run via validate.py so Python also parses every exported JSON document independently.
 local root = assert(arg[1], "pass the mod directory")
 local original_print = print
+local utc_date = os.date
 local command, output, reply, opens, reads, current, files, last_path
+local tick, in_callback, scans, logs = nil, false, 0, {}
+local now = 1798761599
+os.time = function() return now end
 local timestamp = "2026-12-31T23:59:59Z"
 os.date = function(format)
   assert(format == "!%Y-%m-%dT%H:%M:%SZ", "export timestamps must use UTC")
@@ -108,8 +112,9 @@ local function fixture()
 end
 
 local world = {}
-function world:is_server() return current.server end
+function world:is_server() assert(in_callback, "world read outside callback"); return current.server end
 function world:get(component, id)
+  assert(in_callback, "world read outside callback")
   if component == "Inventory" then
     assert(current.allowed[id], "Read a forbidden inventory: " .. tostring(id))
     reads[id] = (reads[id] or 0) + 1
@@ -125,7 +130,7 @@ function world:position(id)
   local p = current.positions[id]
   if p then return table.unpack(p) end
 end
-function world:entities() return current.entities end
+function world:entities() scans = scans + 1; return current.entities end
 
 emf = setmetatable({
   dir = "C:\\Game\\emf\\mods\\planner_inventory",
@@ -135,7 +140,16 @@ emf = setmetatable({
   end,
   sender = function() return current.sender end,
   local_player = function() return current.host end,
-  setting = function(key) assert(key == "radius"); return current.radius end,
+  setting = function(key)
+    if key == "live_export" then return current.live_export end
+    if key == "live_transport" then return current.live_transport or "folder" end
+    if key == "live_interval" then return current.live_interval or 2 end
+    assert(key == "radius"); return current.radius
+  end,
+  on_tick = function(fn) tick = fn end,
+  session_token = function() return current.token or "game-process-1-world-1" end,
+  session = function() return current.session == nil and 1 or current.session end,
+  log = function(text) logs[#logs + 1] = text; if current.log_error then error("log failure") end end,
   item_name = function(id, mode)
     assert(mode == "game")
     if id == 101 then return 'Holz "alt"\\neu\nö', true end
@@ -157,23 +171,29 @@ emf = setmetatable({
 }, {__index = function(_, key) error("Unapproved emf API: " .. key) end})
 
 io.open = function(path, mode)
-  assert(path:match("^C:\\Game\\emf\\mods\\planner_inventory\\export\\inventory%-20261231T235959Z[%-0-9]*%.json$"), path)
+  local live = path == emf.dir .. "\\export\\inventory-live.json" or path == emf.dir .. "\\export\\inventory-api.json"
+  local generation = path == emf.dir .. "\\export\\inventory-live-generation.txt"
+  assert(live or generation or path:match("^C:\\Game\\emf\\mods\\planner_inventory\\export\\inventory%-20261231T235959Z[%-0-9]*%.json$"), path)
   if mode == "rb" then
-    if files[path] then return {close = function() return true end} end
-    return nil, "not found"
+    if generation and current.generation_read_error then return nil, "access denied", 13 end
+    if files[path] then return {close = function() return true end,
+      read = function(_, format) assert(format == "*a"); return files[path] end} end
+    return nil, "not found", 2
   end
-  assert(mode == "wb" and not files[path], "must not overwrite a previous snapshot")
+  assert(mode == "wb" and (live or generation or not files[path]), "must not overwrite a previous snapshot")
   opens = opens + 1
   last_path = path
-  if current.open_error then return nil, "mock open failure" end
+  local fail = not current.failure_path or current.failure_path == path
+  if current.open_error and fail then return nil, "mock open failure" end
   return {
     write = function(self, ...)
-      if current.write_error then return nil, "mock write failure" end
+      if current.write_throw and fail then error("mock thrown write failure") end
+      if current.write_error and fail then return nil, "mock write failure" end
       output = table.concat({...})
       files[path] = output
       return self
     end,
-    close = function() if current.close_error then return nil, "mock close failure" end; return true end,
+    close = function() if current.close_error and fail then return nil, "mock close failure" end; return true end,
   }
 end
 
@@ -181,7 +201,9 @@ dofile(root .. "/main.lua")
 local function run(c, args, keep_files)
   current, output, reply, opens, reads = c, nil, nil, 0, {}
   if not keep_files then files = {} end
+  in_callback = true
   command(world, args or {})
+  in_callback = false
   return output, reply
 end
 
@@ -269,3 +291,145 @@ refuses(function(f) f.open_error = true end, "mock open failure", nil, 1)
 refuses(function(f) f.write_error = true end, "Export incomplete", nil, 1)
 refuses(function(f) f.close_error = true end, "Export incomplete", nil, 1)
 io.stderr:write(string.format("Lua mock checks passed: 3 snapshots, timestamp collisions across reload, %d refusal/error cases; read-only ECS proxies\n", failures))
+
+-- Live mode executes the same entry point; every emitted line is independently parsed by Python.
+local live_path = emf.dir .. "\\export\\inventory-live.json"
+local api_path = emf.dir .. "\\export\\inventory-api.json"
+local generation_path = emf.dir .. "\\export\\inventory-live-generation.txt"
+local tombstone = '{"disabled":true}\n'
+local live_count = 0
+local function reload()
+  in_callback = false
+  dofile(root .. "/main.lua")
+end
+local function step(delta, expected)
+  now = now + delta
+  timestamp = utc_date("!%Y-%m-%dT%H:%M:%SZ", now)
+  output, reads, opens = nil, {}, 0
+  local before = scans
+  in_callback = true
+  assert(pcall(tick, world), "live callback escaped and would pause the mod")
+  in_callback = false
+  if expected then
+    assert(output and output ~= tombstone and last_path == (current.live_transport == "api" and api_path or live_path), logs[#logs])
+    assert(scans == before + 1, "heartbeat must scan exactly once")
+    live_count = live_count + 1
+    original_print((output:gsub("\n$", "")))
+  else
+    assert(not output or output == tombstone or current.close_error, "unexpected export")
+  end
+end
+
+current, files = fixture(), {}
+reload()
+local disabled_scans = scans
+for _ = 1, 120 do step(0, false) end
+assert(scans == disabled_scans, "default disabled must not scan")
+local before = scans
+assert(files[live_path] == tombstone and files[api_path] == tombstone and next(reads) == nil,
+  "default disabled must invalidate previous live files without reading inventory")
+assert(opens == 0, "disabled must not rewrite tombstones each frame")
+current.live_export = true
+step(0, true) -- first live snapshot, sequence 0
+local first_live = files[live_path]
+for _ = 1, 120 do step(0, false) end
+step(1, false)
+assert(scans == before + 1, "must not scan each frame")
+step(1, true) -- unchanged counts must heartbeat, sequence 1
+current.entities = {20, 7} -- disappearing chest must disappear, never carry forward its old counts
+step(2, true)
+current.token = "game-process-1-world-2"; current.session = 2
+step(2, true) -- identical entity IDs, different world
+reload()
+step(0, true) -- same token and same wall time, but reload changes live identity
+assert(files[generation_path] == "generation:2:end\n")
+assert(files[live_path] ~= first_live)
+
+-- No world after shutdown means no tick writes. A missing player during shutdown also fails safely.
+local stopped = files[live_path]
+current.host = 0; step(2, false)
+assert(files[live_path] == stopped)
+current.host = 7; current.server = false; step(2, false)
+assert(opens == 0)
+in_callback = true; assert(pcall(tick, nil)); in_callback = false
+current.server = true; current.session = 0; step(2, false)
+current.session = 2
+current.encode_nil = true; step(2, false); assert(opens == 0)
+current.encode_nil = nil
+for _, failure in ipairs({"open_error", "write_error", "write_throw", "close_error"}) do
+  current[failure] = true; current.log_error = true
+  step(2, false)
+  local failed_scans = scans
+  for _ = 1, 60 do step(0, false) end
+  assert(scans == failed_scans, "failures must not retry every frame")
+  current[failure], current.log_error = nil, nil
+  step(2, true)
+end
+current.live_export = false; step(2, false); assert(opens == 2)
+assert(files[live_path] == tombstone and files[api_path] == tombstone)
+current.live_export = true
+step(-20, false) -- wall clock rollback must rebase, not scan in a loop or wait for the old deadline
+step(1, false); step(1, true)
+
+-- Generation state cannot silently reuse a reload identity after permission/corruption failures.
+reload(); current.generation_read_error = true; step(2, false); assert(opens == 2)
+current.generation_read_error = nil; files[generation_path] = "partial"
+step(2, false); assert(opens == 0)
+files[generation_path] = "generation:9007199254740991:end\n"; step(2, false); assert(opens == 0)
+files[generation_path] = "generation:2:end\n"; step(2, true)
+current.components[7].PlayerState = nil; step(2, false)
+current.components[7].PlayerState = {}
+current.positions[7] = nil; step(2, false)
+current.positions[7] = {10, 20, 30}
+current.components[71].Inventory = nil; step(2, false)
+-- Manual export remains callable after live failures and contains no live metadata.
+current.components[71].Inventory = inventory({{101, 2}})
+timestamp = "2026-12-31T23:59:59Z"
+json, message = run(current, nil, true)
+assert(json and not json:find('"live":', 1, true), message)
+for _, failure in ipairs({"open_error", "write_error", "write_throw", "close_error"}) do
+  reload()
+  current[failure] = true; current.failure_path = generation_path
+  step(2, false) -- generation reservation itself fails, not just the heartbeat write
+  assert(last_path == generation_path)
+  current[failure] = nil; current.failure_path = nil
+end
+current.token = ""; step(2, false); assert(opens == 0)
+current.token = "game-process-1-world-2"
+current.host = nil; step(2, false); assert(opens == 0)
+current.host = 7
+current.components[7].InventorySetup.isInitialized = false; step(2, false); assert(opens == 0)
+current.components[7].InventorySetup.isInitialized = true
+current.radius = 101; step(2, false); assert(opens == 0)
+current.radius = 5
+-- Switching invalidates a still-fresh previous-mode heartbeat before any new one.
+current.live_transport = "api"; step(0, true)
+assert(files[live_path] == tombstone and files[api_path] ~= tombstone)
+local api_snapshot = files[api_path]
+current.live_transport = "folder"; step(0, true)
+assert(files[api_path] == tombstone and files[live_path] ~= tombstone)
+local folder_snapshot = files[live_path]
+-- Locked old destination: no API snapshot may be published, and retries are throttled.
+current.live_transport = "api"; current.open_error = true; current.failure_path = live_path
+step(0, false)
+assert(files[live_path] == folder_snapshot and files[api_path] == tombstone)
+for _ = 1, 60 do step(0, false); assert(opens == 0) end
+current.open_error, current.failure_path = nil, nil
+step(2, true)
+assert(files[live_path] == tombstone and files[api_path] ~= api_snapshot)
+current.live_export = false; step(0, false)
+assert(files[live_path] == tombstone and files[api_path] == tombstone)
+current.live_export = true; current.live_transport = "invalid"; step(0, false)
+assert(opens == 0, "unknown transport must stay disabled")
+-- Both boundaries and live changes keep the session while changing scan cadence.
+current.live_transport = "api"; current.live_interval = 60; step(0, true)
+local slow_snapshot = files[api_path]
+step(59, false); assert(files[api_path] == slow_snapshot)
+step(1, true)
+current.live_interval = 1; step(0, true)
+step(0, false); step(1, true)
+for _, interval in ipairs({0, 61, 1.5, "5", 0/0, math.huge}) do
+  current.live_interval = interval; step(1, false); assert(opens == 0)
+end
+current.live_interval = 2; step(0, true)
+io.stderr:write(string.format("Lua live checks passed: %d heartbeats; default disabled, throttling, unchanged counts, world/reload boundaries, shutdown, clock rollback, failures and recovery\n", live_count))

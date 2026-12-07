@@ -43,6 +43,7 @@ export const RecordCraft = Html.component({
 		gameId: Schema.String,
 		item: Schema.String,
 		cancellable: Schema.Boolean,
+		disabled: Schema.optionalKey(Schema.Boolean),
 	}),
 	model: Schema.Struct({
 		/** What the user typed; null shows the crafts still to do. */
@@ -68,8 +69,9 @@ export const RecordCraft = Html.component({
 				$.evolve({ amount: null }).emit(RecordCraftEvents.Cancelled()),
 			ClickedRecord: () => {
 				if (
-					$.reads.room.id &&
-					($.reads.room.status !== 'connected' || $.reads.room.pending)
+					$.props.disabled ||
+					($.reads.room.id !== null &&
+						($.reads.room.status !== 'connected' || $.reads.room.pending))
 				)
 					return $.model
 				const form = formFor(
@@ -90,6 +92,12 @@ export const RecordCraft = Html.component({
 			},
 		}),
 	view: (h, model) => {
+		if (h.props.disabled)
+			return h.p
+				.class('text-xs text-muted-foreground')
+				.children(
+					'Live inventory controls these counts. Disconnect it in Inventory to record crafts manually.'
+				)
 		const form = formFor(h.queries.game, h.reads.saved, h.props.item, model)
 		if (!form) return h.div
 		const { recipe, qty } = form

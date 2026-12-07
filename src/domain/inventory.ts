@@ -12,6 +12,16 @@ export const InventorySnapshot = Schema.Struct({
 	game: Schema.NonEmptyString,
 	exportedAt: Schema.String,
 	language: Schema.String,
+	live: Schema.optionalKey(
+		Schema.Struct({
+			session: Schema.NonEmptyString,
+			sequence: Count,
+			transport: Schema.optionalKey(Schema.Literals(['folder', 'api'])),
+			intervalSeconds: Schema.optionalKey(
+				Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 }))
+			),
+		})
+	),
 	radius: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
 	containers: Schema.Array(
 		Schema.Struct({
