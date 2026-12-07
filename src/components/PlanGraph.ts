@@ -64,14 +64,12 @@ interface Choice {
 	/** Native costs per batch (`batches`) or per unit (`units`). */
 	readonly options: ReadonlyArray<Stack>
 	readonly coveredBatches: number
-	/** Members left off the graph because they are neither owned nor used. */
-	readonly hidden: number
 }
 
 interface GraphNode extends PlanNode {
 	readonly choice?: Choice
-	/** An owned group member that this plan does not use. */
-	readonly spare?: boolean
+	/** A group option this plan does not use, owned or still to gather. */
+	readonly spare?: 'owned' | 'missing'
 }
 
 interface GraphEdge {
@@ -105,7 +103,8 @@ const graphs = new WeakMap<Plan, GraphPlan>()
 
 /**
  * Replaces each shared group node with one junction per consuming recipe, fed
- * by the native members the player owns or uses. Costs differ per recipe, so a
+ * by the native members the player owns or uses. A short junction shows every
+ * option, since any of them could be gathered. Costs differ per recipe, so a
  * junction belongs to its recipe. Groups that are targets keep their node.
  */
 function choiceGraph(
@@ -146,14 +145,12 @@ function choiceGraph(
 			(sum, stock) => sum + stock.qty / perUnit(stock.item),
 			0
 		)
+		const short = covered < edge.qty
 		const members = [edge.from, ...options.map((option) => option.item)]
-		let hidden = 0
 		for (const item of members) {
 			const used = stocks.find((stock) => stock.item === item)?.qty ?? 0
-			if (used === 0 && (inventory[item] ?? 0) <= 0) {
-				if (item !== edge.from) hidden++
-				continue
-			}
+			const owned = (inventory[item] ?? 0) > 0
+			if (used === 0 && !owned && (!short || item === edge.from)) continue
 			const option = options.find((option) => option.item === item)
 			edges.push({
 				from: item,
@@ -173,7 +170,7 @@ function choiceGraph(
 							...known,
 							needed: known.needed + used,
 							fromInventory: known.fromInventory + used,
-							spare: known.spare && used === 0,
+							...(used > 0 ? { spare: undefined } : {}),
 						}
 					: {
 							item,
@@ -182,7 +179,7 @@ function choiceGraph(
 							crafts: 0,
 							surplus: 0,
 							gather: 0,
-							spare: used === 0,
+							...(used === 0 ? { spare: owned ? 'owned' : 'missing' } : {}),
 						}
 			)
 		}
@@ -202,7 +199,6 @@ function choiceGraph(
 				perBatch: input.qty,
 				options,
 				coveredBatches: covered / input.qty,
-				hidden,
 			},
 		})
 		edges.push({ from: id, to: edge.to, qty: edge.qty })
@@ -362,17 +358,16 @@ const truncate = (text: string, max: number) =>
 	text.length > max ? `${text.slice(0, max - 1)}…` : text
 
 function subtitle(node: GraphNode) {
-	if (node.spare) return 'Owned, not used'
+	if (node.spare)
+		return node.spare === 'owned' ? 'Owned, not used' : 'Not owned'
 	const choice = node.choice
-	const more = choice && choice.hidden > 0 ? ` · +${choice.hidden} options` : ''
-	if (choice && node.needed > 0 && node.gather > 0) {
+	if (choice && node.needed > 0 && node.gather > 0)
 		return choice.mode === 'batches'
-			? `${formatQty(choice.batches - choice.coveredBatches)} of ${formatQty(choice.batches)} batches short${more}`
-			: `${formatQty(node.gather)} short${more}`
-	}
+			? `${formatQty(choice.batches - choice.coveredBatches)} of ${formatQty(choice.batches)} batches short`
+			: `${formatQty(node.gather)} short`
 	if (node.needed === 0) return 'No more needed'
 	if (node.needed > 0 && node.fromInventory >= node.needed)
-		return `Covered by inventory${more}`
+		return 'Covered by inventory'
 	if (node.recipe) {
 		const where = node.recipe.stations.join(' + ') || 'By hand'
 		return `Craft ${formatQty(node.crafts)}× · ${where}`
@@ -1047,7 +1042,9 @@ export const PlanGraph = Html.component({
 											!node.spare &&
 											(isDone(owned, node.needed) || node.needed === 0)
 										const count = node.spare
-											? formatQty(owned)
+											? owned > 0
+												? formatQty(owned)
+												: ''
 											: node.needed === 0
 												? ''
 												: owned > 0

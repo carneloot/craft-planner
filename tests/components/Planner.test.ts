@@ -23,11 +23,12 @@ const groupedGame = {
 		Parts: { name: 'Any Fish Parts' },
 		Bones: { name: 'Fish Bones' },
 		Teeth: { name: 'Fish Teeth' },
+		Scales: { name: 'Fish Scales' },
 		Dust: { name: 'Dust' },
 		Tool: { name: 'Tool' },
 	},
 	ingredientGroups: {
-		Parts: { mode: 'units' as const, members: ['Bones', 'Teeth'] },
+		Parts: { mode: 'units' as const, members: ['Bones', 'Teeth', 'Scales'] },
 	},
 	recipes: [
 		{
@@ -74,6 +75,11 @@ layer(uiLayer(groupedPlan, '/', groupedGame), { buildPerTest: true })(
 							HtmlLocator.role('button', { name: /^Fish Teeth, 3 needed/ })
 						)
 						.toExist()
+					// A short junction shows every option, even unowned ones.
+					const scales = HtmlLocator.role('button', {
+						name: /^Fish Scales, 0 owned\. Not owned/,
+					})
+					yield* p.expect(scales).toExist()
 					const group = HtmlLocator.role('button', {
 						name: /^Any Fish Parts for Dust, 6 needed/,
 					})
@@ -86,6 +92,7 @@ layer(uiLayer(groupedPlan, '/', groupedGame), { buildPerTest: true })(
 						'4'
 					)
 					yield* p.expect(group).toHaveAccessibleName(/Done/)
+					yield* p.expect(scales).toBeAbsent()
 					yield* p.click(HtmlLocator.role('button', { name: 'Close' }))
 					yield* p.click(HtmlLocator.role('button', { name: /^Inventory \(/ }))
 					yield* p.click(HtmlLocator.role('button', { name: 'In this plan' }))
@@ -174,7 +181,7 @@ layer(
 	{ buildPerTest: true }
 )('Weighted ingredient groups', (it) => {
 	it.effect(
-		'keeps unused alternatives valid and hidden choices discoverable after coverage',
+		'keeps unused alternatives valid and marks short and covered choices',
 		() =>
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
@@ -208,7 +215,7 @@ layer(
 				})
 				yield* p
 					.expect(tool)
-					.toHaveAccessibleName(/Covered by inventory · \+1 options/)
+					.toHaveAccessibleName(/Done\. Covered by inventory$/)
 			})
 	)
 
