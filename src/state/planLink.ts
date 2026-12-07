@@ -2,6 +2,7 @@ import { Effect, Schema, SchemaIssue, SchemaTransformation } from 'effect'
 import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 
 import { SavedPlan } from './SavedPlans.ts'
+import { GameSettings } from './Settings.ts'
 
 /** Bumped when the encoded shape changes, so old links can still be read. */
 const VERSION = '1'
@@ -46,10 +47,17 @@ const DeflatedText = Schema.Uint8Array.pipe(
 	)
 )
 
-/** A plan as stored in a link: owned counts of 0 mean the same as none. */
-const CompactPlan = SavedPlan.pipe(
+/** Share world settings without changing the game's separate storage keys. */
+const LinkedPlan = Schema.Struct({
+	...SavedPlan.fields,
+	/** Absent in links created before world settings were included. */
+	settings: Schema.optionalKey(GameSettings),
+})
+
+/** Owned counts of 0 mean the same as none. */
+const CompactPlan = LinkedPlan.pipe(
 	Schema.decodeTo(
-		SavedPlan,
+		LinkedPlan,
 		SchemaTransformation.transform({
 			decode: (plan) => plan,
 			encode: (plan) => ({

@@ -1,4 +1,5 @@
 import { SavedPlans } from '#state/SavedPlans'
+import { Settings } from '#state/Settings'
 import { expect, layer } from '@effect/vitest'
 import { Effect } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
@@ -10,85 +11,212 @@ import { App } from '../src/App.ts'
 import { AppRoute } from '../src/routes.ts'
 import { emptyPlan, game, helmetPlan, uiLayer } from './fixtures.ts'
 
-layer(uiLayer(), { buildPerTest: true })('App', (it) => {
+layer(uiLayer(), { buildPerTest: true })('App home', (it) => {
 	it.effect(
-		'shows attribution and navigates between planner and settings',
+		'opens a game from the selector and rejects unknown game routes',
 		() =>
 			Effect.gen(function* () {
 				const router = yield* Router.Router
 				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
 				yield* p
 					.expect(
-						HtmlLocator.role('heading', { name: 'Craft Planner · Enshrouded' })
+						HtmlLocator.role('heading', { name: 'What are you crafting?' })
 					)
 					.toExist()
 				yield* p
-					.expect(HtmlLocator.role('link', { name: 'Test wiki' }))
-					.toHaveAttributes({ href: game.source.url, target: '_blank' })
+					.expect(HtmlLocator.role('link', { name: 'Open Enshrouded planner' }))
+					.toHaveAttributes({ href: '/enshrouded' })
 				yield* p
-					.expect(HtmlLocator.role('link', { name: 'Settings' }))
-					.toHaveAttributes({ href: '/settings' })
-				yield* router.navigate('/settings')
+					.expect(
+						HtmlLocator.role('combobox', { name: 'Search an item to craft' })
+					)
+					.toBeAbsent()
+				yield* router.navigate('/enshrouded')
+				yield* p.expect(Locator.text('Nothing planned yet.')).toExist()
 				yield* p
-					.expect(HtmlLocator.role('link', { name: 'Settings' }))
-					.toHaveAttributes({ 'aria-current': 'page' })
-				yield* p
-					.expect(HtmlLocator.role('heading', { name: 'Settings' }))
-					.toExist()
-				yield* p
-					.expect(HtmlLocator.role('link', { name: 'Planner' }))
+					.expect(HtmlLocator.role('link', { name: 'Games' }))
 					.toHaveAttributes({ href: '/' })
 				yield* router.navigate('/')
-				yield* p.expect(Locator.text('Nothing planned yet.')).toExist()
+				yield* p
+					.expect(
+						HtmlLocator.role('heading', { name: 'What are you crafting?' })
+					)
+					.toExist()
+				yield* router.navigate('/unknown-game/settings')
+				yield* p
+					.expect(HtmlLocator.role('heading', { name: 'Game not found' }))
+					.toExist()
+				yield* p
+					.expect(
+						HtmlLocator.role('combobox', { name: 'Workshop Production Speed' })
+					)
+					.toBeAbsent()
 			})
-	)
-
-	it.effect('keeps the share URL in sync after target edits', () =>
-		Effect.gen(function* () {
-			const router = yield* Router.Router
-			const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
-			const search = HtmlLocator.role('combobox', {
-				name: 'Search an item to craft',
-			})
-			yield* p.type(search, 'helmet')
-			yield* p.click(HtmlLocator.role('option', { name: 'Helmet' }))
-			expect(router.location().url).toBe(
-				AppRoute.Planner.href({
-					search: {
-						plan: { ...helmetPlan, targets: [{ item: 'Helmet', qty: 1 }] },
-					},
-				})
-			)
-			yield* p.click(HtmlLocator.role('button', { name: 'Remove Helmet' }))
-			expect(router.location().url).toBe('/')
-		})
 	)
 })
 
+layer(uiLayer(undefined, '/enshrouded'), { buildPerTest: true })(
+	'App',
+	(it) => {
+		it.effect(
+			'shows attribution and navigates between planner and settings',
+			() =>
+				Effect.gen(function* () {
+					const router = yield* Router.Router
+					const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+					yield* p
+						.expect(
+							HtmlLocator.role('heading', {
+								name: 'Craft Planner · Enshrouded',
+							})
+						)
+						.toExist()
+					yield* p
+						.expect(HtmlLocator.role('link', { name: 'Test wiki' }))
+						.toHaveAttributes({ href: game.source.url, target: '_blank' })
+					yield* p
+						.expect(HtmlLocator.role('link', { name: 'Settings' }))
+						.toHaveAttributes({ href: '/enshrouded/settings' })
+					yield* router.navigate('/enshrouded/settings')
+					yield* p
+						.expect(HtmlLocator.role('link', { name: 'Settings' }))
+						.toHaveAttributes({ 'aria-current': 'page' })
+					yield* p
+						.expect(HtmlLocator.role('heading', { name: 'Settings' }))
+						.toExist()
+					yield* p
+						.expect(HtmlLocator.role('link', { name: 'Planner' }))
+						.toHaveAttributes({ href: '/enshrouded' })
+					yield* router.navigate('/enshrouded')
+					yield* p.expect(Locator.text('Nothing planned yet.')).toExist()
+				})
+		)
+
+		it.effect('keeps the share URL in sync after target edits', () =>
+			Effect.gen(function* () {
+				const router = yield* Router.Router
+				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+				const search = HtmlLocator.role('combobox', {
+					name: 'Search an item to craft',
+				})
+				yield* p.type(search, 'helmet')
+				yield* p.click(HtmlLocator.role('option', { name: 'Helmet' }))
+				expect(router.location().url).toBe(
+					AppRoute.Planner.href({
+						params: { gameId: game.id },
+						search: {
+							plan: {
+								...helmetPlan,
+								targets: [{ item: 'Helmet', qty: 1 }],
+								settings: { productionSpeed: 100 },
+							},
+						},
+					})
+				)
+				yield* p.click(HtmlLocator.role('button', { name: 'Remove Helmet' }))
+				expect(router.location().url).toBe('/enshrouded')
+			})
+		)
+	}
+)
+
 layer(
-	uiLayer(undefined, AppRoute.Planner.href({ search: { plan: helmetPlan } })),
+	uiLayer(
+		helmetPlan,
+		AppRoute.Planner.href({
+			params: { gameId: game.id },
+			search: { plan: { ...helmetPlan, settings: { productionSpeed: 200 } } },
+		})
+	),
 	{ buildPerTest: true }
 )('App shared link', (it) => {
-	it.effect('imports a linked plan before rendering its targets', () =>
-		Effect.gen(function* () {
-			const registry = yield* AtomRegistry.AtomRegistry
-			const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
-			expect(registry.get(SavedPlans.family(game.id))).toEqual(helmetPlan)
-			yield* p
-				.expect(HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }))
-				.toHaveValue('2')
-		})
+	it.effect(
+		'imports linked world settings even when targets already match, without changing other games',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const router = yield* Router.Router
+				registry.set(Settings.family('another-game'), { productionSpeed: 50 })
+				registry.set(SavedPlans.family('another-game'), emptyPlan)
+				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(helmetPlan)
+				expect(registry.get(Settings.family(game.id))).toEqual({
+					productionSpeed: 200,
+				})
+				expect(registry.get(Settings.family('another-game'))).toEqual({
+					productionSpeed: 50,
+				})
+				expect(registry.get(SavedPlans.family('another-game'))).toEqual(
+					emptyPlan
+				)
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }))
+					.toHaveValue('2')
+				yield* router.navigate('/enshrouded/settings')
+				yield* p.click(
+					HtmlLocator.role('combobox', { name: 'Workshop Production Speed' })
+				)
+				yield* p.click(HtmlLocator.role('option', { name: '150%' }))
+				yield* router.navigate('/')
+				yield* p
+					.expect(
+						HtmlLocator.role('heading', { name: 'What are you crafting?' })
+					)
+					.toExist()
+				yield* router.navigate('/enshrouded')
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }))
+					.toHaveValue('2')
+				expect(router.location().url).toBe(
+					AppRoute.Planner.href({
+						params: { gameId: game.id },
+						search: {
+							plan: { ...helmetPlan, settings: { productionSpeed: 150 } },
+						},
+					})
+				)
+				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+				yield* p
+					.expect(HtmlLocator.role('link', { name: 'Settings' }))
+					.toHaveAttributes({ href: '/enshrouded/settings' })
+			})
 	)
 })
 
 layer(
-	uiLayer({
-		...helmetPlan,
-		targets: [...helmetPlan.targets, { item: 'Barstool', qty: 1 }],
-		recipeChoice: { Bars: 'bars-furnace' },
-		gather: ['Bars'],
-		inventory: { Bars: 3 },
-	}),
+	uiLayer(undefined, AppRoute.Home.href({ search: { plan: helmetPlan } })),
+	{ buildPerTest: true }
+)('App legacy share link', (it) => {
+	it.effect(
+		'moves old root links to the game route without overwriting world settings',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				registry.set(Settings.family(game.id), { productionSpeed: 150 })
+				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }))
+					.toHaveValue('2')
+				expect(registry.get(Settings.family(game.id))).toEqual({
+					productionSpeed: 150,
+				})
+				const router = yield* Router.Router
+				expect(router.location().url).toContain('/enshrouded?plan=')
+			})
+	)
+})
+
+layer(
+	uiLayer(
+		{
+			...helmetPlan,
+			targets: [...helmetPlan.targets, { item: 'Barstool', qty: 1 }],
+			recipeChoice: { Bars: 'bars-furnace' },
+			gather: ['Bars'],
+			inventory: { Bars: 3 },
+		},
+		'/enshrouded'
+	),
 	{ buildPerTest: true }
 )('App empty plan', (it) => {
 	it.effect(
@@ -97,6 +225,7 @@ layer(
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
 				const router = yield* Router.Router
+				registry.set(Settings.family(game.id), { productionSpeed: 200 })
 				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
 				yield* p.click(HtmlLocator.role('button', { name: 'Remove Barstool' }))
 				expect(registry.get(SavedPlans.family(game.id))).toEqual({
@@ -108,8 +237,11 @@ layer(
 				expect(router.location().url).toContain('?plan=')
 				yield* p.click(HtmlLocator.role('button', { name: 'Remove Helmet' }))
 				yield* p.expect(Locator.text('Nothing planned yet.')).toExist()
-				expect(router.location().url).toBe('/')
+				expect(router.location().url).toBe('/enshrouded')
 				expect(registry.get(SavedPlans.family(game.id))).toEqual(emptyPlan)
+				expect(registry.get(Settings.family(game.id))).toEqual({
+					productionSpeed: 200,
+				})
 				yield* p
 					.expect(HtmlLocator.role('button', { name: 'Copy link' }))
 					.toBeAbsent()

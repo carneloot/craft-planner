@@ -115,7 +115,12 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 				yield* p.click(HtmlLocator.role('button', { name: 'Copy link' }))
 				expect(clipboard).toHaveBeenCalledWith(
 					new URL(
-						AppRoute.Planner.href({ search: { plan: helmetPlan } }),
+						AppRoute.Planner.href({
+							params: { gameId: game.id },
+							search: {
+								plan: { ...helmetPlan, settings: { productionSpeed: 100 } },
+							},
+						}),
 						location.origin
 					).href
 				)

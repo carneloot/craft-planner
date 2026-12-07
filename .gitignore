@@ -1,5 +1,6 @@
 node_modules
 dist
-.amp
+.amp/*
+!.amp/services.yaml
 .alchemy
 *.tsbuildinfo

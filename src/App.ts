@@ -1,16 +1,10 @@
-import { GetGame } from '#queries/GetGame'
-import { isEmptyPlan, PlanCode } from '#state/planLink'
-import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Theme } from '#state/Settings'
-import { Effect, Schema } from 'effect'
-import { AsyncResult } from 'effect/reactivity'
+import { Schema } from 'effect'
 import { Command, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { ApplyTheme } from './components/ApplyTheme.ts'
-import { Planner } from './components/Planner.ts'
-import { SettingsPage } from './components/SettingsPage.ts'
-import { formatQty } from './components/ui.ts'
+import { GamePage } from './components/GamePage.ts'
 import { AppRoute } from './routes.ts'
 
 /** Games with an imported recipe file under `public/games/`. */
@@ -18,158 +12,134 @@ export const games = [{ id: 'enshrouded', name: 'Enshrouded' }] as const
 
 const AppMessage = UiSchema.TaggedEnum({
 	ChangedRoute: { route: AppRoute },
-	ChangedPlan: {},
-	Started: {},
 })
-
-/** Sends `Started` once the App has mounted, when its reads are ready. */
-const Start = Command.make('Start', {}, () =>
-	Effect.succeed(AppMessage.Started())
-)
-
-/**
- * The plan and the URL kept in step, so the address bar is always a link to
- * the plan. A `plan` in the URL that differs from the saved one was opened
- * from a link and replaces it; otherwise the URL is rewritten from the saved
- * plan, replacing the history entry so Back doesn't step through edits.
- * Returns the Command that does it, if anything needs doing.
- */
-function syncPlan(
-	route: AppRoute,
-	gameId: string,
-	saved: SavedPlan,
-	fromUrl: boolean
-) {
-	if (route._tag !== 'Planner') return undefined
-	const linked = route.search.plan
-	const current = isEmptyPlan(saved) ? undefined : saved
-	// Compared encoded, the form the URL holds, so equal plans compare equal.
-	const code = (plan: SavedPlan | undefined) =>
-		plan && Schema.encodeSync(PlanCode)(plan)
-	if (fromUrl && linked !== undefined && code(linked) !== code(current))
-		return SavedPlans.set(gameId, linked)
-	return code(linked) === code(current)
-		? undefined
-		: Router.patchSearch(AppRoute, route, { plan: current }).pipe(
-				Command.asNoop
-			)
-}
-
-function NavLink<M>(
-	h: Html.H<M>,
-	href: string,
-	label: string,
-	current: boolean
-) {
-	return h.a
-		.attrs({ href, 'aria-current': current ? 'page' : undefined })
-		.class(
-			'rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-hover hover:text-foreground aria-[current=page]:bg-active aria-[current=page]:text-foreground'
-		)
-		.children(label)
-}
 
 export const App = Html.component({
 	name: 'App',
 	props: Schema.Struct({ route: AppRoute }),
-	model: Schema.Struct({ gameId: Schema.String, route: AppRoute }),
+	model: Schema.Struct({ route: AppRoute }),
 	message: AppMessage,
-	reads: {
-		theme: Theme,
-		saved: {
-			provider: SavedPlans,
-			select: (model) => model.gameId,
-			onChange: () => AppMessage.ChangedPlan(),
-		},
-	},
-	queries: {
-		game: { query: GetGame, args: ({ model }) => ({ id: model.gameId }) },
-	},
+	reads: { theme: Theme },
 }).make({
-	init: ($) =>
-		$.set({ gameId: games[0].id, route: $.props.route }).run(Start.make()),
-	update: ($, message) => {
-		const sync = (route: AppRoute, fromUrl: boolean) =>
-			syncPlan(route, $.model.gameId, $.reads.saved, fromUrl)
-		return AppMessage.match(message, {
-			Started: () => {
-				const command = sync($.model.route, true)
-				return command ? $.run(command) : $.model
-			},
-			ChangedRoute: ({ route }) => {
-				const command = sync(route, true)
-				const step = $.evolve({ route })
-				return command ? step.run(command) : step
-			},
-			ChangedPlan: () => {
-				const command = sync($.model.route, false)
-				return command ? $.run(command) : $.model
-			},
-		})
+	init: ($) => {
+		const route = $.props.route
+		const step = $.set({ route })
+		// Existing root-level share links still open the Enshrouded plan.
+		return route._tag === 'Home' && route.search.plan
+			? step.run(
+					Router.replace(
+						AppRoute,
+						AppRoute.Planner({
+							params: { gameId: 'enshrouded' },
+							search: { plan: route.search.plan },
+						})
+					).pipe(Command.asNoop)
+				)
+			: step
 	},
+	update: ($, { route }) => $.evolve({ route }),
 	subscriptions: ({ model }) => [
 		Router.subscription(AppRoute, model.route, (route) =>
 			AppMessage.ChangedRoute({ route })
 		),
 	],
-	view: (h, model) => {
-		const name =
-			games.find((game) => game.id === model.gameId)?.name ?? model.gameId
-		const game = h.queries.game
+	view: (h, { route }) => {
+		const game =
+			route._tag === 'Planner' || route._tag === 'Settings'
+				? games.find((game) => game.id === route.params.gameId)
+				: undefined
 		return h.div
 			.class('flex h-full flex-col')
 			.onMount(ApplyTheme({ theme: h.reads.theme }))
 			.children(
-				h.header
-					.class(
-						'flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-3'
-					)
-					.children(
-						h.div.class('flex items-center gap-4').children(
-							h.h1
-								.class('text-base font-semibold')
-								.children(
-									'Craft Planner ',
-									h.span.class('text-muted-foreground').children(`· ${name}`)
-								),
-							h.nav
-								.attr('aria-label', 'Pages')
-								.class('flex gap-1')
-								.children(
-									NavLink(
-										h,
-										AppRoute.Planner.href(),
-										'Planner',
-										model.route._tag !== 'Settings'
-									),
-									NavLink(
-										h,
-										AppRoute.Settings.href(),
-										'Settings',
-										model.route._tag === 'Settings'
-									)
-								)
-						),
-						AsyncResult.isSuccess(game) &&
-							h.p.class('text-xs text-muted-foreground').children(
-								`${formatQty(game.value.recipes.length)} recipes from the `,
-								h.a
-									.attrs({
-										href: game.value.source.url,
-										target: '_blank',
-										rel: 'noreferrer',
-									})
-									.class('underline hover:text-foreground')
-									.children(game.value.source.name),
-								` (${game.value.source.license}), ${game.value.importedAt}`
-							)
-					),
-				model.route._tag === 'Settings'
-					? SettingsPage(h, {
-							key: model.gameId,
-							props: { gameId: model.gameId },
+				game
+					? GamePage(h, {
+							key: game.id,
+							props: { gameId: game.id, name: game.name, route },
 						})
-					: Planner(h, { key: model.gameId, props: { gameId: model.gameId } })
+					: h.div.class('flex min-h-full flex-col').children(
+							h.header
+								.class('border-b border-border px-6 py-4')
+								.children(
+									h.a
+										.attr('href', AppRoute.Home.href())
+										.class(
+											'font-semibold hover:text-ember focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember'
+										)
+										.children('Craft Planner')
+								),
+							h.main
+								.class(
+									'mx-auto flex w-full max-w-3xl flex-1 flex-col gap-10 px-6 py-12 sm:py-20'
+								)
+								.children(
+									h.div
+										.class('flex max-w-lg flex-col gap-3')
+										.children(
+											h.h1
+												.class('text-3xl font-semibold')
+												.children(
+													route._tag === 'Home'
+														? 'What are you crafting?'
+														: 'Game not found'
+												),
+											h.p
+												.class('text-base text-muted-foreground')
+												.children(
+													route._tag === 'Home'
+														? 'Choose a game to plan your crafts and work out the resources you need.'
+														: 'Choose one of the available games to open its planner.'
+												)
+										),
+									h.section
+										.attr('aria-label', 'Choose a game')
+										.class('flex flex-col gap-4')
+										.children(
+											...games.map((game) =>
+												h.article
+													.class(
+														'flex flex-wrap items-center justify-between gap-6 rounded-lg border border-border bg-surface-3 p-6'
+													)
+													.children(
+														h.div
+															.class('flex flex-col gap-2')
+															.children(
+																h.h2
+																	.class('text-xl font-semibold')
+																	.children(game.name),
+																h.p
+																	.class('text-sm text-muted-foreground')
+																	.children(
+																		'Crafting recipes and resource planning'
+																	)
+															),
+														h.a
+															.attrs({
+																href: AppRoute.Planner.href({
+																	params: { gameId: game.id },
+																}),
+																'aria-label': `Open ${game.name} planner`,
+															})
+															.class(
+																'inline-flex min-h-11 items-center gap-3 rounded-md bg-active px-4 py-2 text-sm font-medium hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember'
+															)
+															.children(
+																'Open planner',
+																h.span
+																	.attr('aria-hidden', 'true')
+																	.class('text-ember')
+																	.children('→')
+															)
+													)
+											)
+										),
+									h.p
+										.class('text-xs text-muted-foreground')
+										.children(
+											'Your plan and world settings are saved separately for each game in this browser.'
+										)
+								)
+						)
 			)
 	},
 })

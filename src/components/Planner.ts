@@ -175,7 +175,10 @@ export const Planner = Html.component({
 				return $.run(
 					CopyLink.make({
 						href: AppRoute.Planner.href({
-							search: { plan: $.reads.saved },
+							params: { gameId: $.props.gameId },
+							search: {
+								plan: { ...$.reads.saved, settings: $.reads.settings },
+							},
 						}),
 					}).pipe(Command.map((ok) => PlannerMessage.CopiedLink({ ok })))
 				)

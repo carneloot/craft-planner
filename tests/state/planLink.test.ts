@@ -35,6 +35,14 @@ describe('PlanCode', () => {
 		})
 	})
 
+	it('includes world settings in the plan code', () => {
+		const shared = { ...plan, settings: { productionSpeed: 200 } }
+		expect(Option.getOrThrow(decode(encode(shared)))).toEqual({
+			...shared,
+			inventory: { Coal: 15 },
+		})
+	})
+
 	it('rejects links it cannot read', () => {
 		const code = encode(plan)
 		expect(Option.isNone(decode('2' + code.slice(1)))).toBe(true)
