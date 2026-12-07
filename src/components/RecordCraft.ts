@@ -9,8 +9,8 @@ import { Html } from 'effect/ui/html'
 
 import { Button as FluidButton } from '../fluid/components/button'
 import { Input } from '../fluid/components/input'
-import { indexFor, planFor } from './plans.ts'
-import { formatQty } from './ui.ts'
+import { indexFor, kindsFor, planFor } from './plans.ts'
+import { formatQty, ItemName } from './ui.ts'
 
 const Unit = Schema.Literals(['crafts', 'items'])
 
@@ -88,6 +88,13 @@ export const RecordCraft = Html.component({
 		const { recipe, qty } = form
 		const batched = recipe.output.qty > 1
 		const inventory = h.reads.saved.inventory
+		const kindOf = AsyncResult.isSuccess(h.queries.game)
+			? kindsFor(
+					indexFor(h.queries.game.value),
+					planFor(indexFor(h.queries.game.value), h.reads.saved),
+					h.reads.saved.targets
+				)
+			: () => 'intermediate' as const
 		return h.div.class('flex flex-col gap-2').children(
 			h.div.class('flex flex-wrap items-center gap-2').children(
 				h.span.class('w-24 shrink-0').children(
@@ -120,15 +127,21 @@ export const RecordCraft = Html.component({
 				'Adds ',
 				h.span
 					.class('text-foreground')
-					.children(`${formatQty(qty)} ${h.props.item}`),
+					.children(
+						`${formatQty(qty)} `,
+						ItemName(h, h.props.item, kindOf(h.props.item))
+					),
 				' · Uses ',
-				recipe.inputs
-					.map((input) => {
-						const used = Math.ceil(qty / recipe.output.qty) * input.qty
-						const owned = inventory[input.item] ?? 0
-						return `${formatQty(used)} ${input.item}${used > owned ? ` (you have ${formatQty(owned)})` : ''}`
-					})
-					.join(', ')
+				recipe.inputs.flatMap((input, i) => {
+					const used = Math.ceil(qty / recipe.output.qty) * input.qty
+					const owned = inventory[input.item] ?? 0
+					return [
+						i > 0 ? ', ' : '',
+						`${formatQty(used)} `,
+						ItemName(h, input.item, kindOf(input.item)),
+						used > owned ? ` (you have ${formatQty(owned)})` : '',
+					]
+				})
 			),
 			h.div.class('flex gap-2').children(
 				FluidButton(h, {

@@ -17,7 +17,7 @@ import { Tabs } from '../fluid/components/tabs'
 import { AppRoute } from '../routes.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { PlanGraph } from './PlanGraph.ts'
-import { indexFor, planFor } from './plans.ts'
+import { indexFor, kindsFor, planFor } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
 import {
 	Button,
@@ -25,6 +25,11 @@ import {
 	formatCraftTime,
 	formatQty,
 	isDone,
+	type ItemKind,
+	ItemName,
+	kindClass,
+	KindLegend,
+	StackList,
 	parseQty,
 	Progress,
 	QtyInput,
@@ -297,6 +302,7 @@ export const Planner = Html.component({
 				const saved = h.reads.saved
 				const index = indexFor(game)
 				const plan = planFor(index, saved)
+				const kindOf = kindsFor(index, plan, saved.targets)
 				const needed = (item: string) =>
 					plan.nodes.find((node) => node.item === item)?.needed ?? 0
 				const done = (item: string) =>
@@ -407,11 +413,14 @@ export const Planner = Html.component({
 															`${formatQty(stack.qty)} left to gather`
 														)
 														.class(
-															'w-14 shrink-0 text-right text-sm font-semibold text-moss'
+															'w-14 shrink-0 text-right text-sm font-semibold text-base-item'
 														)
 														.children(formatQty(stack.qty)),
 													h.span
-														.class('min-w-0 flex-1 truncate text-sm')
+														.class(
+															'min-w-0 flex-1 truncate text-sm',
+															kindClass(kindOf(stack.item))
+														)
 														.children(stack.item),
 													index.has(stack.item) &&
 														saved.gather.includes(stack.item) &&
@@ -471,14 +480,21 @@ export const Planner = Html.component({
 							),
 						model.tab !== 'uses' &&
 							saved.targets.length > 0 &&
-							h.p
+							h.div
 								.class(
-									'shrink-0 border-b border-border px-4 py-2 text-sm text-muted-foreground'
+									'flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-2'
 								)
 								.children(
-									'Total crafting time ',
-									h.b.class('text-foreground').children(formatCraftTime(total)),
-									', if every timed step runs one after another'
+									h.p
+										.class('text-sm text-muted-foreground')
+										.children(
+											'Total crafting time ',
+											h.b
+												.class('text-foreground')
+												.children(formatCraftTime(total)),
+											', if every timed step runs one after another'
+										),
+									KindLegend(h)
 								),
 						model.tab === 'uses'
 							? h.div.class('flex min-h-0 flex-1 flex-col').children(
@@ -540,12 +556,13 @@ export const Planner = Html.component({
 											h,
 											h.props.gameId,
 											steps.toReversed(),
+											kindOf,
 											index,
 											saved,
 											h.reads.settings.productionSpeed,
 											model.open
 										),
-						model.tab !== 'uses' && UndoBar(h, model.recorded)
+						model.tab !== 'uses' && UndoBar(h, model.recorded, kindOf)
 					)
 				)
 			},
@@ -557,6 +574,7 @@ function StepItems<M extends PlannerMessage>(
 	h: Html.H<M>,
 	gameId: string,
 	steps: ReadonlyArray<PlanNode>,
+	kindOf: (item: string) => ItemKind,
 	index: RecipeIndex,
 	saved: SavedPlan,
 	speed: number,
@@ -586,42 +604,42 @@ function StepItems<M extends PlannerMessage>(
 						h.span
 							.class('w-6 text-sm text-muted-foreground')
 							.children(`${position + 1}.`),
-						h.div
-							.class('min-w-48 flex-1')
-							.children(
-								step.crafts === 0
-									? h.p
-											.class('text-sm text-muted-foreground')
-											.children(
-												`${step.item}: ${step.needed === 0 ? 'no more needed' : 'covered by inventory'}`
-											)
-									: h.p
-											.class('text-sm')
-											.children(
-												'Craft ',
-												h.b(`${formatQty(step.crafts)}×`),
-												` ${step.item}`,
-												h.span
-													.class('text-muted-foreground')
-													.children(
-														` → ${formatQty(step.crafts * recipe.output.qty)}`,
-														step.surplus > 0
-															? `, ${formatQty(step.surplus)} spare`
-															: ''
-													)
-											),
-								step.crafts > 0 &&
-									h.p
-										.class('text-xs text-muted-foreground')
+						h.div.class('min-w-48 flex-1').children(
+							step.crafts === 0
+								? h.p
+										.class('text-sm text-muted-foreground')
 										.children(
-											recipe.inputs
-												.map(
-													(input) =>
-														`${formatQty(input.qty * step.crafts)} ${input.item}`
-												)
-												.join(' · ')
+											ItemName(h, step.item, kindOf(step.item)),
+											`: ${step.needed === 0 ? 'no more needed' : 'covered by inventory'}`
 										)
-							),
+								: h.p
+										.class('text-sm')
+										.children(
+											'Craft ',
+											h.b(`${formatQty(step.crafts)}×`),
+											' ',
+											ItemName(h, step.item, kindOf(step.item)),
+											h.span
+												.class('text-muted-foreground')
+												.children(
+													` → ${formatQty(step.crafts * recipe.output.qty)}`,
+													step.surplus > 0
+														? `, ${formatQty(step.surplus)} spare`
+														: ''
+												)
+										),
+							step.crafts > 0 &&
+								h.p.class('text-xs text-muted-foreground').children(
+									...StackList(
+										h,
+										recipe.inputs.map((input) => ({
+											item: input.item,
+											qty: input.qty * step.crafts,
+										})),
+										kindOf
+									)
+								)
+						),
 						Duration.isPositive(duration) &&
 							h.span
 								.class('text-sm text-ember')
@@ -720,13 +738,14 @@ function StepItems<M extends PlannerMessage>(
 /** The newest recorded craft, with Undo; earlier ones undo in turn. */
 function UndoBar<M extends PlannerMessage>(
 	h: Html.H<M>,
-	recorded: ReadonlyArray<typeof RecordedCraft.Type>
+	recorded: ReadonlyArray<typeof RecordedCraft.Type>,
+	kindOf: (item: string) => ItemKind
 ) {
 	const last = recorded.at(-1)
 	if (!last) return null
 	const used = Object.entries(last.change)
 		.filter(([, qty]) => qty < 0)
-		.map(([item, qty]) => `${formatQty(-qty)} ${item}`)
+		.map(([item, qty]) => ({ item, qty: -qty }))
 	return h.div
 		.attrs({ role: 'status' })
 		.class(
@@ -736,8 +755,10 @@ function UndoBar<M extends PlannerMessage>(
 			h.span
 				.class('min-w-0 flex-1')
 				.children(
-					`Recorded ${formatQty(last.qty)} ${last.item}`,
-					used.length > 0 ? `, used ${used.join(', ')}` : ''
+					`Recorded ${formatQty(last.qty)} `,
+					ItemName(h, last.item, kindOf(last.item)),
+					used.length > 0 ? ', used ' : '',
+					...StackList(h, used, kindOf, ', ')
 				),
 			recorded.length > 1 &&
 				h.span

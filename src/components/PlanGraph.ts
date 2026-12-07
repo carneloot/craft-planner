@@ -11,7 +11,7 @@ import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { Select } from '../fluid/components/select'
-import { indexFor, planFor } from './plans.ts'
+import { indexFor, kindsFor, planFor } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
 import { TrackViewport } from './TrackViewport.ts'
 import {
@@ -19,6 +19,9 @@ import {
 	formatCraftTime,
 	formatQty,
 	isDone,
+	type ItemKind,
+	kindClass,
+	kindColor,
 	Progress,
 	QtyInput,
 } from './ui.ts'
@@ -400,6 +403,7 @@ export const PlanGraph = Html.component({
 		if (!AsyncResult.isSuccess(game)) return h.div.class('flex-1')
 		const index = indexFor(game.value)
 		const plan = planFor(index, h.reads.saved)
+		const kindOf = kindsFor(index, plan, h.reads.saved.targets)
 		const laid = layoutPlan(plan)
 		const targets = new Set(h.props.targets)
 		const focus = model.hovered ?? model.selected
@@ -552,9 +556,7 @@ export const PlanGraph = Html.component({
 												? 'var(--color-moss)'
 												: targets.has(node.item)
 													? 'var(--color-ember)'
-													: node.recipe
-														? 'color-mix(in oklab, var(--foreground) 35%, transparent)'
-														: 'color-mix(in oklch, var(--color-moss) 50%, transparent)'
+													: `color-mix(in oklch, ${kindColor(kindOf(node.item))} 45%, transparent)`
 										return (
 											h.g
 												.attrs({
@@ -619,7 +621,7 @@ export const PlanGraph = Html.component({
 															x: '12',
 															y: '26',
 															'font-size': '13',
-															fill: 'var(--foreground)',
+															fill: kindColor(kindOf(node.item)),
 														})
 														.children(
 															truncate(node.item, count.length > 5 ? 19 : 24)
@@ -651,10 +653,9 @@ export const PlanGraph = Html.component({
 															x: '12',
 															y: '46',
 															'font-size': '11',
-															fill:
-																done || !node.recipe
-																	? 'var(--color-moss)'
-																	: 'var(--muted-foreground)',
+															fill: done
+																? 'var(--color-moss)'
+																: 'var(--muted-foreground)',
 														})
 														.children(
 															truncate(
@@ -684,7 +685,8 @@ export const PlanGraph = Html.component({
 						index,
 						h.reads.saved,
 						h.reads.settings.productionSpeed,
-						h.props.gameId
+						h.props.gameId,
+						kindOf
 					)
 			)
 	},
@@ -709,7 +711,8 @@ function NodePanel<M extends PlanGraphMessage>(
 	index: RecipeIndex,
 	saved: SavedPlan,
 	speed: number,
-	gameId: string
+	gameId: string,
+	kindOf: (item: string) => ItemKind
 ) {
 	const owned = saved.inventory[node.item] ?? 0
 	const duration = stepDuration(node, speed)
@@ -730,7 +733,9 @@ function NodePanel<M extends PlanGraphMessage>(
 				.class('flex items-start justify-between gap-2')
 				.children(
 					h.div.children(
-						h.h3.class('text-sm font-semibold').children(node.item),
+						h.h3
+							.class('text-sm font-semibold', kindClass(kindOf(node.item)))
+							.children(node.item),
 						h.p
 							.class('text-xs text-muted-foreground')
 							.children(`${formatQty(node.needed)} needed · ${subtitle(node)}`)
