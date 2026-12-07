@@ -791,7 +791,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 	)
 
 	it.effect(
-		'confirms clearing all stock, preserves the plan and progression, and discards stale craft undo',
+		'confirms clearing stock and flame progress, preserves the plan and altar progress, and discards stale craft undo',
 		() =>
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
@@ -835,7 +835,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 				yield* p.click(confirm)
 				expect(registry.get(SavedPlans.family(game.id))).toEqual({
 					...before,
-					inventory: { 'progress:flame:3': 1, 'progress:altar:2': 1 },
+					inventory: { 'progress:altar:2': 1 },
 				})
 				yield* p
 					.expect(HtmlLocator.role('heading', { name: /^Inventory$/ }))
@@ -855,6 +855,16 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 				yield* p
 					.expect(HtmlLocator.role('button', { name: 'Undo' }))
 					.toBeAbsent()
+				registry.set(SavedPlans.family(game.id), {
+					...before,
+					inventory: { 'progress:flame:2': 1, 'progress:flame:3': 1 },
+				})
+				yield* p.click(open)
+				yield* p.expect(clear).toBeDisabled(false)
+				yield* p.click(clear)
+				yield* p.click(confirm)
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({})
+				yield* p.expect(clear).toBeDisabled()
 			})
 	)
 

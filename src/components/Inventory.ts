@@ -487,7 +487,8 @@ const InventoryContent = Html.component({
 							inventory: replaceInventory(
 								$.reads.saved.inventory,
 								{},
-								$.props.gameId
+								$.props.gameId,
+								{}
 							),
 						})
 					)
@@ -509,7 +510,7 @@ const InventoryContent = Html.component({
 		const room = h.reads.room
 		const disconnected = room.id !== null && room.status !== 'connected'
 		const readOnly = disconnected || room.liveSync || model.claiming
-		const retained = replaceInventory(saved.inventory, {}, h.props.gameId)
+		const retained = replaceInventory(saved.inventory, {}, h.props.gameId, {})
 		const shared = room.liveSync && !room.hosting ? room.inventorySync : null
 		const sync = shared ?? model.sync
 		const stations = sync.stations
@@ -887,7 +888,7 @@ const InventoryContent = Html.component({
 																			.attr('role', 'alert')
 																			.class('text-sm')
 																			.children(
-																				'Clear all saved item quantities for this game? Your crafting targets and progression will stay. This cannot be undone.'
+																				'Clear all saved item quantities and flame level for this game? Your crafting targets and altar progression will stay. This cannot be undone.'
 																			),
 																		h.div
 																			.class('flex flex-wrap gap-3')

@@ -269,7 +269,7 @@ export function inventoryPreview(
 	}
 }
 
-/** Imports supply world flame progress when available; clearing stock retains it. */
+/** An explicit flame map replaces flame progress; omitting it retains progress. */
 export function replaceInventory(
 	current: Readonly<Record<string, number>>,
 	incoming: Readonly<Record<string, number>>,
