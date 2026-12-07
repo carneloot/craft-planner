@@ -160,7 +160,7 @@ export function allocateIngredients(
 			}
 		else allocation.stocks.push(used)
 		allocation.qty += batches * units
-		if (input.consumer)
+		if (input.consumer !== undefined)
 			allocation.consumers.set(input.consumer, [
 				...(allocation.consumers.get(input.consumer) ?? []),
 				used,

@@ -158,6 +158,168 @@ describe('planCrafting', () => {
 		}
 	})
 
+	it('crafts missing group alternatives after reserving stock and combines shared batches', () => {
+		const list = [
+			recipe('dust', ['Dust', 1], [['Parts', 2]]),
+			recipe(
+				'teeth',
+				['Teeth', 3],
+				[
+					['Fish', 1],
+					['Coins', 2],
+				]
+			),
+			recipe(
+				'tool',
+				['Tool', 1],
+				[
+					['Teeth', 2],
+					['Coins', 1],
+				]
+			),
+		]
+		for (const targets of [
+			[
+				['Dust', 2],
+				['Tool', 1],
+			],
+			[
+				['Tool', 1],
+				['Dust', 2],
+			],
+		] as [string, number][][]) {
+			const result = plan(
+				targets,
+				{
+					inventory: { Teeth: 3, Bones: 1, Coins: 2 },
+					ingredientGroups: {
+						Parts: { mode: 'units', members: ['Bones', 'Teeth'] },
+					},
+				},
+				list
+			)
+			expect(node(result, 'Parts')).toMatchObject({
+				fromInventory: 2,
+				fromCrafting: 2,
+				gather: 0,
+			})
+			expect(node(result, 'Teeth')).toMatchObject({
+				needed: 4,
+				fromInventory: 2,
+				crafts: 1,
+				surplus: 1,
+			})
+			expect(raw(result)).toEqual({ Fish: 1, Coins: 1 })
+			expect(result.edges).toContainEqual({
+				from: 'Teeth',
+				to: 'Parts',
+				qty: 2,
+				consumer: 'Dust',
+			})
+		}
+		const owned = plan(
+			[['Dust', 1]],
+			{
+				inventory: { Bones: 2 },
+				ingredientGroups: {
+					Parts: { mode: 'units', members: ['Teeth', 'Bones'] },
+				},
+			},
+			list
+		)
+		expect(raw(owned)).toEqual({})
+		expect(node(owned, 'Teeth')).toBeUndefined()
+		const gathered = plan(
+			[['Dust', 1]],
+			{
+				gather: ['Teeth'],
+				ingredientGroups: {
+					Parts: { mode: 'units', members: ['Teeth', 'Bones'] },
+				},
+			},
+			list
+		)
+		expect(raw(gathered)).toEqual({ Teeth: 2 })
+	})
+
+	it('expands weighted group shortages using each consumer’s native cost', () => {
+		const result = plan(
+			[
+				['Dust', 2],
+				['Tool', 1],
+			],
+			{
+				inventory: { Bones: 5 },
+				ingredientGroups: {
+					Parts: {
+						mode: 'batches',
+						costs: {
+							'1': [
+								{ item: 'Teeth', qty: 2 },
+								{ item: 'Bones', qty: 5 },
+							],
+							'2': [
+								{ item: 'Teeth', qty: 3 },
+								{ item: 'Bones', qty: 9 },
+							],
+						},
+					},
+				},
+			},
+			[
+				recipe('dust', ['Dust', 1], [['Parts', 1]]),
+				recipe('tool', ['Tool', 1], [['Parts', 2]]),
+				recipe('teeth', ['Teeth', 4], [['Fish', 1]]),
+			]
+		)
+		expect(node(result, 'Parts')).toMatchObject({
+			needed: 4,
+			fromInventory: 1,
+			fromCrafting: 3,
+			gather: 0,
+		})
+		expect(node(result, 'Teeth')).toMatchObject({
+			needed: 5,
+			crafts: 2,
+			surplus: 3,
+		})
+		expect(raw(result)).toEqual({ Fish: 2 })
+	})
+
+	it('expands nested groups without reusing reserved stock and stops group cycles', () => {
+		const ingredientGroups: IngredientGroups = {
+			Parts: { mode: 'units', members: ['Teeth', 'Bones'] },
+			Bait: { mode: 'units', members: ['Worm'] },
+		}
+		const list = [
+			recipe('dust', ['Dust', 1], [['Parts', 2]]),
+			recipe(
+				'teeth',
+				['Teeth', 1],
+				[
+					['Bait', 1],
+					['Bones', 1],
+				]
+			),
+			recipe('worm', ['Worm', 1], [['Earth', 2]]),
+		]
+		const result = plan(
+			[['Dust', 1]],
+			{ inventory: { Bones: 1, Worm: 1 }, ingredientGroups },
+			list
+		)
+		expect(raw(result)).toEqual({ Bones: 1 })
+		expect(node(result, 'Bait')).toMatchObject({ fromInventory: 1, gather: 0 })
+		expect(node(result, 'Teeth')).toMatchObject({ crafts: 1 })
+		const nested = plan([['Dust', 1]], { ingredientGroups }, list)
+		expect(raw(nested)).toEqual({ Earth: 4, Bones: 2 })
+		const cyclic = plan([['Dust', 1]], { ingredientGroups }, [
+			list[0]!,
+			recipe('teeth', ['Teeth', 1], [['Parts', 1]]),
+		])
+		expect(raw(cyclic)).toEqual({ Parts: 2 })
+	})
+
 	it('prefers the largest available stack after reserving exact requirements', () => {
 		for (const members of [
 			['Bones', 'Scales'],

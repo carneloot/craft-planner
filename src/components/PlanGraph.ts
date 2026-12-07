@@ -122,6 +122,8 @@ function choiceGraph(
 	const edges: GraphEdge[] = []
 	const replaced = new Set<string>()
 	for (const edge of plan.edges) {
+		// Native craft inputs are connected to the consumer-specific junction below.
+		if (groups[edge.to] && !targets.has(edge.to)) continue
 		const group = groups[edge.from]
 		const groupNode = byItem.get(edge.from)
 		const consumer = byItem.get(edge.to)
@@ -137,6 +139,9 @@ function choiceGraph(
 		const previous = extra.get(id)
 		const options = ingredientOptions(input, groups)
 		const stocks = groupNode.inventoryByConsumer?.[edge.to] ?? []
+		const crafted = plan.edges.filter(
+			(input) => input.to === edge.from && input.consumer === edge.to
+		)
 		// Units per native item: a batch option pays `qty` for `perBatch` units.
 		const perUnit = (item: string) =>
 			group.mode === 'units' || item === edge.from
@@ -146,26 +151,35 @@ function choiceGraph(
 			(sum, stock) => sum + stock.qty / perUnit(stock.item),
 			0
 		)
+		const fromCrafting = crafted.reduce(
+			(sum, input) => sum + input.qty / perUnit(input.from),
+			0
+		)
 		const showOptions =
 			group.mode === 'units'
 				? groupNode.fromInventory === 0 && groupNode.needed > 0
 				: covered === 0 && edge.qty > 0
 		const members = [edge.from, ...options.map((option) => option.item)]
 		for (const item of members) {
-			const used = stocks.find((stock) => stock.item === item)?.qty ?? 0
+			const used = stocks
+				.filter((stock) => stock.item === item)
+				.reduce((sum, stock) => sum + stock.qty, 0)
+			const planned = crafted
+				.filter((input) => input.from === item)
+				.reduce((sum, input) => sum + input.qty, 0)
 			const owned = (inventory[item] ?? 0) > 0
-			if (used === 0 && (!showOptions || item === edge.from)) continue
+			if (used + planned === 0 && (!showOptions || item === edge.from)) continue
 			const option = options.find((option) => option.item === item)
 			const connection = edges.find(
 				(edge) => edge.from === item && edge.to === id
 			)
-			if (connection) connection.qty += used
+			if (connection) connection.qty += used + planned
 			else
 				edges.push({
 					from: item,
 					to: id,
-					qty: used,
-					...(used === 0 && option && group.mode === 'batches'
+					qty: used + planned,
+					...(used + planned === 0 && option && group.mode === 'batches'
 						? { note: `${formatQty(option.qty)}/batch` }
 						: {}),
 				})
@@ -179,7 +193,7 @@ function choiceGraph(
 							...known,
 							needed: known.needed + used,
 							fromInventory: known.fromInventory + used,
-							...(used > 0 ? { spare: undefined } : {}),
+							...(used + planned > 0 ? { spare: undefined } : {}),
 						}
 					: {
 							item,
@@ -204,10 +218,11 @@ function choiceGraph(
 			item: id,
 			needed: (previous?.needed ?? 0) + edge.qty,
 			fromInventory: (previous?.fromInventory ?? 0) + covered,
+			fromCrafting: (previous?.fromCrafting ?? 0) + fromCrafting,
 			inventoryUsed: [...inventoryUsed].map(([item, qty]) => ({ item, qty })),
 			crafts: 0,
 			surplus: 0,
-			gather: (previous?.gather ?? 0) + edge.qty - covered,
+			gather: (previous?.gather ?? 0) + edge.qty - covered - fromCrafting,
 			choice: {
 				group: edge.from,
 				consumers: [...(previous?.choice?.consumers ?? []), edge.to],
@@ -426,6 +441,8 @@ function subtitle(node: GraphNode) {
 		const where = node.recipe.stations.join(' + ') || 'By hand'
 		return `Craft ${formatQty(node.crafts)}× · ${where}`
 	}
+	if (node.fromCrafting)
+		return `${formatQty(node.fromCrafting)} from planned crafts`
 	return node.gather > 0
 		? `Gather ${formatQty(node.gather)}`
 		: 'Covered by inventory'

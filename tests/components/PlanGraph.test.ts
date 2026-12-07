@@ -529,6 +529,98 @@ const fiberGame = {
 	],
 }
 
+layer(
+	uiLayer(
+		{
+			...emptyPlan,
+			targets: [
+				{ item: 'Wax', qty: 1 },
+				{ item: 'String', qty: 1 },
+			],
+		},
+		'/',
+		{
+			...fiberGame,
+			recipes: [
+				...fiberGame.recipes,
+				{
+					id: 'fiber',
+					output: { item: 'Fiber', qty: 3 },
+					inputs: [{ item: 'Ore', qty: 2 }],
+					stations: ['Mill'],
+				},
+			],
+		}
+	),
+	{ buildPerTest: true }
+)('PlanGraph craftable alternatives', (it) => {
+	it.effect(
+		'expands the selected alternative and recalculates when stock covers the group',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Wax', 'String'],
+				})
+				const choice = HtmlLocator.role('button', { name: /^Any Fiber for / })
+				yield* p
+					.expect(choice)
+					.toHaveAccessibleName(/7 needed.*7 from planned crafts/)
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: /^Fiber, 7 needed.*Craft 3× · Mill/,
+						})
+					)
+					.toExist()
+				yield* p
+					.expect(
+						HtmlLocator.role('button', { name: /^Ore, 6 needed.*Gather 6/ })
+					)
+					.toExist()
+				registry.set(SavedPlans.family(game.id), {
+					...emptyPlan,
+					targets: [
+						{ item: 'Wax', qty: 1 },
+						{ item: 'String', qty: 1 },
+					],
+					inventory: { Fiber: 1 },
+				})
+				yield* p
+					.expect(choice)
+					.toHaveAccessibleName(/7 needed.*6 from planned crafts/)
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: /^Fiber, 7 needed.*Craft 2× · Mill/,
+						})
+					)
+					.toExist()
+				yield* p
+					.expect(
+						HtmlLocator.role('button', { name: /^Ore, 4 needed.*Gather 4/ })
+					)
+					.toExist()
+				registry.set(SavedPlans.family(game.id), {
+					...emptyPlan,
+					targets: [
+						{ item: 'Wax', qty: 1 },
+						{ item: 'String', qty: 1 },
+					],
+					inventory: { Reed: 7 },
+				})
+				yield* p.expect(choice).toHaveAccessibleName(/Covered by inventory$/)
+				yield* p
+					.expect(HtmlLocator.role('button', { name: /^Fiber,/ }))
+					.toBeAbsent()
+				yield* p
+					.expect(HtmlLocator.role('button', { name: /^Ore,/ }))
+					.toBeAbsent()
+			})
+	)
+})
+
 for (const owned of [0, 5, 9]) {
 	const covered = Math.min(owned, 7)
 	layer(

@@ -502,6 +502,7 @@ export const Planner = Html.component({
 						.filter(
 							(node) =>
 								!node.recipe &&
+								!node.fromCrafting &&
 								!plan.raw.some((stack) => stack.item === node.item)
 						)
 						.map((node) => ({ item: node.item, qty: 0 })),
