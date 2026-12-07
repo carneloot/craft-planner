@@ -1,3 +1,4 @@
+import { groupMembers, ingredientOptions } from '#domain/ingredients'
 import type { Plan, PlanNode, RecipeIndex } from '#domain/plan'
 import { type GameData, type Recipe, itemName } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
@@ -838,7 +839,9 @@ export const PlanGraph = Html.component({
 								h.g.children(
 									laid.nodes.map(({ node, x, y }) => {
 										const isSelected = node.item === model.selected
-										const owned = h.reads.saved.inventory[node.item] ?? 0
+										const owned = node.inventoryUsed
+											? node.fromInventory
+											: (h.reads.saved.inventory[node.item] ?? 0)
 										const activity = h.props.activities?.[node.item]
 										const collection = h.props.collections?.[node.item]
 										const done = isDone(owned, node.needed) || node.needed === 0
@@ -1013,6 +1016,7 @@ export const PlanGraph = Html.component({
 					NodePanel(
 						h,
 						selected,
+						plan,
 						index,
 						h.reads.saved,
 						h.reads.settings.productionSpeed,
@@ -1094,6 +1098,7 @@ type PlanGraphMessage = typeof PlanGraphMessage.Type
 function NodePanel<M extends PlanGraphMessage>(
 	h: Html.H<M>,
 	node: PlanNode,
+	plan: Plan,
 	index: RecipeIndex,
 	saved: SavedPlan,
 	speed: number,
@@ -1104,7 +1109,11 @@ function NodePanel<M extends PlanGraphMessage>(
 	collection: CollectionNotice | undefined
 ) {
 	const name = itemName(game, node.item)
-	const owned = saved.inventory[node.item] ?? 0
+	const owned = node.inventoryUsed
+		? node.fromInventory
+		: (saved.inventory[node.item] ?? 0)
+	const group = game.ingredientGroups?.[node.item]
+	const members = groupMembers(group)
 	const duration = stepDuration(node, speed)
 	const options = index.get(node.item) ?? []
 	const message = (value: PlanGraphMessage) => value as M
@@ -1160,22 +1169,77 @@ function NodePanel<M extends PlanGraphMessage>(
 				h.p
 					.class('text-xs text-ember')
 					.children(`⏱ ${formatCraftTime(duration)}`),
-			h.label
-				.class(
-					'flex items-center justify-between gap-2 text-xs text-muted-foreground'
-				)
-				.children(
-					'Have',
-					QtyInput(h, {
-						label: `${name} owned`,
-						value: owned,
-						disabled: inventoryReadOnly,
-						onInput: (value) =>
-							message(
-								PlanGraphMessage.UpdatedOwned({ item: node.item, value })
-							),
-					})
+			group &&
+				h.div.class('flex flex-col gap-2').children(
+					plan.nodes.flatMap(
+						(consumer) =>
+							consumer.recipe?.inputs
+								.filter(
+									(input) =>
+										input.item === node.item && group.mode === 'batches'
+								)
+								.map((input) =>
+									h.p.class('text-xs text-muted-foreground').children(
+										`${itemName(game, consumer.item)}: ${ingredientOptions(
+											input,
+											game.ingredientGroups
+										)
+											.map(
+												(alternative) =>
+													`${formatQty(alternative.qty)} ${itemName(game, alternative.item)}`
+											)
+											.join(' or ')} per craft.`
+									)
+								) ?? []
+					),
+					h.p
+						.class('text-xs text-muted-foreground')
+						.children(
+							'Covered by: ',
+							node.inventoryUsed
+								?.map(
+									(stock) =>
+										`${formatQty(stock.qty)} ${itemName(game, stock.item)}`
+								)
+								.join(', ') || 'no stock yet',
+							'. Specific item requirements are reserved first.'
+						),
+					h.div.class('flex max-h-48 flex-col gap-2 overflow-y-auto').children(
+						members.map((item) =>
+							h.label
+								.class(
+									'flex items-center justify-between gap-2 text-xs text-muted-foreground'
+								)
+								.children(
+									itemName(game, item),
+									QtyInput(h, {
+										label: `${itemName(game, item)} owned`,
+										value: saved.inventory[item] ?? 0,
+										disabled: inventoryReadOnly,
+										onInput: (value) =>
+											message(PlanGraphMessage.UpdatedOwned({ item, value })),
+									})
+								)
+						)
+					)
 				),
+			(!group || (saved.inventory[node.item] ?? 0) > 0) &&
+				h.label
+					.class(
+						'flex items-center justify-between gap-2 text-xs text-muted-foreground'
+					)
+					.children(
+						'Have',
+						QtyInput(h, {
+							label: `${name} owned`,
+							value: saved.inventory[node.item] ?? 0,
+							disabled: inventoryReadOnly,
+							onInput: (value) =>
+								message(
+									PlanGraphMessage.UpdatedOwned({ item: node.item, value })
+								),
+						})
+					),
 			node.recipe &&
 				options.length > 1 &&
 				h.div

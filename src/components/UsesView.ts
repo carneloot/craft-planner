@@ -1,3 +1,4 @@
+import { ingredientOptions } from '#domain/ingredients'
 import { type GameData, type Recipe, itemName } from '#domain/Recipe'
 import { usesOf } from '#domain/uses'
 import type { Html } from 'effect/ui/html'
@@ -56,9 +57,14 @@ export function UsesView<M>(
 					SectionTitle(h).children('Used directly in'),
 					h.ul.class('flex flex-col gap-2').children(
 						direct.map((recipe) => {
-							const uses = recipe.inputs
-								.filter((input) => input.item === options.item)
-								.reduce((sum, input) => sum + input.qty, 0)
+							const uses = recipe.inputs.reduce((sum, input) => {
+								if (input.item === options.item) return sum + input.qty
+								const alternative = ingredientOptions(
+									input,
+									options.game.ingredientGroups
+								).find((stock) => stock.item === options.item)
+								return sum + (alternative?.qty ?? 0)
+							}, 0)
 							return h.li
 								.class(
 									'flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border bg-surface-3 px-4 py-3'

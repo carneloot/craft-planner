@@ -1,12 +1,21 @@
-import type { Recipe } from './Recipe.ts'
+import { ingredientOptions } from './ingredients.ts'
+import type { IngredientGroups, Recipe } from './Recipe.ts'
 
 export type UsesIndex = Map<string, ReadonlyArray<Recipe>>
 
 /** Recipes by each ingredient they take. */
-export function indexUses(recipes: ReadonlyArray<Recipe>): UsesIndex {
+export function indexUses(
+	recipes: ReadonlyArray<Recipe>,
+	groups: IngredientGroups = {}
+): UsesIndex {
 	const index: UsesIndex = new Map()
 	for (const recipe of recipes)
-		for (const input of new Set(recipe.inputs.map((stack) => stack.item)))
+		for (const input of new Set(
+			recipe.inputs.flatMap((stack) => [
+				stack.item,
+				...ingredientOptions(stack, groups).map((option) => option.item),
+			])
+		))
 			index.set(input, [...(index.get(input) ?? []), recipe])
 	return index
 }

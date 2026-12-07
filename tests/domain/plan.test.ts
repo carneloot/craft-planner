@@ -1,5 +1,5 @@
 import { indexRecipes, planCrafting, type PlanOptions } from '#domain/plan'
-import type { Recipe } from '#domain/Recipe'
+import type { IngredientGroups, Recipe } from '#domain/Recipe'
 import { describe, expect, it } from 'vitest'
 
 const recipe = (
@@ -119,5 +119,151 @@ describe('planCrafting', () => {
 		// which is gathered rather than looping back into crafting.
 		expect(node(result, 'Seedling')).toMatchObject({ needed: 3, crafts: 1 })
 		expect(raw(result)).toEqual({ Seedling: 1, Water: 1 })
+	})
+
+	it('combines group members after reserving exact stock, regardless of target order', () => {
+		const list = [
+			recipe('dust', ['Dust', 1], [['Parts', 2]]),
+			recipe('tool', ['Tool', 1], [['Bones', 3]]),
+		]
+		for (const targets of [
+			[
+				['Dust', 3],
+				['Tool', 1],
+			],
+			[
+				['Tool', 1],
+				['Dust', 3],
+			],
+		] as [string, number][][]) {
+			const result = plan(
+				targets,
+				{
+					inventory: { Bones: 5, Scales: 3, Unrelated: 99 },
+					ingredientGroups: {
+						Parts: { mode: 'units', members: ['Bones', 'Scales'] },
+					},
+				},
+				list
+			)
+			expect(raw(result)).toEqual({ Parts: 1 })
+			expect(node(result, 'Bones')?.fromInventory).toBe(3)
+			expect(node(result, 'Parts')).toMatchObject({
+				fromInventory: 5,
+				inventoryUsed: [
+					{ item: 'Bones', qty: 2 },
+					{ item: 'Scales', qty: 3 },
+				],
+			})
+		}
+	})
+
+	it('shares stock between overlapping groups without false shortages', () => {
+		const result = plan(
+			[['Product', 1]],
+			{
+				inventory: { A: 2, B: 3, C: 1 },
+				ingredientGroups: {
+					First: { mode: 'units', members: ['A', 'B'] },
+					Second: { mode: 'units', members: ['A', 'C'] },
+				},
+			},
+			[
+				recipe(
+					'product',
+					['Product', 1],
+					[
+						['First', 3],
+						['Second', 3],
+					]
+				),
+			]
+		)
+		expect(raw(result)).toEqual({})
+		expect(node(result, 'First')?.fromInventory).toBe(3)
+		expect(node(result, 'Second')?.fromInventory).toBe(3)
+	})
+
+	it('selects shared group costs by required quantity and reallocates scarce stock', () => {
+		const ingredientGroups: IngredientGroups = {
+			Essence: {
+				mode: 'batches',
+				costs: {
+					'1': [
+						{ item: 'I', qty: 5 },
+						{ item: 'VII', qty: 1 },
+					],
+					'2': [
+						{ item: 'I', qty: 9 },
+						{ item: 'VII', qty: 2 },
+					],
+				},
+			},
+		}
+		const list: Recipe[] = [
+			{
+				id: 'goal',
+				output: { item: 'Goal', qty: 1 },
+				stations: [],
+				inputs: [{ item: 'Essence', qty: 1 }],
+			},
+			{
+				id: 'bench',
+				output: { item: 'Bench', qty: 1 },
+				stations: [],
+				inputs: [{ item: 'Essence', qty: 2 }],
+			},
+		]
+		for (const targets of [
+			[
+				['Goal', 1],
+				['Bench', 1],
+			],
+			[
+				['Bench', 1],
+				['Goal', 1],
+			],
+		] as [string, number][][]) {
+			const result = plan(
+				targets,
+				{
+					inventory: { I: 9, VII: 1 },
+					ingredientGroups,
+				},
+				list
+			)
+			expect(raw(result)).toEqual({})
+			expect(node(result, 'Essence')).toMatchObject({
+				needed: 3,
+				fromInventory: 3,
+			})
+			expect(node(result, 'Goal')?.groupInventory).toEqual([
+				{ item: 'VII', qty: 1 },
+			])
+			expect(node(result, 'Bench')?.groupInventory).toEqual([
+				{ item: 'I', qty: 9 },
+			])
+		}
+		const short = plan(
+			[['Bench', 1]],
+			{
+				inventory: { I: 8, VII: 1 },
+				ingredientGroups,
+			},
+			list
+		)
+		expect(raw(short)).toEqual({ Essence: 2 })
+		const repeated = plan(
+			[['Goal', 2]],
+			{ inventory: { I: 9 }, ingredientGroups },
+			list
+		)
+		// Two quantity-1 crafts cost 10 I, not the quantity-2 table's 9 I.
+		expect(raw(repeated)).toEqual({ Essence: 1 })
+		expect(() =>
+			plan([['Unknown', 1]], { ingredientGroups }, [
+				recipe('unknown', ['Unknown', 1], [['Essence', 3]]),
+			])
+		).toThrow('No verified costs for Essence at required quantity 3')
 	})
 })

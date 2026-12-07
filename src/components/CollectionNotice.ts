@@ -1,4 +1,5 @@
 import type { Inventory } from '#domain/craft'
+import { allocateIngredients, recipeIngredients } from '#domain/ingredients'
 import type { InventoryAccess } from '#domain/inventory'
 import type { Plan } from '#domain/plan'
 import { type GameData, itemName } from '#domain/Recipe'
@@ -26,14 +27,45 @@ export function collectionNotices(
 	for (const node of plan.nodes) {
 		const needs =
 			node.crafts > 0 && node.recipe
-				? node.recipe.inputs.map((input) => ({
-						item: input.item,
-						qty: input.qty * node.crafts,
-					}))
-				: [{ item: node.item, qty: node.needed }]
-		// Do not suggest that collection alone is sufficient when more must be made/gathered.
-		if (needs.some(({ item, qty }) => (inventory[item] ?? 0) < qty)) continue
-		const missing = needs.flatMap(({ item, qty }) => {
+				? recipeIngredients(node.recipe, node.crafts)
+				: game.ingredientGroups?.[node.item]
+					? plan.nodes.flatMap((consumer) =>
+							consumer.recipe
+								? recipeIngredients(consumer.recipe, consumer.crafts).filter(
+										(input) => input.item === node.item
+									)
+								: []
+						)
+					: [{ item: node.item, qty: node.needed }]
+		const allocated = allocateIngredients(
+			needs,
+			inventory,
+			game.ingredientGroups
+		)
+		const covered = (stock: ReturnType<typeof allocateIngredients>) =>
+			[...new Set(needs.map((input) => input.item))].every(
+				(item) =>
+					(stock.get(item)?.qty ?? 0) >=
+					needs
+						.filter((input) => input.item === item)
+						.reduce((sum, input) => sum + input.qty, 0)
+			)
+		// Do not suggest collection when more must be made/gathered, or when
+		// accessible alternatives already satisfy every requirement.
+		if (!covered(allocated)) continue
+		const accessible = allocateIngredients(
+			needs,
+			Object.fromEntries(
+				Object.entries(access).map(([item, stock]) => [item, stock.accessible])
+			),
+			game.ingredientGroups
+		)
+		if (covered(accessible)) continue
+		const used = new Map<string, number>()
+		for (const { stocks } of allocated.values())
+			for (const { item, qty } of stocks)
+				used.set(item, (used.get(item) ?? 0) + qty)
+		const missing = [...used].flatMap(([item, qty]) => {
 			const stock = access[item]
 			const collect = qty - (stock?.accessible ?? 0)
 			if (collect <= 0 || !stock?.stored.length) return []

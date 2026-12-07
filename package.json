@@ -32,6 +32,7 @@
 		"effect": "4.2.1",
 		"fflate": "0.8.2",
 		"fuse.js": "^7.5.0",
+		"javascript-lp-solver": "1.2.0",
 		"libavoid-js": "0.5.0",
 		"motion": "14.7.1",
 		"tailwind-merge": "3.7.0"

@@ -16,6 +16,199 @@ import { emptyPlan, game, helmetPlan, uiLayer } from '../fixtures.ts'
 
 afterEach(() => vi.restoreAllMocks())
 
+const groupedGame = {
+	...game,
+	items: {
+		...game.items,
+		Parts: { name: 'Any Fish Parts' },
+		Bones: { name: 'Fish Bones' },
+		Teeth: { name: 'Fish Teeth' },
+		Dust: { name: 'Dust' },
+		Tool: { name: 'Tool' },
+	},
+	ingredientGroups: {
+		Parts: { mode: 'units' as const, members: ['Bones', 'Teeth'] },
+	},
+	recipes: [
+		{
+			id: 'dust',
+			output: { item: 'Dust', qty: 1 },
+			inputs: [{ item: 'Parts', qty: 2 }],
+			stations: [],
+		},
+		{
+			id: 'tool',
+			output: { item: 'Tool', qty: 1 },
+			inputs: [{ item: 'Bones', qty: 3 }],
+			stations: [],
+		},
+	],
+}
+const groupedPlan = {
+	...emptyPlan,
+	targets: [
+		{ item: 'Dust', qty: 3 },
+		{ item: 'Tool', qty: 1 },
+	],
+	inventory: { Bones: 5, Teeth: 3 },
+}
+
+layer(uiLayer(groupedPlan, '/', groupedGame), { buildPerTest: true })(
+	'Ingredient groups',
+	(it) => {
+		it.effect(
+			'edits actual stock, shows group coverage, and records only unreserved members with undo',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					const group = HtmlLocator.role('button', {
+						name: /^Any Fish Parts, 6 needed/,
+					})
+					yield* p.keydown(group, 'Enter')
+					yield* p
+						.expect(Locator.text('Covered by: '))
+						.toHaveText(/2 Fish Bones, 3 Fish Teeth/)
+					yield* p.type(
+						HtmlLocator.role('spinbutton', { name: 'Fish Teeth owned' }),
+						'4'
+					)
+					yield* p.expect(group).toHaveAccessibleName(/Done/)
+					yield* p.click(HtmlLocator.role('button', { name: 'Close' }))
+					yield* p.click(HtmlLocator.role('button', { name: /^Inventory \(/ }))
+					yield* p.click(HtmlLocator.role('button', { name: 'In this plan' }))
+					yield* p
+						.expect(
+							HtmlLocator.role('spinbutton', { name: 'Fish Teeth inventory' })
+						)
+						.toHaveValue('4')
+					yield* p
+						.expect(
+							HtmlLocator.role('spinbutton', {
+								name: 'Any Fish Parts inventory',
+							})
+						)
+						.toBeAbsent()
+					yield* p.click(
+						HtmlLocator.role('button', { name: 'Close inventory' })
+					)
+					yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+					yield* p.click(HtmlLocator.role('button', { name: 'Record Dust' }))
+					yield* p
+						.expect(Locator.text('Takes from inventory: '))
+						.toHaveText('Takes from inventory: 2 Fish Bones, 4 Fish Teeth')
+					yield* p.click(HtmlLocator.role('button', { name: 'Record' }))
+					expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+						Bones: 3,
+						Teeth: 0,
+						Dust: 3,
+					})
+					yield* p.click(HtmlLocator.role('button', { name: 'Undo' }))
+					expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+						Bones: 5,
+						Teeth: 4,
+						Dust: 0,
+					})
+				})
+		)
+	}
+)
+
+const weightedGame = {
+	...groupedGame,
+	ingredientGroups: {
+		Parts: {
+			mode: 'batches' as const,
+			costs: {
+				'1': [
+					{ item: 'Bones', qty: 5 },
+					{ item: 'Teeth', qty: 1 },
+				],
+				'2': [
+					{ item: 'Bones', qty: 9 },
+					{ item: 'Teeth', qty: 2 },
+				],
+			},
+		},
+	},
+	recipes: [
+		{
+			id: 'dust',
+			output: { item: 'Dust', qty: 1 },
+			stations: [],
+			inputs: [{ item: 'Parts', qty: 1 }],
+		},
+		{
+			id: 'tool',
+			output: { item: 'Tool', qty: 1 },
+			stations: [],
+			inputs: [{ item: 'Parts', qty: 2 }],
+		},
+	],
+}
+layer(
+	uiLayer(
+		{
+			...emptyPlan,
+			targets: [
+				{ item: 'Dust', qty: 1 },
+				{ item: 'Tool', qty: 1 },
+			],
+			inventory: { Bones: 9, Teeth: 1 },
+		},
+		'/',
+		weightedGame
+	),
+	{ buildPerTest: true }
+)('Weighted ingredient groups', (it) => {
+	it.effect(
+		'shows recipe-specific costs and preserves another recipe’s allocation when recording',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p.keydown(
+					HtmlLocator.role('button', { name: /^Any Fish Parts, 3 needed/ }),
+					'Enter'
+				)
+				yield* p
+					.expect(Locator.text('Dust: 5 Fish Bones or 1 Fish Teeth per craft.'))
+					.toExist()
+				yield* p
+					.expect(Locator.text('Tool: 9 Fish Bones or 2 Fish Teeth per craft.'))
+					.toExist()
+				yield* p.click(HtmlLocator.role('button', { name: 'Close' }))
+				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+				yield* p.click(HtmlLocator.role('button', { name: 'Record Tool' }))
+				yield* p
+					.expect(Locator.text('Takes from inventory: '))
+					.toHaveText('Takes from inventory: 9 Fish Bones')
+				yield* p.click(HtmlLocator.role('button', { name: 'Record' }))
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+					Bones: 0,
+					Teeth: 1,
+					Tool: 1,
+				})
+				yield* p.click(HtmlLocator.role('button', { name: 'Undo' }))
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+					Bones: 9,
+					Teeth: 1,
+					Tool: 0,
+				})
+				yield* p.click(HtmlLocator.role('tab', { name: 'Uses' }))
+				yield* p.type(
+					HtmlLocator.role('combobox', {
+						name: 'Search any item to see what it makes',
+					}),
+					'Fish Bones'
+				)
+				yield* p.click(HtmlLocator.role('option', { name: 'Fish Bones' }))
+				yield* p.expect(Locator.text('5 Fish Bones → 1 Dust')).toExist()
+				yield* p.expect(Locator.text('9 Fish Bones → 1 Tool')).toExist()
+			})
+	)
+})
+
 it.effect('Planner shows loading and recipe failures', () =>
 	Effect.gen(function* () {
 		const s = yield* HtmlScene.make(Planner, { gameId: game.id })

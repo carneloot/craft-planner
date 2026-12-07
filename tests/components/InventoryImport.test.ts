@@ -99,6 +99,30 @@ it('matches native IDs independently of names, with explicit manual overrides', 
 	expect(inventoryPreview(exported, [], {}, data).inventory).toEqual({})
 })
 
+it('imports group-only members under their own IDs, without a duplicate group count', () => {
+	const data = {
+		...game,
+		ingredientGroups: {
+			Parts: { mode: 'units' as const, members: ['Ore', 'Bars'] },
+		},
+		recipes: [
+			{
+				id: 'dust',
+				output: { item: 'Dust', qty: 1 },
+				inputs: [{ item: 'Parts', qty: 1 }],
+				stations: [],
+			},
+		],
+	}
+	const preview = inventoryPreview(snapshot, ['player', 'chest-1'], {}, data)
+	expect(preview.inventory).toEqual({ Ore: 18, Bars: 3 })
+	expect(preview.access.Ore).toEqual({
+		accessible: 7,
+		stored: [{ name: 'Chest 1', qty: 11 }],
+	})
+	expect(preview.unknown.map((item) => item.id)).toEqual(['localized'])
+})
+
 it.effect(
 	'uses world flame strength without confusing altar upgrades or losing older progress',
 	() =>

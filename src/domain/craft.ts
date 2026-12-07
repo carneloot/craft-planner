@@ -1,4 +1,5 @@
-import type { Recipe } from './Recipe.ts'
+import { allocateIngredients, recipeIngredients } from './ingredients.ts'
+import type { IngredientGroups, Recipe } from './Recipe.ts'
 
 export type Inventory = { readonly [item: string]: number }
 
@@ -14,14 +15,19 @@ export type InventoryChange = { readonly [item: string]: number }
 export function craftChange(
 	recipe: Recipe,
 	qty: number,
-	inventory: Inventory
+	inventory: Inventory,
+	groups: IngredientGroups = {}
 ): InventoryChange {
 	const crafts = Math.ceil(qty / recipe.output.qty)
 	const change: Record<string, number> = {}
-	for (const input of recipe.inputs)
-		change[input.item] =
-			(change[input.item] ?? 0) -
-			Math.min(inventory[input.item] ?? 0, crafts * input.qty)
+	const allocated = allocateIngredients(
+		recipeIngredients(recipe, crafts),
+		inventory,
+		groups
+	)
+	for (const { stocks } of allocated.values())
+		for (const stock of stocks)
+			change[stock.item] = (change[stock.item] ?? 0) - stock.qty
 	change[recipe.output.item] = (change[recipe.output.item] ?? 0) + qty
 	return change
 }

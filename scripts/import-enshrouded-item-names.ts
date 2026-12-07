@@ -5,6 +5,8 @@ import { parseArgs } from 'node:util'
 
 import { GameData } from '../src/domain/Recipe.ts'
 import {
+	wikiIngredientGroups,
+	wikiIngredientGroupsUnresolved,
 	wikiItems,
 	wikiUnresolved,
 	wikiWeaponVariants,
@@ -85,6 +87,8 @@ const Item = Schema.Struct({ name: Schema.NonEmptyString })
 const ImportedGame = Schema.Struct({
 	...GameData.fields,
 	items: Schema.optionalKey(Schema.Record(Schema.String, Item)),
+	// Generated groups are rebuilt below, not accepted as source definitions.
+	ingredientGroups: Schema.optionalKey(Schema.Unknown),
 })
 const game = Schema.decodeUnknownSync(ImportedGame)(
 	JSON.parse(await readFile(OUTPUT, 'utf8'))
@@ -225,10 +229,73 @@ const recipes = game.recipes.map((recipe) => ({
 	...recipe,
 	output: { ...recipe.output, item: resolve(recipe.output.item, recipe.id) },
 	inputs: recipe.inputs.map((input) => ({
-		...input,
 		item: resolve(input.item),
+		qty: input.qty,
 	})),
 }))
+// Rebuild from curated internal names on every import, including names-only
+// refreshes. Never retain stale memberships from the previous generated file.
+const ingredientGroups: Record<string, (typeof wikiIngredientGroups)[string]> =
+	{}
+for (const [group, definition] of Object.entries(wikiIngredientGroups)) {
+	if (!group.startsWith('group:') || !items[group])
+		throw new Error(`Curated ingredient group missing from items: ${group}`)
+	if (wikiIngredientGroupsUnresolved[group])
+		throw new Error(
+			`Ingredient group is both resolved and unresolved: ${group}`
+		)
+	if (definition.mode === 'units') {
+		const members = definition.members.map(nativeId)
+		if (!members.length || new Set(members).size !== members.length)
+			throw new Error(`Empty or duplicate ingredient group members: ${group}`)
+		ingredientGroups[group] = { mode: 'units', members }
+		continue
+	}
+	const costs: Record<string, { item: string; qty: number }[]> = {}
+	if (!Object.keys(definition.costs).length)
+		throw new Error(`Empty batch cost tables: ${group}`)
+	for (const [required, table] of Object.entries(definition.costs)) {
+		if (!/^[1-9]\d*$/.test(required) || !Number.isSafeInteger(Number(required)))
+			throw new Error(`Invalid batch cost key: ${group} / ${required}`)
+		if (!table.length)
+			throw new Error(`Empty batch cost table: ${group} / ${required}`)
+		costs[required] = table.map(({ item, qty }) => {
+			const member = nativeId(item)
+			if (!Number.isSafeInteger(qty) || qty <= 0)
+				throw new Error(
+					`Invalid batch cost quantity: ${group} / ${required} / ${item}: ${qty}`
+				)
+			return { item: member, qty }
+		})
+		if (new Set(costs[required].map(({ item }) => item)).size !== table.length)
+			throw new Error(`Duplicate batch cost members: ${group} / ${required}`)
+	}
+	ingredientGroups[group] = { mode: 'batches', costs }
+}
+for (const recipe of recipes) {
+	for (const input of recipe.inputs) {
+		const group = ingredientGroups[input.item]
+		if (group?.mode === 'batches' && !group.costs[String(input.qty)])
+			throw new Error(
+				`Missing verified batch cost table: ${recipe.id} / ${input.item} / ${input.qty}`
+			)
+	}
+}
+for (const group of new Set(
+	recipes.flatMap((recipe) =>
+		recipe.inputs
+			.map((input) => input.item)
+			.filter((id) => id.startsWith('group:'))
+	)
+)) {
+	if (ingredientGroups[group]) continue
+	const reason = wikiIngredientGroupsUnresolved[group]
+	if (!reason)
+		throw new Error(
+			`Unverified ingredient group needs an explicit decision: ${group}`
+		)
+	console.warn(`Unresolved ingredient group: ${group}: ${reason}`)
+}
 const recipeOutputs: Record<string, string> = {}
 for (const recipe of catalog.sections.recipes) {
 	// Upgrades and multi-output recipes cannot identify a single output item.
@@ -236,11 +303,9 @@ for (const recipe of catalog.sections.recipes) {
 	const output = recipe.outputs[0]
 	if (output) recipeOutputs[String(Number(recipe.id))] = nativeId(output.item)
 }
-const resolved = { ...game, recipes, items, recipeOutputs }
-await writeFile(
-	OUTPUT,
-	`${JSON.stringify(Schema.encodeSync(GameData)(resolved), null, '\t')}\n`
-)
+const resolved = { ...game, recipes, items, recipeOutputs, ingredientGroups }
+const encoded = Schema.encodeSync(GameData)(resolved)
+await writeFile(OUTPUT, `${JSON.stringify(encoded, null, '\t')}\n`)
 for (const decision of [...decisions.values()].sort())
 	console.log(`Resolved: ${decision}`)
 for (const [label, reason] of [...unresolved].sort(([a], [b]) =>
@@ -248,5 +313,5 @@ for (const [label, reason] of [...unresolved].sort(([a], [b]) =>
 ))
 	console.warn(`Unresolved: ${label}: ${reason}`)
 console.log(
-	`Wrote ${recipes.length} recipes, ${catalog.sections.items.length} distinct native items, ${Object.keys(items).length} total items, ${unresolved.size} unresolved wiki labels; build ${BUILD}`
+	`Wrote ${recipes.length} recipes, ${catalog.sections.items.length} distinct native items, ${Object.keys(items).length} total items, ${Object.keys(ingredientGroups).length} ingredient groups, ${unresolved.size} unresolved wiki labels; build ${BUILD}`
 )

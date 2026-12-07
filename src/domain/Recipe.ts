@@ -8,6 +8,24 @@ import { Schema } from 'effect'
 export const Stack = Schema.Struct({ item: Schema.String, qty: Schema.Number })
 export type Stack = Schema.Schema.Type<typeof Stack>
 
+export const IngredientGroup = Schema.Union([
+	/** Members can be mixed one item per required group unit. */
+	Schema.Struct({
+		mode: Schema.Literal('units'),
+		members: Schema.Array(Schema.String),
+	}),
+	/** Exact native costs keyed by the required group amount for one batch. */
+	Schema.Struct({
+		mode: Schema.Literal('batches'),
+		costs: Schema.Record(Schema.String, Schema.Array(Stack)),
+	}),
+])
+export type IngredientGroup = typeof IngredientGroup.Type
+
+/** Group definitions own both membership and consumption costs. */
+export const IngredientGroups = Schema.Record(Schema.String, IngredientGroup)
+export type IngredientGroups = typeof IngredientGroups.Type
+
 export const Recipe = Schema.Struct({
 	id: Schema.String,
 	output: Stack,
@@ -31,6 +49,7 @@ export const GameData = Schema.Struct({
 	/** Stable item IDs mapped to display labels, independent of recipe references. */
 	items: Schema.Record(Schema.String, Schema.Struct({ name: Schema.String })),
 	recipes: Schema.Array(Recipe),
+	ingredientGroups: Schema.optionalKey(IngredientGroups),
 	/** Numeric engine recipe IDs mapped to output item IDs for live workstation status. */
 	recipeOutputs: Schema.optionalKey(
 		Schema.Record(Schema.String, Schema.String)
