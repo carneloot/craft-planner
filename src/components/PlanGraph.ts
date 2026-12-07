@@ -2,7 +2,7 @@ import type { Plan, PlanNode, RecipeIndex } from '#domain/plan'
 import type { GameData, Recipe } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
-import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
+import { NodePosition, type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { Graph, layout } from '@dagrejs/dagre'
 import { Duration, Schema } from 'effect'
@@ -11,8 +11,16 @@ import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { Select } from '../fluid/components/select'
+import {
+	NODE_HEIGHT,
+	NODE_WIDTH,
+	roundedPath,
+	routeMidpoint,
+} from './graphRouting.ts'
+import { RoutedGraph, type RoutingInput } from './graphRoutingRpc.ts'
 import { indexFor, kindsFor, planFor } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
+import { RouteGraph } from './RouteGraph.ts'
 import { TrackViewport } from './TrackViewport.ts'
 import {
 	Button,
@@ -26,8 +34,8 @@ import {
 	QtyInput,
 } from './ui.ts'
 
-const WIDTH = 220
-const HEIGHT = 64
+const WIDTH = NODE_WIDTH
+const HEIGHT = NODE_HEIGHT
 const PAD = 24
 const MIN_SCALE = 0.1
 const MAX_SCALE = 3
@@ -35,8 +43,6 @@ const MAX_SCALE = 3
 const CLICK_SLOP = 4
 
 interface Laid {
-	readonly width: number
-	readonly height: number
 	readonly nodes: ReadonlyArray<{ node: PlanNode; x: number; y: number }>
 	readonly edges: ReadonlyArray<{
 		from: string
@@ -48,25 +54,62 @@ interface Laid {
 
 const layouts = new WeakMap<Plan, Laid>()
 
+function routingInput(laid: Laid): RoutingInput {
+	return {
+		nodes: laid.nodes.map(({ node, x, y }) => ({ item: node.item, x, y })),
+		edges: laid.edges.map(({ from, to }) => ({ from, to })),
+	}
+}
+
 /** Lays the plan out once per plan, ingredients left of what they make. */
 function layoutPlan(plan: Plan): Laid {
 	const cached = layouts.get(plan)
 	if (cached) return cached
+	// Stable insertion order keeps target selection order out of the layout.
 	// Items no longer needed stay, so crafting a target doesn't hide the
 	// ingredients it used up.
-	const shown = plan.nodes
-	const shownEdges = plan.edges
+	const shown = [...plan.nodes].sort((a, b) => a.item.localeCompare(b.item))
+	const shownEdges = [...plan.edges].sort(
+		(a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to)
+	)
 	const graph = new Graph()
-	graph.setGraph({ rankdir: 'LR', nodesep: 14, ranksep: 80 })
+	graph.setGraph({
+		rankdir: 'LR',
+		align: 'UR',
+		nodesep: 14,
+		edgesep: 8,
+		ranksep: 80,
+	})
 	graph.setDefaultEdgeLabel(() => ({}))
 	for (const node of shown)
 		graph.setNode(node.item, { width: WIDTH, height: HEIGHT })
 	for (const edge of shownEdges) graph.setEdge(edge.from, edge.to)
-	layout(graph)
-	const { width = 0, height = 0 } = graph.graph()
+	// A layout-only sink aligns terminal items on the right. Its links outweigh
+	// the real links so short recipes cannot pull a finished item leftward.
+	const ends = graph.sinks()
+	if (ends.length > 1) {
+		const weight = graph.edgeCount() + 1
+		graph.setNode('\0end', { width: 0, height: 0 })
+		for (const item of ends) graph.setEdge(item, '\0end', { weight })
+	}
+	layout(graph, {
+		customOrder: (ranked, order) => {
+			// The invisible sink aligns columns, but its fan-in must not steer
+			// crossing reduction for the connections people actually see.
+			const end = ranked.node('\0end')
+			const links = (ranked.inEdges('\0end') ?? []).map((edge) => ({
+				edge,
+				label: ranked.edge(edge),
+			}))
+			ranked.removeNode('\0end')
+			order(ranked)
+			if (end) {
+				ranked.setNode('\0end', { ...end, order: 0 })
+				for (const { edge, label } of links) ranked.setEdge(edge, label)
+			}
+		},
+	})
 	const laid: Laid = {
-		width: width + PAD * 2,
-		height: height + PAD * 2,
 		nodes: shown.map((node) => {
 			const { x, y } = graph.node(node.item)
 			return { node, x: x - WIDTH / 2 + PAD, y: y - HEIGHT / 2 + PAD }
@@ -82,6 +125,51 @@ function layoutPlan(plan: Plan): Laid {
 	}
 	layouts.set(plan, laid)
 	return laid
+}
+
+/** Reconnect moved cards from their current boundaries, without stale bends. */
+function positionLayout(
+	laid: Laid,
+	positions: NonNullable<SavedPlan['nodePositions']>
+): Laid {
+	const nodes = laid.nodes.map((entry) => ({
+		...entry,
+		...positions[entry.node.item],
+	}))
+	const byItem = new Map(nodes.map((entry) => [entry.node.item, entry]))
+	return {
+		nodes,
+		edges: laid.edges.map((edge) => {
+			if (!positions[edge.from] && !positions[edge.to]) return edge
+			const from = byItem.get(edge.from)!
+			const to = byItem.get(edge.to)!
+			const dx = to.x - from.x
+			const dy = to.y - from.y
+			// Intersect the centre-to-centre line with each card's rectangle.
+			const distance = Math.max(
+				Math.abs(dx) / (WIDTH / 2),
+				Math.abs(dy) / (HEIGHT / 2)
+			)
+			const insetX = distance ? dx / distance : WIDTH / 2
+			const insetY = distance ? dy / distance : 0
+			const start = {
+				x: from.x + WIDTH / 2 + insetX,
+				y: from.y + HEIGHT / 2 + insetY,
+			}
+			const end = {
+				x: to.x + WIDTH / 2 - insetX,
+				y: to.y + HEIGHT / 2 - insetY,
+			}
+			return {
+				...edge,
+				points: [
+					start,
+					{ x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 },
+					end,
+				],
+			}
+		}),
+	}
 }
 
 /** The item, everything that goes into it, and everything it goes into. */
@@ -128,10 +216,13 @@ const Box = Schema.Struct({
 })
 type Box = typeof Box.Type
 
+const DraggedNode = Schema.Struct({
+	item: Schema.String,
+	position: NodePosition,
+})
+
 /** A request to show an item; `seq` grows with each request. */
 export const Focus = Schema.Struct({ item: Schema.String, seq: Schema.Number })
-
-const Point = Schema.Struct({ x: Schema.Number, y: Schema.Number })
 
 const Camera = Schema.Struct({
 	x: Schema.Number,
@@ -145,13 +236,36 @@ const clampScale = (scale: number) =>
 
 /** Shows the whole graph centred in the box, never above 100%. */
 function fitCamera(box: Box, laid: Laid): Camera {
+	if (laid.nodes.length === 0)
+		return { x: box.width / 2, y: box.height / 2, scale: 1 }
+	const points = laid.edges.flatMap((edge) => edge.points)
+	const left =
+		Math.min(
+			...laid.nodes.map((node) => node.x),
+			...points.map((point) => point.x)
+		) - PAD
+	const top =
+		Math.min(
+			...laid.nodes.map((node) => node.y),
+			...points.map((point) => point.y)
+		) - PAD
+	const right =
+		Math.max(
+			...laid.nodes.map((node) => node.x + WIDTH),
+			...points.map((point) => point.x)
+		) + PAD
+	const bottom =
+		Math.max(
+			...laid.nodes.map((node) => node.y + HEIGHT),
+			...points.map((point) => point.y)
+		) + PAD
 	const scale = clampScale(
-		Math.min(box.width / laid.width, box.height / laid.height, 1)
+		Math.min(box.width / (right - left), box.height / (bottom - top), 1)
 	)
 	return {
 		scale,
-		x: (box.width - laid.width * scale) / 2,
-		y: (box.height - laid.height * scale) / 2,
+		x: (box.width - (right - left) * scale) / 2 - left * scale,
+		y: (box.height - (bottom - top) * scale) / 2 - top * scale,
 	}
 }
 
@@ -193,6 +307,7 @@ function zoomAround(
 }
 
 const PlanGraphMessage = UiSchema.TaggedEnum({
+	Routed: { result: RoutedGraph },
 	Resized: { box: Box },
 	Wheeled: {
 		x: Schema.Number,
@@ -214,12 +329,14 @@ const PlanGraphMessage = UiSchema.TaggedEnum({
 		y: Schema.Number,
 	},
 	ReleasedPointer: { pointerId: Schema.Number },
+	CancelledPointer: { pointerId: Schema.Number },
 	HoveredNode: { item: Schema.String },
 	LeftNode: { item: Schema.String },
 	PressedNodeKey: { item: Schema.String, key: Schema.String },
 	ClickedZoomIn: {},
 	ClickedZoomOut: {},
 	ClickedFit: {},
+	ClickedResetLayout: {},
 	ClickedClosePanel: {},
 	FocusedItem: { item: Schema.String },
 	RecordedCraft: {
@@ -246,21 +363,38 @@ export const PlanGraphEvents = UiSchema.TaggedEnum({
 	RequestedCraft: { item: Schema.String },
 	RequestedRecipe: { item: Schema.String, recipeId: Schema.String },
 	RequestedUses: { item: Schema.String },
+	RequestedMoveNode: { item: Schema.String, position: NodePosition },
+	RequestedResetLayout: {},
 })
 
 function layoutOf(
 	game: AsyncResult.AsyncResult<GameData, unknown>,
-	saved: SavedPlan
+	saved: SavedPlan,
+	dragged: typeof DraggedNode.Type | null = null,
+	routed: typeof RoutedGraph.Type | null = null
 ) {
-	return AsyncResult.isSuccess(game)
-		? layoutPlan(planFor(indexFor(game.value), saved))
-		: undefined
+	if (!AsyncResult.isSuccess(game)) return undefined
+	let laid = positionLayout(
+		layoutPlan(planFor(indexFor(game.value), saved)),
+		saved.nodePositions ?? {}
+	)
+	if (routed?.routes && routed.key === JSON.stringify(routingInput(laid))) {
+		const routes = routed.routes
+		laid = {
+			...laid,
+			edges: laid.edges.map((edge, i) => ({ ...edge, points: routes[i]! })),
+		}
+	}
+	// Draft moves get immediate connections; obstacle routing runs after saving.
+	return dragged
+		? positionLayout(laid, { [dragged.item]: dragged.position })
+		: laid
 }
 
 /**
  * The crafting tree, ingredients on the left flowing into what they make.
- * Drag or use two fingers to pan, scroll or pinch to zoom, hover a node to
- * trace its supply chain, and click one to edit it.
+ * Drag nodes to arrange them, empty space to pan, and scroll or pinch to zoom.
+ * Hover a node to trace its supply chain, and click one to edit it.
  */
 export const PlanGraph = Html.component({
 	name: 'PlanGraph',
@@ -277,13 +411,15 @@ export const PlanGraph = Html.component({
 		fitted: Schema.Boolean,
 		box: Schema.NullOr(Box),
 		/** Pointers held down on the graph, by pointer ID. */
-		pointers: Schema.Record(Schema.String, Point),
+		pointers: Schema.Record(Schema.String, NodePosition),
 		/** How far the pointers moved since the press, in pixels. */
 		moved: Schema.Number,
 		/** The node a press started on, opened if the press was a click. */
 		pressedNode: Schema.NullOr(Schema.String),
+		draggedNode: Schema.NullOr(DraggedNode),
 		hovered: Schema.NullOr(Schema.String),
 		selected: Schema.NullOr(Schema.String),
+		routed: Schema.NullOr(RoutedGraph),
 		/** A node to centre once the box is measured. */
 		pending: Schema.NullOr(Schema.String),
 	}),
@@ -304,7 +440,9 @@ export const PlanGraph = Html.component({
 		pointers: {},
 		moved: 0,
 		pressedNode: null,
+		draggedNode: null,
 		hovered: null,
+		routed: null,
 		selected: $.props.focus?.item ?? null,
 		pending: $.props.focus?.item ?? null,
 	}),
@@ -314,7 +452,13 @@ export const PlanGraph = Html.component({
 			: undefined,
 	update: ($, message) => {
 		const { camera, box } = $.model
-		const laid = () => layoutOf($.queries.game, $.reads.saved)
+		const laid = () =>
+			layoutOf(
+				$.queries.game,
+				$.reads.saved,
+				$.model.draggedNode,
+				$.model.routed
+			)
 		const zoomCentre = (factor: number) =>
 			box
 				? $.evolve({
@@ -323,6 +467,25 @@ export const PlanGraph = Html.component({
 					})
 				: $.model
 		return PlanGraphMessage.match(message, {
+			Routed: ({ result }) => {
+				const current = layoutOf($.queries.game, $.reads.saved)
+				if (!current || result.key !== JSON.stringify(routingInput(current)))
+					return $.model
+				const routed = layoutOf(
+					$.queries.game,
+					$.reads.saved,
+					$.model.draggedNode,
+					result
+				)!
+				return $.evolve({
+					routed: result,
+					...(box &&
+					$.model.fitted &&
+					Object.keys($.model.pointers).length === 0
+						? { camera: fitCamera(box, routed) }
+						: {}),
+				})
+			},
 			Resized: ({ box }) => {
 				const current = laid()
 				const centred =
@@ -361,10 +524,18 @@ export const PlanGraph = Html.component({
 			// was missed. Touches add up, so two fingers pinch.
 			PressedGraph: ({ pointerId, x, y, touch, item }) => {
 				const held = touch ? $.model.pointers : {}
+				const single = Object.keys(held).length === 0
+				const node =
+					single && item
+						? laid()?.nodes.find(({ node }) => node.item === item)
+						: undefined
 				return $.evolve({
 					pointers: { ...held, [pointerId]: { x, y } },
-					moved: Object.keys(held).length === 0 ? 0 : CLICK_SLOP,
-					pressedNode: item,
+					moved: single ? 0 : CLICK_SLOP,
+					pressedNode: single ? item : null,
+					draggedNode: node
+						? { item: node.node.item, position: { x: node.x, y: node.y } }
+						: null,
 				})
 			},
 			MovedPointer: ({ pointerId, x, y }) => {
@@ -374,6 +545,22 @@ export const PlanGraph = Html.component({
 				const other = Object.entries($.model.pointers).find(
 					([id]) => id !== String(pointerId)
 				)?.[1]
+				const moved = $.model.moved + Math.hypot(x - previous.x, y - previous.y)
+				const dragged = $.model.draggedNode
+				if (dragged && !other) {
+					return $.evolve({
+						pointers,
+						moved,
+						draggedNode: {
+							item: dragged.item,
+							position: {
+								x: dragged.position.x + (x - previous.x) / camera.scale,
+								y: dragged.position.y + (y - previous.y) / camera.scale,
+							},
+						},
+						...(moved >= CLICK_SLOP ? { fitted: false } : {}),
+					})
+				}
 				let next: Camera
 				if (other) {
 					// Two fingers: scale by the change in their distance around
@@ -400,7 +587,6 @@ export const PlanGraph = Html.component({
 						y: camera.y + y - previous.y,
 					}
 				}
-				const moved = $.model.moved + Math.hypot(x - previous.x, y - previous.y)
 				return $.evolve({
 					pointers,
 					moved,
@@ -408,22 +594,53 @@ export const PlanGraph = Html.component({
 				})
 			},
 			ReleasedPointer: ({ pointerId }) => {
+				if (!$.model.pointers[pointerId]) return $.model
 				const { [pointerId]: _, ...pointers } = $.model.pointers
 				const click =
 					Object.keys(pointers).length === 0 && $.model.moved < CLICK_SLOP
+				const next = $.evolve({
+					pointers,
+					pressedNode: null,
+					draggedNode: null,
+					...(click ? { selected: $.model.pressedNode } : {}),
+				})
+				return !click && $.model.draggedNode
+					? next.emit(PlanGraphEvents.RequestedMoveNode($.model.draggedNode))
+					: next
+			},
+			CancelledPointer: ({ pointerId }) => {
+				const { [pointerId]: _, ...pointers } = $.model.pointers
 				return $.evolve({
 					pointers,
 					pressedNode: null,
-					...(click ? { selected: $.model.pressedNode } : {}),
+					draggedNode: null,
+					moved: CLICK_SLOP,
 				})
 			},
 			HoveredNode: ({ item }) => $.evolve({ hovered: item }),
 			LeftNode: ({ item }) =>
 				$.model.hovered === item ? $.evolve({ hovered: null }) : $.model,
-			PressedNodeKey: ({ item, key }) =>
-				key === 'Escape'
+			PressedNodeKey: ({ item, key }) => {
+				if (key.startsWith('Arrow')) {
+					const node = laid()?.nodes.find(({ node }) => node.item === item)
+					const horizontal = key === 'ArrowLeft' || key === 'ArrowRight'
+					const delta = key === 'ArrowLeft' || key === 'ArrowUp' ? -16 : 16
+					return node
+						? $.evolve({ fitted: false }).emit(
+								PlanGraphEvents.RequestedMoveNode({
+									item,
+									position: {
+										x: node.x + (horizontal ? delta : 0),
+										y: node.y + (horizontal ? 0 : delta),
+									},
+								})
+							)
+						: $.model
+				}
+				return key === 'Escape'
 					? $.evolve({ selected: null })
-					: $.evolve({ selected: item }),
+					: $.evolve({ selected: item })
+			},
 			ClickedZoomIn: () => zoomCentre(1.25),
 			ClickedZoomOut: () => zoomCentre(0.8),
 			ClickedFit: () => {
@@ -431,6 +648,19 @@ export const PlanGraph = Html.component({
 				return box && current
 					? $.evolve({ camera: fitCamera(box, current), fitted: true })
 					: $.model
+			},
+			ClickedResetLayout: () => {
+				const current = layoutOf($.queries.game, {
+					...$.reads.saved,
+					nodePositions: {},
+				})
+				return $.evolve({
+					pointers: {},
+					pressedNode: null,
+					draggedNode: null,
+					fitted: true,
+					...(box && current ? { camera: fitCamera(box, current) } : {}),
+				}).emit(PlanGraphEvents.RequestedResetLayout())
 			},
 			ClickedClosePanel: () => $.evolve({ selected: null }),
 			RecordedCraft: ({ item, qty, change }) =>
@@ -453,7 +683,14 @@ export const PlanGraph = Html.component({
 		const index = indexFor(game.value)
 		const plan = planFor(index, h.reads.saved)
 		const kindOf = kindsFor(index, plan, h.reads.saved.targets)
-		const laid = layoutPlan(plan)
+		const laid = layoutOf(
+			game,
+			h.reads.saved,
+			model.moved >= CLICK_SLOP ? model.draggedNode : null,
+			model.routed
+		)!
+		const graph = routingInput(layoutOf(game, h.reads.saved)!)
+		const routing = model.routed?.key !== JSON.stringify(graph)
 		const targets = new Set(h.props.targets)
 		const focus = model.hovered ?? model.selected
 		const chain = focus ? supplyChain(plan, focus) : undefined
@@ -465,7 +702,7 @@ export const PlanGraph = Html.component({
 			Object.keys(model.pointers).length > 0 && model.moved >= CLICK_SLOP
 		const { x, y, scale } = model.camera
 
-		return h.div
+		const canvas = h.div
 			.class('relative min-h-0 flex-1 overflow-hidden')
 			.onMount(
 				TrackViewport().pipe(
@@ -492,7 +729,8 @@ export const PlanGraph = Html.component({
 				h.svg
 					.attrs({
 						role: 'img',
-						'aria-label': `Crafting graph with ${laid.nodes.length} items. Drag to pan, scroll to zoom.`,
+						'aria-busy': routing ? 'true' : 'false',
+						'aria-label': `Crafting graph with ${laid.nodes.length} items. Drag nodes to move, empty space to pan, scroll to zoom.`,
 					})
 					.class(
 						'absolute inset-0 size-full touch-none select-none',
@@ -523,7 +761,7 @@ export const PlanGraph = Html.component({
 						PlanGraphMessage.ReleasedPointer({ pointerId })
 					)
 					.on('pointercancel', ({ pointerId }) =>
-						PlanGraphMessage.ReleasedPointer({ pointerId })
+						PlanGraphMessage.CancelledPointer({ pointerId })
 					)
 					.children(
 						h.defs.children(
@@ -549,7 +787,7 @@ export const PlanGraph = Html.component({
 							.children(
 								h.g.children(
 									laid.edges.map((edge) => {
-										const mid = edge.points[Math.floor(edge.points.length / 2)]
+										const mid = routeMidpoint(edge.points)
 										const lit =
 											chain !== undefined &&
 											chain.has(edge.from) &&
@@ -560,10 +798,8 @@ export const PlanGraph = Html.component({
 												chain === undefined || lit ? '1' : '0.15'
 											)
 											.children(
-												h.polyline.attrs({
-													points: edge.points
-														.map((p) => `${p.x},${p.y}`)
-														.join(' '),
+												h.path.attrs({
+													d: roundedPath(edge.points),
 													fill: 'none',
 													stroke: lit
 														? 'var(--color-ember)'
@@ -615,8 +851,13 @@ export const PlanGraph = Html.component({
 													tabindex: '0',
 													'aria-label': `${node.item}, ${formatQty(node.needed)} needed. ${done ? 'Done. ' : ''}${subtitle(node)}`,
 													'aria-pressed': isSelected ? 'true' : 'false',
+													'aria-description':
+														'Drag or use arrow keys to move. Press Enter to edit.',
 												})
-												.class('cursor-pointer outline-none')
+												.class(
+													'outline-none focus-visible:[&>rect]:stroke-foreground focus-visible:[&>rect]:stroke-2',
+													dragging ? 'cursor-grabbing' : 'cursor-grab'
+												)
 												// A node's handler takes the press, so the graph's doesn't run:
 												// this one starts the drag or click itself.
 												.on(
@@ -644,7 +885,10 @@ export const PlanGraph = Html.component({
 												.on(
 													'keydown',
 													({ key }) =>
-														key === 'Enter' || key === ' ' || key === 'Escape'
+														key === 'Enter' ||
+														key === ' ' ||
+														key === 'Escape' ||
+														key.startsWith('Arrow')
 															? PlanGraphMessage.PressedNodeKey({
 																	item: node.item,
 																	key,
@@ -718,15 +962,6 @@ export const PlanGraph = Html.component({
 								)
 							)
 					),
-				h.div
-					.class(
-						'absolute bottom-3 left-3 flex flex-col overflow-hidden rounded-md border border-border bg-surface-3'
-					)
-					.children(
-						ZoomButton(h, '+', 'Zoom in', PlanGraphMessage.ClickedZoomIn()),
-						ZoomButton(h, '−', 'Zoom out', PlanGraphMessage.ClickedZoomOut()),
-						ZoomButton(h, '⤢', 'Fit to view', PlanGraphMessage.ClickedFit())
-					),
 				selected &&
 					NodePanel(
 						h,
@@ -739,6 +974,56 @@ export const PlanGraph = Html.component({
 						h.props.inventoryReadOnly ?? false
 					)
 			)
+		return h.div
+			.class('flex min-h-0 flex-1 flex-col')
+			.onMount(
+				RouteGraph({ graph }).pipe(
+					Mount.map((result) => PlanGraphMessage.Routed({ result }))
+				)
+			)
+			.children(
+				canvas,
+				h.div
+					.class(
+						'flex shrink-0 items-center justify-between gap-3 border-t border-border px-3 py-2'
+					)
+					.children(
+						h.div
+							.class(
+								'flex overflow-hidden rounded-md border border-border bg-surface-3'
+							)
+							.children(
+								ZoomButton(h, '+', 'Zoom in', PlanGraphMessage.ClickedZoomIn()),
+								ZoomButton(
+									h,
+									'−',
+									'Zoom out',
+									PlanGraphMessage.ClickedZoomOut()
+								),
+								ZoomButton(h, '⤢', 'Fit to view', PlanGraphMessage.ClickedFit())
+							),
+						h.span
+							.attr('role', 'status')
+							.class('min-w-0 text-xs text-muted-foreground')
+							.children(
+								routing
+									? 'Routing connections…'
+									: model.routed?.routes === null
+										? 'Connection routing unavailable'
+										: 'Drag nodes to arrange'
+							),
+						h.button
+							.attrs({
+								type: 'button',
+								title: 'Restore automatic positions for this plan',
+							})
+							.class(
+								'min-h-11 shrink-0 cursor-pointer rounded-md px-3 text-xs text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember'
+							)
+							.on('click', PlanGraphMessage.ClickedResetLayout())
+							.children('Reset layout')
+					)
+			)
 	},
 })
 
@@ -747,7 +1032,7 @@ function ZoomButton<M>(h: Html.H<M>, text: string, label: string, message: M) {
 		.attrs({ type: 'button', 'aria-label': label, title: label })
 		.on('click', message)
 		.class(
-			'grid size-8 cursor-pointer place-items-center border-b border-border text-sm text-muted-foreground last:border-0 hover:bg-hover hover:text-foreground'
+			'grid size-11 cursor-pointer place-items-center border-r border-border text-sm text-muted-foreground last:border-0 hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember'
 		)
 		.children(text)
 }

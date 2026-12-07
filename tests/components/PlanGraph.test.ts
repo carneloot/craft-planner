@@ -1,16 +1,72 @@
 import { expect, layer } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { PlanGraph } from '../../src/components/PlanGraph.ts'
+import { RouteGraph } from '../../src/components/RouteGraph.ts'
 import { TrackViewport } from '../../src/components/TrackViewport.ts'
+import { GetGame } from '../../src/queries/GetGame.ts'
 import { game, helmetPlan, uiLayer } from '../fixtures.ts'
 
 const graph = HtmlLocator.role('img')
 const bars = HtmlLocator.role('button', { name: /^Bars, 8 needed/ })
+const connections = Locator.attr('marker-end', 'url(#arrow)')
+const pointsOf = (path: string) => {
+	const numbers = path.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+	return Array.from({ length: numbers.length / 2 }, (_, i) => [
+		numbers[i * 2]!,
+		numbers[i * 2 + 1]!,
+	])
+}
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
+	it.effect(
+		'ignores stale routes and keeps connections on routing failure',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet'],
+				})
+				const paths = () => p.root.all(connections).map((node) => node.attrs!.d)
+				const before = paths()
+				yield* p.mounted(RouteGraph, {
+					key: 'previous geometry',
+					routes: [
+						[
+							{ x: 11, y: 13 },
+							{ x: 17, y: 13 },
+						],
+					],
+				})
+				expect(paths()).toEqual(before)
+				expect(p.root.get(graph).attrs!['aria-busy']).toBe('true')
+				const nodes = ['Bars', 'Helmet', 'Ore'].map((item) => {
+					const card = p.root.get(
+						HtmlLocator.role('button', { name: new RegExp(`^${item},`) })
+					)
+					const [x, y] = card
+						.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+						.map(Number)
+					return { item, x: x!, y: y! }
+				})
+				const key = JSON.stringify({
+					nodes,
+					edges: [
+						{ from: 'Bars', to: 'Helmet' },
+						{ from: 'Ore', to: 'Bars' },
+					],
+				})
+				yield* p.mounted(RouteGraph, { key, routes: null })
+				expect(paths()).toEqual(before)
+				expect(p.root.get(graph).attrs!['aria-busy']).toBe('false')
+				yield* p
+					.expect(Locator.text('Connection routing unavailable'))
+					.toExist()
+			})
+	)
+
 	it.effect(
 		'renders the supply chain and emits edits from a keyboard-opened panel',
 		() =>
@@ -22,7 +78,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				yield* p
 					.expect(graph)
 					.toHaveAccessibleName(
-						'Crafting graph with 3 items. Drag to pan, scroll to zoom.'
+						'Crafting graph with 3 items. Drag nodes to move, empty space to pan, scroll to zoom.'
 					)
 				yield* p.keydown(bars, 'Enter')
 				yield* p.expect(HtmlLocator.role('dialog', { name: 'Bars' })).toExist()
@@ -70,7 +126,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 			expect(p.root.get(camera).attrs?.transform).toContain('scale(1.25)')
 			yield* p.click(HtmlLocator.role('button', { name: 'Zoom out' }))
 			expect(p.root.get(camera).attrs?.transform).toBe(fitted)
-			yield* p.fire(bars, 'pointerdown', {
+			yield* p.fire(graph, 'pointerdown', {
 				pointerId: 1,
 				x: 100,
 				y: 100,
@@ -84,5 +140,229 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 			yield* p.click(HtmlLocator.role('button', { name: 'Fit to view' }))
 			expect(p.root.get(camera).attrs?.transform).toBe(fitted)
 		})
+	)
+
+	it.effect(
+		'moves a node at the zoom scale and cancels unfinished gestures',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet'],
+				})
+				yield* p.mounted(TrackViewport, {
+					_tag: 'Resized',
+					left: 0,
+					top: 0,
+					width: 1000,
+					height: 600,
+				})
+				yield* p.click(HtmlLocator.role('button', { name: 'Zoom in' }))
+				const camera = Locator.attr('transform', /^translate\(.+ scale\(/)
+				const beforeCamera = p.root.get(camera).attrs!.transform
+				const before = p.root
+					.get(bars)
+					.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+					.map(Number)
+				const paths = () => p.root.all(connections).map((node) => node.attrs!.d)
+				const originalPaths = paths()
+				yield* p.fire(bars, 'pointerdown', {
+					pointerId: 1,
+					x: 100,
+					y: 100,
+					button: 0,
+					pointerType: 'mouse',
+				})
+				yield* p.fire(graph, 'pointermove', { pointerId: 1, x: 150, y: 125 })
+				expect(p.root.get(bars).attrs!.transform).toBe(
+					`translate(${before[0]! + 40} ${before[1]! + 20})`
+				)
+				expect(p.root.get(camera).attrs!.transform).toBe(beforeCamera)
+				expect(paths()).not.toEqual(originalPaths)
+				// The chain started on one row. Moving Bars down must aim both
+				// connections at the new centres, not stretch their old bends.
+				const centres = p.root
+					.all(Locator.attr('role', 'button'))
+					.filter((node) => node.attrs?.transform)
+					.map((node) => {
+						const [x, y] = node
+							.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+							.map(Number)
+						return { x: x! + 110, y: y! + 32 }
+					})
+				for (const path of paths()) {
+					const points = pointsOf(path!)
+					const start = points[0]!
+					const end = points.at(-1)!
+					expect(
+						centres.filter(
+							(centre) =>
+								Math.abs(
+									(centre.x - start[0]!) * (end[1]! - start[1]!) -
+										(centre.y - start[1]!) * (end[0]! - start[0]!)
+								) < 0.001
+						)
+					).toHaveLength(2)
+					for (const point of points)
+						expect(
+							(point[0]! - start[0]!) * (end[1]! - start[1]!) -
+								(point[1]! - start[1]!) * (end[0]! - start[0]!)
+						).toBeCloseTo(0)
+					for (const endpoint of [start, end])
+						expect(
+							centres.some((centre) => {
+								const dx = Math.abs(endpoint[0]! - centre.x)
+								const dy = Math.abs(endpoint[1]! - centre.y)
+								return (
+									(Math.abs(dx - 110) < 0.001 && dy <= 32) ||
+									(Math.abs(dy - 32) < 0.001 && dx <= 110)
+								)
+							})
+						).toBe(true)
+				}
+				expect(p.root.emitted).toEqual([])
+				yield* p.fire(graph, 'pointerup', { pointerId: 1 })
+				expect(p.root.emitted).toEqual([
+					{
+						_tag: 'RequestedMoveNode',
+						item: 'Bars',
+						position: { x: before[0]! + 40, y: before[1]! + 20 },
+					},
+				])
+				yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
+
+				for (const cancel of ['pointercancel', 'pinch'] as const) {
+					yield* p.fire(bars, 'pointerdown', {
+						pointerId: 2,
+						x: 100,
+						y: 100,
+						button: 0,
+						pointerType: 'touch',
+					})
+					yield* p.fire(graph, 'pointermove', { pointerId: 2, x: 120, y: 110 })
+					if (cancel === 'pointercancel')
+						yield* p.fire(graph, 'pointercancel', { pointerId: 2 })
+					else {
+						yield* p.fire(graph, 'pointerdown', {
+							pointerId: 3,
+							x: 200,
+							y: 100,
+							button: 0,
+							pointerType: 'touch',
+						})
+						yield* p.fire(graph, 'pointermove', {
+							pointerId: 3,
+							x: 230,
+							y: 100,
+						})
+						yield* p.fire(graph, 'pointerup', { pointerId: 3 })
+					}
+					yield* p.fire(graph, 'pointerup', { pointerId: 2 })
+				}
+				expect(p.root.emitted).toHaveLength(1)
+				expect(paths()).toEqual(originalPaths)
+				yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
+			})
+	)
+})
+
+// A feeds three crafts, each with its own other ingredient. D is an unrelated
+// gathered target. These branches can be drawn without any crossed connections.
+const branchingGame = {
+	...game,
+	recipes: (
+		[
+			['C', 'A', 'B'],
+			['F', 'A', 'E'],
+			['H', 'A', 'G'],
+		] as const
+	).map(([item, ...inputs]) => ({
+		id: item,
+		output: { item, qty: 1 },
+		inputs: inputs.map((item) => ({ item, qty: 1 })),
+		stations: [],
+	})),
+}
+
+layer(
+	Layer.merge(
+		uiLayer({
+			...helmetPlan,
+			targets: ['C', 'D', 'F', 'H'].map((item) => ({ item, qty: 1 })),
+		}),
+		GetGame.toLayer(() => Effect.succeed(branchingGame))
+	),
+	{ buildPerTest: true }
+)('PlanGraph shared ingredients', (it) => {
+	it.effect('routes independent branches without crossing them', () =>
+		Effect.gen(function* () {
+			const p = yield* HtmlPlay.make(PlanGraph, {
+				gameId: game.id,
+				targets: ['C', 'D', 'F', 'H'],
+			})
+			type Point = { x: number; y: number }
+			const cross = (a: Point, b: Point, c: Point) =>
+				(b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+			const paths = p.root
+				.all(connections)
+				.map((node) =>
+					pointsOf(node.attrs!.d!).map(([x, y]) => ({ x: x!, y: y! }))
+				)
+			expect(paths).toHaveLength(6)
+			for (let i = 0; i < paths.length; i++)
+				for (const other of paths.slice(i + 1))
+					for (let j = 1; j < paths[i]!.length; j++)
+						for (let k = 1; k < other.length; k++) {
+							const a = paths[i]![j - 1]!,
+								b = paths[i]![j]!
+							const c = other[k - 1]!,
+								d = other[k]!
+							expect(
+								cross(a, b, c) * cross(a, b, d) < 0 &&
+									cross(c, d, a) * cross(c, d, b) < 0
+							).toBe(false)
+						}
+		})
+	)
+})
+
+layer(
+	uiLayer({
+		...helmetPlan,
+		targets: [
+			{ item: 'Helmet', qty: 2 },
+			{ item: 'Barstool', qty: 1 },
+			{ item: 'Bars', qty: 3 },
+		],
+	}),
+	{ buildPerTest: true }
+)('PlanGraph layout', (it) => {
+	it.effect(
+		'aligns final crafts without moving ingredients after consumers',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet', 'Barstool', 'Bars'],
+				})
+				const position = (item: string) => {
+					const node = p.root.get(
+						HtmlLocator.role('button', { name: new RegExp(`^${item},`) })
+					)
+					return node.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+				}
+				const helmet = position('Helmet')
+				const stool = position('Barstool')
+				expect(stool[0]).toBe(helmet[0])
+				expect(stool[1]).not.toBe(helmet[1])
+				expect(position('Bars')[0]).toBeLessThan(helmet[0]!)
+				expect(position('Ore')[0]).toBeLessThan(position('Bars')[0]!)
+				expect(position('Wood')[0]).toBeLessThan(stool[0]!)
+				yield* p
+					.expect(graph)
+					.toHaveAccessibleName(
+						'Crafting graph with 5 items. Drag nodes to move, empty space to pan, scroll to zoom.'
+					)
+			})
 	)
 })

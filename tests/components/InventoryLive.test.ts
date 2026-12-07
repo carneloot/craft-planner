@@ -173,6 +173,8 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p
 					.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
 					.toHaveValue('9')
+				yield* p.expect(button('Clear inventory')).toBeDisabled()
+				yield* p.expect(button('Import inventory')).toBeDisabled()
 				yield* p.change(
 					HtmlLocator.role('checkbox', { name: 'Include backpack' }),
 					{ checked: false }
@@ -213,7 +215,11 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					)
 					.toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(3)
+				yield* p.expect(button('Clear inventory')).toBeDisabled()
 				yield* p.click(button('Disconnect live sync'))
+				yield* p.expect(button('Clear inventory')).toBeDisabled(false)
+				yield* p.click(button('Clear inventory'))
+				yield* p.click(button('Keep inventory'))
 				current = { ...snapshot, exportedAt: '1970-01-01T00:00:06Z' }
 				yield* TestClock.adjust('2 seconds')
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(3)

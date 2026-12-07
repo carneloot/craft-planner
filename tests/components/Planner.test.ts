@@ -9,6 +9,7 @@ import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { Planner } from '../../src/components/Planner.ts'
+import { TrackViewport } from '../../src/components/TrackViewport.ts'
 import { AppRoute } from '../../src/routes.ts'
 import { emptyPlan, game, helmetPlan, uiLayer } from '../fixtures.ts'
 
@@ -74,6 +75,70 @@ layer(uiLayer(), { buildPerTest: true })('Planner targets', (it) => {
 })
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
+	it.effect(
+		'saves arranged nodes across mounts and edits, then resets only their positions',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				const graph = HtmlLocator.role('img', { name: /^Crafting graph/ })
+				const bars = HtmlLocator.role('button', { name: /^Bars,/ })
+				const position = () =>
+					p.root
+						.get(bars)
+						.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+						.map(Number)
+				const original = position()
+				yield* p.mounted(TrackViewport, {
+					_tag: 'Resized',
+					left: 0,
+					top: 0,
+					width: 1000,
+					height: 600,
+				})
+				yield* p.fire(bars, 'pointerdown', {
+					pointerId: 1,
+					x: 100,
+					y: 100,
+					button: 0,
+					pointerType: 'mouse',
+				})
+				yield* p.fire(graph, 'pointermove', { pointerId: 1, x: -350, y: 40 })
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(helmetPlan)
+				yield* p.fire(graph, 'pointerup', { pointerId: 1 })
+				const moved = { x: original[0]! - 450, y: original[1]! - 60 }
+				expect(registry.get(SavedPlans.family(game.id)).nodePositions).toEqual({
+					Bars: moved,
+				})
+				expect(position()).toEqual([moved.x, moved.y])
+				yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
+				yield* p.click(HtmlLocator.role('button', { name: 'Fit to view' }))
+				expect(position()).toEqual([moved.x, moved.y])
+				const camera = p.root
+					.get(Locator.attr('transform', /^translate\(.+ scale\(/))
+					.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+					.map(Number)
+				expect(camera[0]! + moved.x * camera[2]!).toBeGreaterThanOrEqual(0)
+				expect(camera[1]! + moved.y * camera[2]!).toBeGreaterThanOrEqual(0)
+				const remounted = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				expect(remounted.root.get(bars).attrs!.transform).toBe(
+					`translate(${moved.x} ${moved.y})`
+				)
+				yield* p.type(
+					HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }),
+					'3'
+				)
+				expect(position()).toEqual([moved.x, moved.y])
+				yield* p.keydown(bars, 'ArrowDown')
+				expect(position()).toEqual([moved.x, moved.y + 16])
+				const beforeReset = registry.get(SavedPlans.family(game.id))
+				yield* p.click(HtmlLocator.role('button', { name: 'Reset layout' }))
+				const { nodePositions: _, ...automatic } = beforeReset
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(automatic)
+				expect(position()).toEqual(original)
+			})
+	)
+
 	it.effect(
 		'keeps completed materials in the sidebar and crafted intermediates in the graph',
 		() =>
@@ -237,6 +302,74 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 				yield* p
 					.expect(HtmlLocator.role('button', { name: 'Inventory (56)' }))
 					.toExist()
+			})
+	)
+
+	it.effect(
+		'confirms clearing all stock, preserves the plan and progression, and discards stale craft undo',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				registry.set(SavedPlans.family(game.id), {
+					...helmetPlan,
+					recipeChoice: { Bars: 'bars' },
+					gather: ['Wood'],
+					inventory: {
+						Ore: 31,
+						Wood: 8,
+						Coal: 0,
+						'Flame Level 3': 1,
+						'Altar Level 2': 1,
+					},
+				})
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+				yield* p.click(HtmlLocator.role('button', { name: 'Record Bars' }))
+				yield* p.click(HtmlLocator.role('button', { name: /^Record$/ }))
+				const before = registry.get(SavedPlans.family(game.id))
+				const open = HtmlLocator.role('button', { name: /^Inventory \(/ })
+				const clear = HtmlLocator.role('button', { name: 'Clear inventory' })
+				const confirm = HtmlLocator.role('button', { name: 'Clear all items' })
+				yield* p.click(open)
+				yield* p.click(clear)
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(before)
+				yield* p.click(HtmlLocator.role('button', { name: 'Keep inventory' }))
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(before)
+				yield* p.expect(confirm).toBeAbsent()
+				yield* p.click(clear)
+				yield* p.click(HtmlLocator.role('button', { name: 'Close inventory' }))
+				yield* p.expect(HtmlLocator.role('button', { name: 'Undo' })).toExist()
+				yield* p.click(open)
+				yield* p.expect(confirm).toBeAbsent()
+				yield* p.click(HtmlLocator.role('button', { name: /^In this plan$/ }))
+				yield* p.type(
+					HtmlLocator.role('searchbox', { name: 'Search inventory' }),
+					'Bars'
+				)
+				yield* p.click(clear)
+				yield* p.click(confirm)
+				expect(registry.get(SavedPlans.family(game.id))).toEqual({
+					...before,
+					inventory: { 'Flame Level 3': 1, 'Altar Level 2': 1 },
+				})
+				yield* p
+					.expect(HtmlLocator.role('heading', { name: /^Inventory$/ }))
+					.toBeFocused()
+				yield* p
+					.expect(HtmlLocator.role('searchbox', { name: 'Search inventory' }))
+					.toHaveValue('')
+				yield* p.expect(clear).toBeDisabled()
+				yield* p
+					.expect(
+						Locator.text(
+							'Inventory cleared. Your crafting targets are unchanged.'
+						)
+					)
+					.toExist()
+				yield* p.click(HtmlLocator.role('button', { name: 'Close inventory' }))
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Undo' }))
+					.toBeAbsent()
 			})
 	)
 

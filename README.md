@@ -24,6 +24,8 @@ Built with [Effect UI](https://effect.website) (`effect/ui`) and deployed to Clo
 - `src/queries/GetGame.ts` loads a game's recipe file. `src/state/SavedPlans.ts` keeps targets, recipe choices, gather overrides, and owned counts per game in `localStorage`, as an Atom that components read.
 - `src/components/Planner.ts` is the main screen; `PlanGraph.ts` lays the plan out with dagre and draws it as SVG.
 
+Graph connections use libavoid-js in a Web Worker. See the [third-party notices](public/third-party-notices.txt) for its license and source.
+
 ## Import inventory from Enshrouded
 
 Open **Inventory** beside **Gather** to manage your stock, then choose **Import inventory** to download the experimental, host-only EMF mod. Your friends do not need the mod. Back up your saves before installing EMF, and test the exporter in a disposable world first. Compatibility with a running game has not been verified here.

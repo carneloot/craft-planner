@@ -8,8 +8,8 @@ import { InventoryLiveSelection, readLiveInventory } from '#state/inventoryLive'
 import { SavedPlans } from '#state/SavedPlans'
 import { DateTime, Duration, Effect, Schedule, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Subscription, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Component, Subscription, UiSchema } from 'effect/ui'
+import { Html, HtmlCommand } from 'effect/ui/html'
 import { Dialog } from 'effect/ui/kit'
 
 import { Button as FluidButton } from '../fluid/components/button'
@@ -20,6 +20,7 @@ import { indexFor, planFor } from './plans.ts'
 import { formatQty, parseQty, QtyInput } from './ui.ts'
 
 const PAGE_SIZE = 40
+const InventoryTitle = Html.ref('InventoryTitle', 'h2')
 const InventoryMessage = UiSchema.TaggedEnum({
 	Opened: {},
 	Closed: {},
@@ -28,6 +29,9 @@ const InventoryMessage = UiSchema.TaggedEnum({
 	Paged: { page: Schema.Number },
 	PickedItem: { item: Schema.String },
 	UpdatedOwned: { item: Schema.String, value: Schema.String },
+	RequestedClear: {},
+	CancelledClear: {},
+	ConfirmedClear: {},
 	StartedImport: {},
 	StartedLiveSetup: {},
 	StartedLive: { connection: InventoryLiveSelection },
@@ -61,6 +65,7 @@ export const Inventory = Html.component({
 		liveError: Schema.String,
 		blocked: Schema.Boolean,
 		unknown: Schema.Number,
+		confirmingClear: Schema.Boolean,
 		notice: Schema.String,
 	}),
 	message: InventoryMessage,
@@ -91,6 +96,7 @@ export const Inventory = Html.component({
 		liveError: '',
 		blocked: false,
 		unknown: 0,
+		confirmingClear: false,
 		notice: '',
 	}),
 	subscriptions: ({ model, props }) => {
@@ -140,10 +146,13 @@ export const Inventory = Html.component({
 					onlyPlan: false,
 					page: 0,
 					importing: false,
+					confirmingClear: false,
 					notice: '',
 				}).emit({ _tag: 'Opened' })
 			case 'Closed':
-				return $.evolve({ importing: false }).emit({ _tag: 'Closed' })
+				return $.evolve({ importing: false, confirmingClear: false }).emit({
+					_tag: 'Closed',
+				})
 			case 'Searched':
 				return $.evolve({ search: message.value, page: 0 })
 			case 'Filtered':
@@ -174,13 +183,24 @@ export const Inventory = Html.component({
 				)
 			case 'StartedImport':
 				if ($.model.live) return $.model
-				return $.evolve({ importing: true, liveSetup: false, notice: '' })
+				return $.evolve({
+					importing: true,
+					liveSetup: false,
+					confirmingClear: false,
+					notice: '',
+				})
 			case 'StartedLiveSetup':
-				return $.evolve({ importing: true, liveSetup: true, notice: '' })
+				return $.evolve({
+					importing: true,
+					liveSetup: true,
+					confirmingClear: false,
+					notice: '',
+				})
 			case 'StartedLive':
 				return $.evolve({
 					live: message.connection,
 					importing: false,
+					confirmingClear: false,
 					generation: $.model.generation + 1,
 					sequence: -1,
 					selectionChanged: false,
@@ -283,6 +303,33 @@ export const Inventory = Html.component({
 					})
 				)
 			}
+			case 'RequestedClear':
+				if ($.model.live) return $.model
+				return $.evolve({ confirmingClear: true, notice: '' })
+			case 'CancelledClear':
+				return $.evolve({ confirmingClear: false }).run(
+					HtmlCommand.focus(InventoryTitle, () => Component.noop)
+				)
+			case 'ConfirmedClear':
+				if ($.model.live || !$.model.confirmingClear) return $.model
+				return $.evolve({
+					confirmingClear: false,
+					search: '',
+					page: 0,
+					notice: 'Inventory cleared. Your crafting targets are unchanged.',
+				})
+					.run(
+						SavedPlans.set($.props.gameId, {
+							...$.reads.saved,
+							inventory: replaceInventory(
+								$.reads.saved.inventory,
+								{},
+								$.props.gameId
+							),
+						})
+					)
+					.run(HtmlCommand.focus(InventoryTitle, () => Component.noop))
+					.emit({ _tag: 'Replaced' })
 			case 'CancelledImport':
 				return $.evolve({ importing: false })
 			case 'Replaced':
@@ -301,6 +348,9 @@ export const Inventory = Html.component({
 			(model.updatedAt
 				? `Live sync · ${model.live?.source.kind === 'api' ? 'Companion API' : 'Export folder'} · Updated ${DateTime.formatLocal(DateTime.makeUnsafe(model.updatedAt), { timeStyle: 'medium' })} · ${model.live?.selected.length} selected container${model.live?.selected.length === 1 ? '' : 's'} · ${model.unknown} unmapped item types skipped`
 				: 'Live sync · Waiting for a fresh game update…')
+		const canClear =
+			Object.keys(saved.inventory).length >
+			Object.keys(replaceInventory(saved.inventory, {}, h.props.gameId)).length
 		const planItems = new Set(
 			AsyncResult.isSuccess(h.queries.game)
 				? planFor(indexFor(h.queries.game.value), saved).nodes.map(
@@ -371,7 +421,12 @@ export const Inventory = Html.component({
 											.children(
 												h.div.children(
 													dialog
-														.title(h.h2.class('text-lg font-semibold'))
+														.title(
+															h.h2
+																.ref(InventoryTitle)
+																.attr('tabindex', '-1')
+																.class('text-lg font-semibold')
+														)
 														.children('Inventory'),
 													dialog
 														.description(
@@ -522,22 +577,71 @@ export const Inventory = Html.component({
 																				)
 																			)
 																		),
-																	h.props.gameId === 'enshrouded' &&
+																	h.div.class('flex flex-wrap gap-2').children(
 																		FluidButton(h, {
-																			children: 'Import inventory',
-																			variant: 'tertiary',
-																			disabled: !!model.live,
-																			onPress: InventoryMessage.StartedImport(),
-																		}),
-																	h.props.gameId === 'enshrouded' &&
-																		!model.live &&
-																		FluidButton(h, {
-																			children: 'Set up live sync',
-																			variant: 'tertiary',
+																			children: 'Clear inventory',
+																			variant: 'ghost',
+																			disabled: !!model.live || !canClear,
 																			onPress:
-																				InventoryMessage.StartedLiveSetup(),
-																		})
-																)
+																				InventoryMessage.RequestedClear(),
+																		}).attr(
+																			'aria-expanded',
+																			model.confirmingClear ? 'true' : 'false'
+																		),
+																		h.props.gameId === 'enshrouded' &&
+																			FluidButton(h, {
+																				children: 'Import inventory',
+																				variant: 'tertiary',
+																				disabled: !!model.live,
+																				onPress:
+																					InventoryMessage.StartedImport(),
+																			}),
+																		h.props.gameId === 'enshrouded' &&
+																			!model.live &&
+																			FluidButton(h, {
+																				children: 'Set up live sync',
+																				variant: 'tertiary',
+																				onPress:
+																					InventoryMessage.StartedLiveSetup(),
+																			})
+																	)
+																),
+															model.confirmingClear &&
+																h.div
+																	.attrs({
+																		role: 'group',
+																		'aria-label':
+																			'Clear inventory confirmation',
+																	})
+																	.class(
+																		'flex flex-col gap-3 border-t border-border pt-3'
+																	)
+																	.children(
+																		h.p
+																			.attr('role', 'alert')
+																			.class('text-sm')
+																			.children(
+																				'Clear all saved item quantities for this game? Your crafting targets and progression will stay. This cannot be undone.'
+																			),
+																		h.div
+																			.class('flex flex-wrap gap-3')
+																			.children(
+																				FluidButton(h, {
+																					children: 'Keep inventory',
+																					variant: 'secondary',
+																					className: 'min-h-11',
+																					onPress:
+																						InventoryMessage.CancelledClear(),
+																				}),
+																				FluidButton(h, {
+																					children: 'Clear all items',
+																					variant: 'destructive',
+																					className: 'min-h-11',
+																					onPress:
+																						InventoryMessage.ConfirmedClear(),
+																				})
+																			)
+																	)
 														),
 													h.div
 														.key(`${page}:${model.onlyPlan}:${model.search}`)
