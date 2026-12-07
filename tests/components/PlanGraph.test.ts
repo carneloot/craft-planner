@@ -621,6 +621,56 @@ layer(
 	)
 })
 
+layer(
+	uiLayer(
+		{
+			...emptyPlan,
+			targets: [{ item: 'Wax', qty: 1 }],
+			inventory: { Ore: 1, Coal: 2045 },
+		},
+		'/',
+		{
+			...fiberGame,
+			recipes: [
+				...fiberGame.recipes,
+				{
+					id: 'fiber',
+					output: { item: 'Fiber', qty: 1 },
+					inputs: [{ item: 'Ore', qty: 2 }],
+					stations: [],
+				},
+				{
+					id: 'reed',
+					output: { item: 'Reed', qty: 1 },
+					inputs: [{ item: 'Coal', qty: 3 }],
+					stations: [],
+				},
+			],
+		}
+	),
+	{ buildPerTest: true }
+)('PlanGraph alternative inventory progress', (it) => {
+	it.effect(
+		'keeps surplus stock inside its card and partial stock proportional',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Wax'],
+				})
+				yield* p
+					.expect(HtmlLocator.role('button', { name: /^Coal, 6 needed/ }))
+					.toHaveAccessibleName(/Alternative · Covered by inventory$/)
+				const widths = p.root
+					.all(Locator.attr('height', '3'))
+					.map((bar) => Number(bar.attrs!.width))
+				expect(widths).toContain(49)
+				expect(widths).toContain(196)
+				expect(widths.every((width) => width > 0 && width <= 196)).toBe(true)
+			})
+	)
+})
+
 for (const owned of [0, 5, 9]) {
 	const covered = Math.min(owned, 7)
 	layer(

@@ -1593,8 +1593,8 @@ export const PlanGraph = Html.component({
 															x: '12',
 															y: String(HEIGHT - 9),
 															width: String(
-																((WIDTH - (canCollapse ? 64 : 24)) * owned) /
-																	node.needed
+																(WIDTH - (canCollapse ? 64 : 24)) *
+																	Math.min(owned / node.needed, 1)
 															),
 															height: '3',
 															rx: '1.5',
