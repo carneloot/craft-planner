@@ -72,9 +72,5 @@ export const PlanCode = Versioned.pipe(
 	Schema.decodeTo(Schema.fromJsonString(CompactPlan))
 )
 
-/** Whether a plan has anything worth putting in a link. */
-export const isEmptyPlan = (plan: SavedPlan) =>
-	plan.targets.length === 0 &&
-	plan.gather.length === 0 &&
-	Object.keys(plan.recipeChoice).length === 0 &&
-	Object.values(plan.inventory).every((qty) => qty === 0)
+/** Without targets, saved preferences alone do not need a share link. */
+export const isEmptyPlan = (plan: SavedPlan) => plan.targets.length === 0

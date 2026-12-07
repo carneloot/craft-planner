@@ -8,7 +8,7 @@ import { Locator } from 'effect/ui/testing'
 
 import { App } from '../src/App.ts'
 import { AppRoute } from '../src/routes.ts'
-import { game, helmetPlan, uiLayer } from './fixtures.ts'
+import { emptyPlan, game, helmetPlan, uiLayer } from './fixtures.ts'
 
 layer(uiLayer(), { buildPerTest: true })('App', (it) => {
 	it.effect(
@@ -78,5 +78,41 @@ layer(
 				.expect(HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }))
 				.toHaveValue('2')
 		})
+	)
+})
+
+layer(
+	uiLayer({
+		...helmetPlan,
+		targets: [...helmetPlan.targets, { item: 'Barstool', qty: 1 }],
+		recipeChoice: { Bars: 'bars-furnace' },
+		gather: ['Bars'],
+		inventory: { Bars: 3 },
+	}),
+	{ buildPerTest: true }
+)('App empty plan', (it) => {
+	it.effect(
+		'clears the query and overrides only after removing the last target',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const router = yield* Router.Router
+				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+				yield* p.click(HtmlLocator.role('button', { name: 'Remove Barstool' }))
+				expect(registry.get(SavedPlans.family(game.id))).toEqual({
+					...helmetPlan,
+					recipeChoice: { Bars: 'bars-furnace' },
+					gather: ['Bars'],
+					inventory: { Bars: 3 },
+				})
+				expect(router.location().url).toContain('?plan=')
+				yield* p.click(HtmlLocator.role('button', { name: 'Remove Helmet' }))
+				yield* p.expect(Locator.text('Nothing planned yet.')).toExist()
+				expect(router.location().url).toBe('/')
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(emptyPlan)
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Copy link' }))
+					.toBeAbsent()
+			})
 	)
 })

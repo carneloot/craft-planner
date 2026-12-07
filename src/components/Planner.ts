@@ -98,11 +98,14 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 						: target
 				),
 			}
-		case 'ClickedRemoveTarget':
-			return {
-				...saved,
-				targets: saved.targets.filter((target) => target.item !== message.item),
-			}
+		case 'ClickedRemoveTarget': {
+			const targets = saved.targets.filter(
+				(target) => target.item !== message.item
+			)
+			return targets.length === 0
+				? { targets, recipeChoice: {}, gather: [], inventory: {} }
+				: { ...saved, targets }
+		}
 		case 'UpdatedOwned':
 			return {
 				...saved,
