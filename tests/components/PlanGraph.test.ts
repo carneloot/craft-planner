@@ -1,10 +1,11 @@
 import { expect, layer } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { PlanGraph } from '../../src/components/PlanGraph.ts'
 import { TrackViewport } from '../../src/components/TrackViewport.ts'
+import { GetGame } from '../../src/queries/GetGame.ts'
 import { game, helmetPlan, uiLayer } from '../fixtures.ts'
 
 const graph = HtmlLocator.role('img')
@@ -84,5 +85,107 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 			yield* p.click(HtmlLocator.role('button', { name: 'Fit to view' }))
 			expect(p.root.get(camera).attrs?.transform).toBe(fitted)
 		})
+	)
+})
+
+// A feeds three crafts, each with its own other ingredient. D is an unrelated
+// gathered target. These branches can be drawn without any crossed connections.
+const branchingGame = {
+	...game,
+	recipes: (
+		[
+			['C', 'A', 'B'],
+			['F', 'A', 'E'],
+			['H', 'A', 'G'],
+		] as const
+	).map(([item, ...inputs]) => ({
+		id: item,
+		output: { item, qty: 1 },
+		inputs: inputs.map((item) => ({ item, qty: 1 })),
+		stations: [],
+	})),
+}
+
+layer(
+	Layer.merge(
+		uiLayer({
+			...helmetPlan,
+			targets: ['C', 'D', 'F', 'H'].map((item) => ({ item, qty: 1 })),
+		}),
+		GetGame.toLayer(() => Effect.succeed(branchingGame))
+	),
+	{ buildPerTest: true }
+)('PlanGraph shared ingredients', (it) => {
+	it.effect('routes independent branches without crossing them', () =>
+		Effect.gen(function* () {
+			const p = yield* HtmlPlay.make(PlanGraph, {
+				gameId: game.id,
+				targets: ['C', 'D', 'F', 'H'],
+			})
+			type Point = { x: number; y: number }
+			const cross = (a: Point, b: Point, c: Point) =>
+				(b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+			const paths = p.root.all(Locator.tag('polyline')).map((node) =>
+				node.attrs!.points!.split(' ').map((point) => {
+					const [x, y] = point.split(',')
+					return { x: Number(x), y: Number(y) }
+				})
+			)
+			expect(paths).toHaveLength(6)
+			for (let i = 0; i < paths.length; i++)
+				for (const other of paths.slice(i + 1))
+					for (let j = 1; j < paths[i]!.length; j++)
+						for (let k = 1; k < other.length; k++) {
+							const a = paths[i]![j - 1]!,
+								b = paths[i]![j]!
+							const c = other[k - 1]!,
+								d = other[k]!
+							expect(
+								cross(a, b, c) * cross(a, b, d) < 0 &&
+									cross(c, d, a) * cross(c, d, b) < 0
+							).toBe(false)
+						}
+		})
+	)
+})
+
+layer(
+	uiLayer({
+		...helmetPlan,
+		targets: [
+			{ item: 'Helmet', qty: 2 },
+			{ item: 'Barstool', qty: 1 },
+			{ item: 'Bars', qty: 3 },
+		],
+	}),
+	{ buildPerTest: true }
+)('PlanGraph layout', (it) => {
+	it.effect(
+		'aligns final crafts without moving ingredients after consumers',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet', 'Barstool', 'Bars'],
+				})
+				const position = (item: string) => {
+					const node = p.root.get(
+						HtmlLocator.role('button', { name: new RegExp(`^${item},`) })
+					)
+					return node.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+				}
+				const helmet = position('Helmet')
+				const stool = position('Barstool')
+				expect(stool[0]).toBe(helmet[0])
+				expect(stool[1]).not.toBe(helmet[1])
+				expect(position('Bars')[0]).toBeLessThan(helmet[0]!)
+				expect(position('Ore')[0]).toBeLessThan(position('Bars')[0]!)
+				expect(position('Wood')[0]).toBeLessThan(stool[0]!)
+				yield* p
+					.expect(graph)
+					.toHaveAccessibleName(
+						'Crafting graph with 5 items. Drag to pan, scroll to zoom.'
+					)
+			})
 	)
 })

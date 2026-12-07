@@ -48,16 +48,56 @@ const layouts = new WeakMap<Plan, Laid>()
 function layoutPlan(plan: Plan): Laid {
 	const cached = layouts.get(plan)
 	if (cached) return cached
-	const shown = plan.nodes.filter((node) => node.needed > 0)
-	const shownEdges = plan.edges.filter((edge) => edge.qty > 0)
+	// Stable insertion order keeps target selection order out of the layout.
+	const shown = plan.nodes
+		.filter((node) => node.needed > 0)
+		.sort((a, b) => a.item.localeCompare(b.item))
+	const shownEdges = plan.edges
+		.filter((edge) => edge.qty > 0)
+		.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
 	const graph = new Graph()
-	graph.setGraph({ rankdir: 'LR', nodesep: 14, ranksep: 80 })
+	graph.setGraph({
+		rankdir: 'LR',
+		align: 'UR',
+		nodesep: 14,
+		edgesep: 8,
+		ranksep: 80,
+	})
 	graph.setDefaultEdgeLabel(() => ({}))
 	for (const node of shown)
 		graph.setNode(node.item, { width: WIDTH, height: HEIGHT })
 	for (const edge of shownEdges) graph.setEdge(edge.from, edge.to)
-	layout(graph)
-	const { width = 0, height = 0 } = graph.graph()
+	// A layout-only sink aligns terminal items on the right. Its links outweigh
+	// the real links so short recipes cannot pull a finished item leftward.
+	const ends = graph.sinks()
+	if (ends.length > 1) {
+		const weight = graph.edgeCount() + 1
+		graph.setNode('\0end', { width: 0, height: 0 })
+		for (const item of ends) graph.setEdge(item, '\0end', { weight })
+	}
+	layout(graph, {
+		customOrder: (ranked, order) => {
+			// The invisible sink aligns columns, but its fan-in must not steer
+			// crossing reduction for the connections people actually see.
+			const end = ranked.node('\0end')
+			const links = (ranked.inEdges('\0end') ?? []).map((edge) => ({
+				edge,
+				label: ranked.edge(edge),
+			}))
+			ranked.removeNode('\0end')
+			order(ranked)
+			if (end) {
+				ranked.setNode('\0end', { ...end, order: 0 })
+				for (const { edge, label } of links) ranked.setEdge(edge, label)
+			}
+		},
+	})
+	const { height = 0 } = graph.graph()
+	// Exclude the invisible sink's extra column from the fitted viewport.
+	const width = Math.max(
+		0,
+		...shown.map(({ item }) => graph.node(item).x + WIDTH / 2)
+	)
 	const laid: Laid = {
 		width: width + PAD * 2,
 		height: height + PAD * 2,
