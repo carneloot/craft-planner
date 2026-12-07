@@ -42,6 +42,21 @@ export const InventorySnapshot = Schema.Struct({
 )
 export type InventorySnapshot = typeof InventorySnapshot.Type
 
+export const readInventoryFile = Effect.fn('Inventory.readFile')(function* (
+	file: File,
+	gameId: string
+) {
+	if (file.size > 5 * 1024 * 1024)
+		return yield* Effect.fail(
+			'This file is larger than 5 MB. Choose an inventory export, not a world save.'
+		)
+	const text = yield* Effect.tryPromise({
+		try: () => file.text(),
+		catch: () => 'Could not read this file. Choose it again.',
+	})
+	return yield* readInventorySnapshot(text, gameId)
+})
+
 export const readInventorySnapshot = (text: string, gameId: string) =>
 	Schema.decodeUnknownEffect(Schema.fromJsonString(InventorySnapshot))(
 		text

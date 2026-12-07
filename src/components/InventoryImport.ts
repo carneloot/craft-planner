@@ -1,7 +1,6 @@
 import {
 	InventorySnapshot,
 	inventoryPreview,
-	readInventorySnapshot,
 	replaceInventory,
 } from '#domain/inventory'
 import { GetGame } from '#queries/GetGame'
@@ -13,6 +12,7 @@ import { Html } from 'effect/ui/html'
 
 import { Button as FluidButton } from '../fluid/components/button'
 import { Input } from '../fluid/components/input'
+import { readInventoryInWorker } from '../workers/InventoryReader.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { indexFor, planFor } from './plans.ts'
 import { Button, formatQty } from './ui.ts'
@@ -42,35 +42,29 @@ export const InventoryImportEvents = UiSchema.TaggedEnum({
 	Cancelled: {},
 })
 
-const ReadInventory = Command.make(
-	'ReadInventory',
+export class ReadInventory extends Command.Service<ReadInventory>()(
+	'inventory/ReadInventory',
 	{
 		args: {
 			file: Schema.instanceOf(File),
 			gameId: Schema.String,
 			request: Schema.Number,
 		},
-	},
-	({ file, gameId, request }) =>
-		(file.size > 5 * 1024 * 1024
-			? Effect.fail(
-					'This file is larger than 5 MB. Choose an inventory export, not a world save.'
-				)
-			: Effect.tryPromise({
-					try: () => file.text(),
-					catch: () => 'Could not read this file. Choose it again.',
-				}).pipe(Effect.flatMap((text) => readInventorySnapshot(text, gameId)))
-		).pipe(
-			Effect.map((snapshot) =>
-				ImportMessage.ReadFile({ request, snapshot, error: '' })
-			),
-			Effect.catch((error) =>
-				Effect.succeed(
-					ImportMessage.ReadFile({ request, snapshot: null, error })
-				)
-			)
+		success: ImportMessage.cases.ReadFile,
+		mode: 'switch',
+	}
+) {
+	static readonly layer = this.toLayer(({ file, gameId, request }) =>
+		readInventoryInWorker(file, gameId).pipe(
+			Effect.match({
+				onSuccess: (snapshot) =>
+					ImportMessage.ReadFile({ request, snapshot, error: '' }),
+				onFailure: (error) =>
+					ImportMessage.ReadFile({ request, snapshot: null, error }),
+			})
 		)
-)
+	)
+}
 
 /** A staged local preview. Only the final Replace action writes saved counts. */
 export const InventoryImport = Html.component({
@@ -170,7 +164,9 @@ export const InventoryImport = Html.component({
 					loading: false,
 					request: $.model.request + 1,
 					fileKey: $.model.fileKey + 1,
-				}).emit(InventoryImportEvents.Cancelled())
+				})
+					.run(Command.interrupt(ReadInventory))
+					.emit(InventoryImportEvents.Cancelled())
 			case 'Applied': {
 				if (
 					$.model.stage !== 'review' ||
