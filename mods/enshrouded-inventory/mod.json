@@ -1,7 +1,7 @@
 {
 	"id": "planner_inventory",
 	"name": "Craft Planner inventory export",
-	"version": "0.5.0",
+	"version": "0.5.1",
 	"description": "Read-only inventory from a selected altar base or nearby storage, with optional host backpack and workstation production states.",
 	"emf": 29,
 	"main": "main.lua",

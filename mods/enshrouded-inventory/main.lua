@@ -24,12 +24,7 @@ local function altar_of(world, id)
   if not base or base.wasAbandoned then return end
   local x, y, z = world:position(id)
   if not x then return end
-  local size = base.buildZoneSize
-  for _, n in ipairs({size.x, size.y, size.z}) do
-    if n ~= n or n <= 0 or n == math.huge then error("Altar build-zone size unavailable") end
-  end
   return {id = base.baseId, x = x, y = y, z = z,
-    size = {x = size.x, y = size.y, z = size.z},
     name = string.format("Altar at (%.0f, %.0f, %.0f)", x, y, z)}
 end
 
@@ -86,6 +81,42 @@ end
 emf.on_key("altar_key", function(world)
   local ok, why = pcall(choose_altar, world)
   if not ok then emf.log("Altar selection failed: " .. tostring(why)) end
+end)
+
+-- Read raw live fields even when the picker rejects an unavailable build size.
+emf.command("altars", ": inspect live altar bounds without changing inventory or selection", function(world, args)
+  local ok, why = pcall(function()
+    local sender = emf.sender()
+    if not sender or sender.chat then error("Use the hosting game's local EMF console, not chat") end
+    if #args ~= 0 then error("This command takes no arguments") end
+    if not world:is_server() then error("Diagnostics require a world you host") end
+    local function vector(v)
+      return "(" .. tostring(v.x) .. ", " .. tostring(v.y) .. ", " .. tostring(v.z) .. ")"
+    end
+    local count = 0
+    for _, id in ipairs(world:entities()) do
+      local base = world:get("BaseIdComponent", id)
+      if base then
+        count = count + 1
+        local x, y, z = world:position(id)
+        local shape = world:get("TriggerShape", id)
+        local level = world:get("NetworkLevel", id)
+        emf.reply("Altar entity=" .. tostring(id) .. " baseId=" .. tostring(base.baseId)
+          .. " abandoned=" .. tostring(base.wasAbandoned)
+          .. " position=" .. vector({x = x, y = y, z = z})
+          .. " buildZoneSize=" .. vector(base.buildZoneSize)
+          .. " level=" .. (level and tostring(level.level) or "missing"))
+        emf.reply("Altar entity=" .. tostring(id) .. (shape and
+          " TriggerShape=" .. tostring(shape.shape)
+          .. " range=" .. vector({x = shape.rangeX, y = shape.rangeY, z = shape.rangeZ})
+          .. " localOffset=" .. vector(shape.offset.localOffset)
+          .. " worldOffset=" .. vector(shape.offset.worldOffset)
+          or " TriggerShape=missing"))
+      end
+    end
+    emf.reply("Altar diagnostics complete: " .. tostring(count) .. " base entities; no inventory or selection changes")
+  end)
+  if not ok then emf.reply("Altar diagnostics failed: " .. tostring(why)) end
 end)
 
 local function item_name(id)
@@ -201,20 +232,33 @@ local function snapshot_of(world)
   end
   local x, y, z = world:position(host)
   if not x then error("Host position unavailable") end
-  local entities, base = world:entities(), nil
+  local entities, base, base_entity = world:entities(), nil, nil
   if selected_base then
     for _, id in ipairs(entities) do
       local altar = altar_of(world, id)
-      if altar and altar.id == selected_base then base = altar; break end
+      if altar and altar.id == selected_base then base, base_entity = altar, id; break end
     end
     if not base then error("Selected altar is unavailable. Last complete inventory retained; no player-radius fallback") end
+    -- Live game evidence: buildZoneSize is zero; a 160 m base has box ranges of 80 m.
+    local shape = world:get("TriggerShape", base_entity)
+    if not shape or shape.shape ~= 1 then error("Selected altar box trigger unavailable") end
+    for _, n in ipairs({shape.rangeX, shape.rangeY, shape.rangeZ}) do
+      if n ~= n or n <= 0 or n == math.huge then error("Selected altar trigger bounds unavailable") end
+    end
+    -- Only centred altar boxes have been validated. Never guess an offset's transform.
+    for _, offset in ipairs({shape.offset.localOffset, shape.offset.worldOffset}) do
+      if offset.x ~= 0 or offset.y ~= 0 or offset.z ~= 0 then
+        error("Selected altar offset trigger is unsupported; last complete inventory retained")
+      end
+    end
+    base.size = {x = shape.rangeX * 2, y = shape.rangeY * 2, z = shape.rangeZ * 2}
     x, y, z = base.x, base.y, base.z
   end
   local setup = world:get("InventorySetup", host)
   if not setup or not setup.isInitialized then error("Host inventory is not initialized") end
   local containers = {{id = "backpack:" .. tostring(host), name = "Host backpack and action bar",
     kind = "backpack", craftingAccessible = true, items = items_of(world, host, setup, true)}}
-  local diagnostics = {exporterVersion = "0.5.0", scanned = 0, no_position = 0,
+  local diagnostics = {exporterVersion = "0.5.1", scanned = 0, no_position = 0,
     outside_radius = 0, nearby = 0, accepted = 0, rejected = {}, candidates = {}, serverProgress = {}}
   local seen = {[host] = true}
   for _, id in ipairs(entities) do
@@ -233,8 +277,7 @@ local function snapshot_of(world)
       local cx, cy, cz = world:position(id)
       if cx then
         local distance = math.sqrt((cx - x)^2 + (cy - y)^2 + (cz - z)^2)
-        -- buildZoneSize is treated as full axis lengths, centred on the altar.
-        -- Keep this explicit: runtime boundary checks are still needed (see API.md).
+        -- size contains full lengths derived from the selected altar's box trigger.
         local inside = base and math.abs(cx - x) <= base.size.x / 2
           and math.abs(cy - y) <= base.size.y / 2 and math.abs(cz - z) <= base.size.z / 2
         if (base and inside) or (not base and distance <= radius) then

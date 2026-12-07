@@ -4,7 +4,7 @@ This experimental EMF Lua mod exports your backpack, your action bar, readable s
 
 The exporter does not move items, change components, request a game save, or write game saves. It writes its own export files and saves the selected altar through EMF's separate per-world mod data. It rejects chat commands, including commands from chat admins.
 
-**No actual game session has been tested.** First validate the exporter in a disposable local world with a disposable local character. See the checklist below before relying on the quantities.
+The host has reported successful altar targeting and inventory scanning while far from the base with version 0.5.1. Exact item totals and build-area boundaries still need comparison with the game. First validate the exporter in a disposable local world with a disposable local character. See the checklist below before relying on the quantities.
 
 ## Install the mod
 
@@ -22,7 +22,11 @@ EMF remembers the altar's persistent base GUID separately for each world. The sc
 
 The default is still player-radius mode until you choose an altar. Press F8 and choose **Use player radius instead** to restore it. Changing the source changes the live session; disconnect and review a new browser connection. A missing or abandoned altar stops exports rather than falling back to your current position.
 
-**Remote availability still needs a game test.** The mod reads entities exposed by the server world and cannot force an area to load. Another player using the base does not by itself prove that every chest remains readable when everyone leaves. The build box currently treats `BaseIdComponent.buildZoneSize` as full axis lengths centred on the altar. Compare boundary chests with the actual build area before relying on complete base counts. See [the API evidence](API.md#altar-targeting-in-050).
+Version 0.5.1 fixes the picker failing with `Altar build-zone size unavailable`. The scan now uses the altar's box-trigger ranges as half-extents. Hosted-game diagnostics reported ranges of 80 metres for a base with a displayed build area of 160 × 160 × 160 metres. Unsupported shapes, nonzero trigger offsets, and missing bounds stop exports rather than guessing an area. Bounds are checked only for the selected altar, not while opening the picker.
+
+**Remote availability can depend on the game session.** Scanning worked while the host was far from the selected base in the reported 0.5.1 test. The mod reads entities exposed by the server world and cannot force an area to load. This test does not establish that every chest remains readable in every loading state. Compare boundary chests with the actual build area before relying on complete base counts. See [the API evidence](API.md#altar-targeting-in-050).
+
+If the picker or boundary scan fails, run `planner_inventory.altars` in the host's local EMF console and attach `emf/emf_core.log` to the report. This read-only command prints live altar IDs, positions, build-zone sizes, box-trigger ranges, offsets, and levels. It does not change your selection or inspect inventory contents.
 
 ## Create and import a snapshot
 
