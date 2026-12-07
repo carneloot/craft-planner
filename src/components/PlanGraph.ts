@@ -974,6 +974,7 @@ export const PlanGraph = Html.component({
 						h.props.gameId,
 						kindOf,
 						(h.props.inventoryReadOnly ?? false) ||
+							h.reads.room.liveSync ||
 							(h.reads.room.id !== null && h.reads.room.status !== 'connected')
 					)
 			)

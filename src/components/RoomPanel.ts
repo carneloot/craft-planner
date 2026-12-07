@@ -225,9 +225,13 @@ export const RoomPanel = Html.component({
 								.children(
 									active
 										? room.status === 'connected'
-											? room.pending
-												? 'Saving shared counts…'
-												: 'Connected · Everyone in this room can edit stock'
+											? room.liveSync
+												? room.hosting
+													? 'You host live sync · Manual edits locked for everyone'
+													: 'Live sync active · Manual edits locked for everyone'
+												: room.pending
+													? 'Saving shared counts…'
+													: 'Connected · Everyone in this room can edit stock'
 											: room.status === 'disconnected'
 												? 'Disconnected · Showing last known counts'
 												: 'Connecting to room…'

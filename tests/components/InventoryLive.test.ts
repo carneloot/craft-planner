@@ -1,9 +1,9 @@
 import type { InventorySnapshot } from '#domain/inventory'
 import type { InventoryFolder } from '#state/inventoryLive'
-import { emptyRoom, roomState, roomWriter } from '#state/Rooms'
+import { emptyRoom, roomLiveSync, roomState, roomWriter } from '#state/Rooms'
 import { localPlans, SavedPlans } from '#state/SavedPlans'
 import { afterEach, expect, layer, vi } from '@effect/vitest'
-import { DateTime, Deferred, Effect } from 'effect'
+import { DateTime, Deferred, Effect, Exit, Scope } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { TestClock } from 'effect/testing'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
@@ -47,7 +47,7 @@ const snapshot: InventorySnapshot = {
 
 layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 	it.effect(
-		'shares game counts and resumes an unseen update after room reconnection',
+		'shares game counts, requires a new claim after disconnecting, and unlocks on unmount',
 		() =>
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
@@ -57,6 +57,16 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					status: 'connected',
 					inventory: { Ore: 23 },
 				})
+				registry.set(roomLiveSync(game.id), (active) =>
+					Effect.sync(() => {
+						registry.set(roomState(game.id), {
+							...registry.get(roomState(game.id)),
+							liveSync: active,
+							hosting: active,
+						})
+						return null
+					})
+				)
 				registry.set(roomWriter(game.id), (changes) => {
 					const room = registry.get(roomState(game.id))
 					registry.set(roomState(game.id), {
@@ -78,7 +88,11 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 						}),
 					})
 				)
-				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				const scope = yield* Scope.make()
+				yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id }).pipe(
+					Scope.provide(scope)
+				)
 				yield* p.click(button('Inventory (1)'))
 				yield* p.click(button('Set up live sync'))
 				yield* p.click(button('Choose export folder'))
@@ -87,14 +101,9 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p.click(button('Start live sync'))
 				expect(registry.get(roomState(game.id)).inventory.Ore).toBe(9)
 				expect(registry.get(localPlans(game.id))).toEqual(saved)
-				registry.set(roomState(game.id), {
-					...registry.get(roomState(game.id)),
-					status: 'disconnected',
-				})
 				const backpack = HtmlLocator.role('checkbox', {
 					name: 'Include backpack',
 				})
-				yield* p.expect(backpack).toBeDisabled()
 				current = {
 					...current,
 					live: { session: 'world-a:load-1', sequence: 2 },
@@ -105,17 +114,75 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					),
 				}
 				yield* TestClock.adjust('2 seconds')
-				expect(registry.get(roomState(game.id)).inventory.Ore).toBe(9)
-				registry.set(roomState(game.id), {
-					...registry.get(roomState(game.id)),
-					status: 'connected',
-				})
-				yield* TestClock.adjust('2 seconds')
 				expect(registry.get(roomState(game.id)).inventory.Ore).toBe(12)
 				yield* p.change(backpack, { checked: false })
 				yield* TestClock.adjust('2 seconds')
 				expect(registry.get(roomState(game.id)).inventory.Ore).toBe(7)
 				expect(registry.get(localPlans(game.id))).toEqual(saved)
+				registry.set(roomState(game.id), {
+					...registry.get(roomState(game.id)),
+					status: 'disconnected',
+					hosting: false,
+				})
+				yield* p.expect(button('Disconnect live sync')).toBeAbsent()
+				registry.set(roomState(game.id), {
+					...registry.get(roomState(game.id)),
+					status: 'connected',
+					liveSync: false,
+				})
+				yield* TestClock.adjust('2 seconds')
+				expect(registry.get(roomState(game.id)).inventory.Ore).toBe(7)
+				yield* p.click(button('Set up live sync'))
+				yield* p.click(button('Choose export folder'))
+				yield* p.click(button('Match items'))
+				yield* p.click(button('Review replacement'))
+				yield* p.click(button('Start live sync'))
+				expect(registry.get(roomState(game.id)).inventory.Ore).toBe(12)
+				yield* Scope.close(scope, Exit.void)
+				expect(registry.get(roomState(game.id)).liveSync).toBe(false)
+				expect(registry.get(roomState(game.id)).inventory.Ore).toBe(12)
+				const next = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* next.click(button('Inventory (1)'))
+				yield* next.expect(button('Import inventory')).toBeDisabled(false)
+				yield* next.expect(button('Set up live sync')).toBeDisabled(false)
+			})
+	)
+
+	it.effect(
+		'locks manual inventory and crafting controls for a non-host room member',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				registry.set(roomState(game.id), {
+					...emptyRoom,
+					id: 'a'.repeat(32),
+					status: 'connected',
+					inventory: { Ore: 23 },
+					liveSync: true,
+				})
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore owned' }))
+					.toBeDisabled()
+				yield* p.click(button('Inventory (1)'))
+				yield* p
+					.expect(Locator.text('A room member is hosting live sync.'))
+					.toExist()
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
+					.toBeDisabled()
+				yield* p.expect(button('Clear inventory')).toBeDisabled()
+				yield* p.expect(button('Import inventory')).toBeDisabled()
+				yield* p.expect(button('Set up live sync')).toBeDisabled()
+				yield* p.expect(button('Disconnect live sync')).toBeAbsent()
+				yield* p.click(button('Close inventory'))
+				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+				yield* p.expect(button('Record Bars')).toBeDisabled()
+				registry.set(roomState(game.id), {
+					...registry.get(roomState(game.id)),
+					liveSync: false,
+				})
+				yield* p.expect(button('Record Bars')).toBeDisabled(false)
 			})
 	)
 

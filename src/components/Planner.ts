@@ -335,6 +335,7 @@ export const Planner = Html.component({
 			case 'RecordedCraft': {
 				if (
 					$.model.liveInventory ||
+					$.reads.room.liveSync ||
 					($.reads.room.id !== null &&
 						($.reads.room.status !== 'connected' || $.reads.room.pending))
 				)
@@ -375,7 +376,10 @@ export const Planner = Html.component({
 					)
 				)
 			default:
-				if (message._tag === 'UpdatedOwned' && $.model.liveInventory)
+				if (
+					message._tag === 'UpdatedOwned' &&
+					($.model.liveInventory || $.reads.room.liveSync)
+				)
 					return $.model
 				return $.run(
 					SavedPlans.set($.props.gameId, change($.reads.saved, message))
@@ -397,6 +401,7 @@ export const Planner = Html.component({
 				const saved = h.reads.saved
 				const inventoryReadOnly =
 					model.liveInventory ||
+					h.reads.room.liveSync ||
 					(h.reads.room.id !== null && h.reads.room.status !== 'connected')
 				const index = indexFor(game)
 				const plan = planFor(index, saved)

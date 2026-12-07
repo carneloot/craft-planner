@@ -1,10 +1,10 @@
 import { Stack } from '#domain/Recipe'
-import { Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
-import { Atom } from 'effect/reactivity'
-import { UiAtom } from 'effect/ui'
+import { Atom, AtomRegistry } from 'effect/reactivity'
+import { Command, UiAtom } from 'effect/ui'
 
-import { roomState, roomWriter } from './Rooms.ts'
+import { inventoryChanges, roomState, roomWriter } from './Rooms.ts'
 
 export const NodePosition = Schema.Struct({
 	x: Schema.Number,
@@ -65,22 +65,12 @@ export const SavedPlans = UiAtom.family(
 				}
 				const local = ctx.get(localPlans(gameId))
 				ctx.set(localPlans(gameId), { ...next, inventory: local.inventory })
-				const changes = Object.fromEntries(
-					[
-						...new Set([
-							...Object.keys(room.inventory),
-							...Object.keys(next.inventory),
-						]),
-					]
-						.filter(
-							(item) =>
-								(room.inventory[item] ?? 0) !== (next.inventory[item] ?? 0) ||
-								(!Object.hasOwn(room.inventory, item) &&
-									Object.hasOwn(next.inventory, item))
-						)
-						.map((item) => [item, next.inventory[item] ?? 0])
-				)
-				if (room.status === 'connected' && Object.keys(changes).length > 0) {
+				const changes = inventoryChanges(room.inventory, next.inventory)
+				if (
+					room.status === 'connected' &&
+					!room.liveSync &&
+					Object.keys(changes).length > 0
+				) {
 					ctx.get(roomWriter(gameId))?.(changes)
 				}
 			}
@@ -88,3 +78,34 @@ export const SavedPlans = UiAtom.family(
 	),
 	{ name: 'SavedPlans', schema: SavedPlan }
 )
+
+/** Game snapshots use a separate write path, never the manual stock setter. */
+export class SetLiveInventory extends Command.Service<SetLiveInventory>()(
+	'SetLiveInventory',
+	{
+		args: {
+			gameId: Schema.String,
+			roomId: Schema.NullOr(Schema.String),
+			inventory: Schema.Record(Schema.String, Schema.Number),
+		},
+	}
+) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const registry = yield* AtomRegistry.AtomRegistry
+			return ({ gameId, roomId, inventory }) =>
+				Effect.sync(() => {
+					const room = registry.get(roomState(gameId))
+					if (room.id !== roomId) return
+					if (roomId === null) {
+						const local = registry.get(localPlans(gameId))
+						registry.set(localPlans(gameId), { ...local, inventory })
+					} else if (room.status === 'connected' && room.hosting) {
+						const changes = inventoryChanges(room.inventory, inventory)
+						if (Object.keys(changes).length > 0)
+							registry.get(roomWriter(gameId))?.(changes, 'live')
+					}
+				})
+		})
+	)
+}

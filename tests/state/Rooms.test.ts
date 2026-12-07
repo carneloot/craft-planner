@@ -1,13 +1,18 @@
-import { RoomPatch, type RoomSnapshot } from '#domain/room'
+import {
+	RoomPatch,
+	type RoomServerMessage,
+	type RoomSnapshot,
+} from '#domain/room'
 import {
 	roomConnection,
+	roomLiveSync,
 	roomState,
 	roomWriter,
 	type RoomState,
 } from '#state/Rooms'
 import { localPlans, SavedPlans } from '#state/SavedPlans'
 import { expect, it } from '@effect/vitest'
-import { Effect, Queue, Schema, Stream } from 'effect'
+import { Effect, Fiber, Queue, Schema, Stream } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import type { RpcMessage } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
@@ -88,7 +93,20 @@ const connectRoom = Effect.gen(function* () {
 		requests,
 		publish,
 		until,
+		control: (active: boolean) => {
+			const control = registry.get(roomLiveSync(gameId))
+			if (control === null) throw new Error('Room controls unavailable')
+			return control(active)
+		},
+		reply: (request: RpcMessage.RequestEncoded, value: RoomServerMessage) =>
+			socket.receive({
+				_tag: 'Exit',
+				requestId: request.id,
+				exit: { _tag: 'Success', value },
+			}),
 		write: (Wood: number) => registry.get(roomWriter(gameId))?.({ Wood }),
+		writeLive: (Wood: number) =>
+			registry.get(roomWriter(gameId))?.({ Wood }, 'live'),
 		state: () => registry.get(roomState(gameId)),
 		respond: (request: RpcMessage.RequestEncoded, current: RoomSnapshot) => {
 			const patch = Schema.decodeUnknownSync(RoomPatch)(request.payload)
@@ -116,6 +134,133 @@ const connectRoom = Effect.gen(function* () {
 		},
 	}
 })
+
+it.effect(
+	'claims and releases hosting before allowing live writes, without allowing manual host edits',
+	() =>
+		Effect.gen(function* () {
+			const room = yield* connectRoom
+			const claim = yield* room.control(true).pipe(Effect.forkScoped)
+			const claimRequest = yield* Queue.take(room.requests)
+			expect(claimRequest.tag).toBe('claimLiveSync')
+			const locked = { ...room.snapshot, liveSync: true, revision: 1 }
+			room.publish(locked)
+			yield* room.until((state) => state.liveSync)
+			expect(room.state().hosting).toBe(false)
+			room.write(99)
+			room.writeLive(88)
+			expect(room.state().inventory.Wood).toBe(10)
+			room.reply(claimRequest, { type: 'state', ...locked })
+			expect(yield* Fiber.join(claim)).toBeNull()
+			expect(room.state().hosting).toBe(true)
+			room.write(99)
+			expect(room.state().inventory.Wood).toBe(10)
+			room.writeLive(12)
+			const write = yield* Queue.take(room.requests)
+			expect(Schema.decodeUnknownSync(RoomPatch)(write.payload).source).toBe(
+				'live'
+			)
+			const updated = room.respond(write, locked)
+			yield* room.until((state) => !state.pending)
+			expect(room.state().inventory.Wood).toBe(12)
+			const release = yield* room.control(false).pipe(Effect.forkScoped)
+			const releaseRequest = yield* Queue.take(room.requests)
+			expect(releaseRequest.tag).toBe('releaseLiveSync')
+			const unlocked = { ...updated, liveSync: false, revision: 3 }
+			room.reply(releaseRequest, { type: 'state', ...unlocked })
+			expect(yield* Fiber.join(release)).toBeNull()
+			expect(room.state().hosting).toBe(false)
+			room.writeLive(80)
+			expect(room.state().inventory.Wood).toBe(12)
+			room.write(7)
+			room.respond(yield* Queue.take(room.requests), unlocked)
+			yield* room.until((state) => !state.pending)
+			expect(room.state().inventory.Wood).toBe(7)
+		}).pipe(Effect.provide(AtomRegistry.layer))
+)
+
+it.effect(
+	'drops queued manual edits when a host locks the room and preserves the authoritative counts',
+	() =>
+		Effect.gen(function* () {
+			const room = yield* connectRoom
+			room.write(9)
+			const pending = yield* Queue.take(room.requests)
+			room.write(8)
+			room.publish({
+				...room.snapshot,
+				liveSync: true,
+				revision: 1,
+				inventory: { Wood: 30 },
+			})
+			yield* room.until((state) => state.liveSync)
+			expect(room.state().inventory.Wood).toBe(30)
+			room.write(99)
+			expect(room.state().inventory.Wood).toBe(30)
+			room.publish({
+				...room.snapshot,
+				revision: 2,
+				liveSync: false,
+				inventory: { Wood: 30 },
+			})
+			yield* room.until((state) => !state.liveSync)
+			const afterUnlock = room.state().inventory.Wood
+			room.write(6)
+			room.reply(pending, { type: 'error', message: 'Manual edits locked' })
+			yield* TestClock.adjust('0 seconds')
+			expect(yield* Queue.size(room.requests)).toBe(1)
+			const fresh = yield* Queue.take(room.requests)
+			expect(Schema.decodeUnknownSync(RoomPatch)(fresh.payload).revision).toBe(
+				2
+			)
+			room.respond(fresh, {
+				...room.snapshot,
+				revision: 2,
+				liveSync: false,
+				inventory: { Wood: 30 },
+			})
+			yield* room.until((state) => !state.pending)
+			expect(afterUnlock).toBe(30)
+			expect(room.state().inventory.Wood).toBe(6)
+			expect(yield* Queue.size(room.requests)).toBe(0)
+			const claim = yield* room.control(true).pipe(Effect.forkScoped)
+			room.reply(yield* Queue.take(room.requests), {
+				type: 'error',
+				message: 'Another connection hosts live sync',
+			})
+			expect(yield* Fiber.join(claim)).toContain('Another connection')
+			expect(room.state().hosting).toBe(false)
+		}).pipe(Effect.provide(AtomRegistry.layer))
+)
+
+it.effect(
+	'closes the socket after an uncertain host claim instead of keeping an orphaned lock',
+	() =>
+		Effect.gen(function* () {
+			const room = yield* connectRoom
+			const claim = yield* room.control(true).pipe(Effect.forkScoped)
+			yield* Queue.take(room.requests)
+			yield* TestClock.adjust('10 seconds')
+			expect(yield* Fiber.join(claim)).toContain('disconnected')
+			yield* room.until((state) => state.status === 'disconnected')
+			expect(room.socket.readyState).toBe(3)
+			expect(room.state().hosting).toBe(false)
+		}).pipe(Effect.provide(AtomRegistry.layer))
+)
+
+it.effect(
+	'closes the socket when an in-progress host claim is interrupted',
+	() =>
+		Effect.gen(function* () {
+			const room = yield* connectRoom
+			const claim = yield* room.control(true).pipe(Effect.forkScoped)
+			yield* Queue.take(room.requests)
+			yield* Fiber.interrupt(claim)
+			yield* TestClock.adjust('0 seconds')
+			expect(room.socket.readyState).toBe(3)
+			expect(room.state().hosting).toBe(false)
+		}).pipe(Effect.provide(AtomRegistry.layer))
+)
 
 it.effect(
 	'queues local edits without rebasing old counts over a newer remote edit',
@@ -241,6 +386,24 @@ it.effect(
 			})
 			registry.set(roomState(gameId), {
 				...registry.get(roomState(gameId)),
+				liveSync: true,
+				hosting: true,
+			})
+			registry.set(SavedPlans.family(gameId), {
+				...registry.get(SavedPlans.family(gameId)),
+				targets: [{ item: 'Helmet', qty: 11 }],
+				inventory: { Ore: 100 },
+			})
+			expect(registry.get(SavedPlans.family(gameId)).inventory).toEqual({
+				Ore: 2,
+				Wood: 21,
+				Ash: 0,
+			})
+			expect(registry.get(localPlans(gameId)).targets).toEqual([
+				{ item: 'Helmet', qty: 11 },
+			])
+			registry.set(roomState(gameId), {
+				...registry.get(roomState(gameId)),
 				status: 'disconnected',
 			})
 			registry.set(SavedPlans.family(gameId), {
@@ -255,7 +418,7 @@ it.effect(
 			registry.set(roomState(gameId), idle)
 			expect(registry.get(SavedPlans.family(gameId))).toEqual({
 				...solo,
-				targets: [{ item: 'Helmet', qty: 8 }],
+				targets: [{ item: 'Helmet', qty: 11 }],
 			})
 		}).pipe(Effect.provide(AtomRegistry.layer))
 )

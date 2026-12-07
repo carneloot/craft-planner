@@ -70,6 +70,7 @@ export const RecordCraft = Html.component({
 			ClickedRecord: () => {
 				if (
 					$.props.disabled ||
+					$.reads.room.liveSync ||
 					($.reads.room.id !== null &&
 						($.reads.room.status !== 'connected' || $.reads.room.pending))
 				)
@@ -92,7 +93,7 @@ export const RecordCraft = Html.component({
 			},
 		}),
 	view: (h, model) => {
-		if (h.props.disabled)
+		if (h.props.disabled || h.reads.room.liveSync)
 			return h.p
 				.class('text-xs text-muted-foreground')
 				.children(

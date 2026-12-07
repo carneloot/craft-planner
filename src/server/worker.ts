@@ -59,15 +59,43 @@ const roomImplementation = Effect.gen(function* () {
 		const mutex = yield* Semaphore.make(1)
 		const updates = yield* PubSub.sliding<RoomSnapshot>(16)
 		let connections = 0
+		let liveOwner: symbol | undefined
+		// A persisted flag describes the last broadcast, not surviving ownership.
+		// Invalidate edits queued before a restart just as on a normal release.
+		const stored = yield* state.storage.get('snapshot')
+		if (stored !== undefined) {
+			const snapshot = yield* Schema.decodeUnknownEffect(RoomSnapshot)(
+				stored
+			).pipe(Effect.orDie)
+			if (snapshot.liveSync) {
+				yield* state.storage.put('snapshot', {
+					...snapshot,
+					liveSync: false,
+					revision: snapshot.revision + 1,
+				})
+			}
+		}
 		const load = Effect.fn('InventoryRoom.load')(function* () {
-			return yield* Schema.decodeUnknownEffect(RoomSnapshot)(
+			const snapshot = yield* Schema.decodeUnknownEffect(RoomSnapshot)(
 				yield* state.storage.get('snapshot')
 			).pipe(Effect.orDie)
+			return { ...snapshot, liveSync: liveOwner !== undefined }
 		})
 		const patch = Effect.fn('InventoryRoom.patch')(function* (
-			input: RoomPatch
+			input: RoomPatch,
+			connection: symbol
 		): Effect.fn.Return<RoomServerMessage, never, RuntimeContext> {
 			const snapshot = yield* load()
+			if (
+				input.source === 'live' ? liveOwner !== connection : snapshot.liveSync
+			)
+				return {
+					type: 'error',
+					message:
+						input.source === 'live'
+							? 'Only the live-sync host can send live updates'
+							: 'Manual inventory updates are disabled during live sync',
+				}
 			const now = yield* Clock.currentTimeMillis
 			const previous = yield* state.storage.get<{
 				start: number
@@ -91,7 +119,9 @@ const roomImplementation = Effect.gen(function* () {
 			}).pipe(Effect.option)
 			if (
 				inventory._tag === 'None' ||
-				snapshot.revision === Number.MAX_SAFE_INTEGER
+				// Reserve a revision for releasing ownership, including on restart.
+				snapshot.revision >=
+					Number.MAX_SAFE_INTEGER - (snapshot.liveSync ? 1 : 0)
 			)
 				return {
 					type: 'error',
@@ -106,24 +136,58 @@ const roomImplementation = Effect.gen(function* () {
 			yield* PubSub.publish(updates, next)
 			return { type: 'state', ...next, requestId: input.requestId }
 		})
-		const handlers = RoomRpcs.toLayer({
-			// Cancellation may stop waiting for the lock, but cannot leave a
-			// persisted revision unpublished after the lock has been acquired.
-			patch: (input) =>
-				patch(input).pipe(Effect.uninterruptible, mutex.withPermits(1)),
-			watch: ({ gameId }) =>
-				Stream.unwrap(
-					Effect.gen(function* () {
-						const subscription = yield* PubSub.subscribe(updates)
-						const snapshot = yield* load()
-						if (snapshot.gameId !== gameId) return Stream.empty
-						return Stream.make(snapshot).pipe(
-							Stream.concat(Stream.fromSubscription(subscription)),
-							Stream.changesWith((a, b) => a.revision === b.revision)
-						)
-					}).pipe(mutex.withPermits(1))
-				),
+		const setLiveSync = Effect.fn('InventoryRoom.setLiveSync')(function* (
+			connection: symbol,
+			active: boolean
+		): Effect.fn.Return<RoomServerMessage, never, RuntimeContext> {
+			const snapshot = yield* load()
+			if (liveOwner !== undefined && liveOwner !== connection)
+				return { type: 'error', message: 'Another connection hosts live sync' }
+			if (snapshot.liveSync === active) return { type: 'state', ...snapshot }
+			if (active && snapshot.revision >= Number.MAX_SAFE_INTEGER - 1)
+				return { type: 'error', message: 'Room revision limit reached' }
+			const next = {
+				...snapshot,
+				liveSync: active,
+				revision: snapshot.revision + 1,
+			}
+			yield* state.storage.put('snapshot', next)
+			liveOwner = active ? connection : undefined
+			yield* PubSub.publish(updates, next)
+			return { type: 'state', ...next }
 		})
+		const handlers = (connection: symbol) =>
+			RoomRpcs.toLayer({
+				// Cancellation may stop waiting for the lock, but cannot leave a
+				// persisted revision unpublished after the lock has been acquired.
+				patch: (input) =>
+					patch(input, connection).pipe(
+						Effect.uninterruptible,
+						mutex.withPermits(1)
+					),
+				claimLiveSync: () =>
+					setLiveSync(connection, true).pipe(
+						Effect.uninterruptible,
+						mutex.withPermits(1)
+					),
+				releaseLiveSync: () =>
+					setLiveSync(connection, false).pipe(
+						Effect.uninterruptible,
+						mutex.withPermits(1)
+					),
+				watch: ({ gameId }) =>
+					Stream.unwrap(
+						Effect.gen(function* () {
+							const subscription = yield* PubSub.subscribe(updates)
+							const snapshot = yield* load()
+							if (snapshot.gameId !== gameId) return Stream.empty
+							return Stream.make(snapshot).pipe(
+								Stream.concat(Stream.fromSubscription(subscription)),
+								Stream.changesWith((a, b) => a.revision === b.revision)
+							)
+						}).pipe(mutex.withPermits(1))
+					),
+			})
 		return {
 			create: Effect.fn('InventoryRoom.create')(function* (
 				input: RoomSnapshot
@@ -131,9 +195,10 @@ const roomImplementation = Effect.gen(function* () {
 				return yield* Effect.gen(function* () {
 					if ((yield* state.storage.get('snapshot')) !== undefined)
 						return yield* Effect.die('Room already exists')
-					const snapshot = yield* Schema.decodeUnknownEffect(RoomSnapshot)(
-						input
-					).pipe(Effect.orDie)
+					const snapshot = yield* Schema.decodeUnknownEffect(RoomSnapshot)({
+						...input,
+						liveSync: false,
+					}).pipe(Effect.orDie)
 					yield* state.storage.put('snapshot', snapshot)
 					return snapshot
 				}).pipe(mutex.withPermits(1))
@@ -154,6 +219,7 @@ const roomImplementation = Effect.gen(function* () {
 				if (request.headers.upgrade?.toLowerCase() !== 'websocket')
 					return response('WebSocket upgrade required', 426)
 				const pair = new WebSocketPair()
+				const connection = Symbol('room connection')
 				pair[1].accept()
 				connections++
 				const rawSocket = yield* Socket.fromWebSocket(Effect.succeed(pair[1]), {
@@ -207,17 +273,25 @@ const roomImplementation = Effect.gen(function* () {
 						Effect.provideService(HttpServerRequest.HttpServerRequest, upgraded)
 					)
 				}).pipe(
-					Effect.provide(handlers),
+					Effect.provide(handlers(connection)),
 					Effect.provide(
 						RpcSerialization.layerNdjsonWith({
 							maxBufferSize: ROOM_LIMITS.messageBytes,
 						})
 					),
 					Effect.ensuring(
-						Effect.sync(() => {
-							connections--
-							pair[1].close(1000, 'Connection closed')
-						})
+						Effect.gen(function* () {
+							if (liveOwner === connection)
+								yield* setLiveSync(connection, false)
+						}).pipe(
+							mutex.withPermits(1),
+							Effect.ensuring(
+								Effect.sync(() => {
+									connections--
+									pair[1].close(1000, 'Connection closed')
+								})
+							)
+						)
 					)
 				)
 				yield* state.waitUntil(serve)

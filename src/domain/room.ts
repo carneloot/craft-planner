@@ -60,6 +60,7 @@ export const RoomSnapshot = Schema.Struct({
 	gameId: RoomGameId,
 	inventory: RoomInventory,
 	revision: RoomRevision,
+	liveSync: Schema.optionalKey(Schema.Boolean),
 })
 export type RoomSnapshot = typeof RoomSnapshot.Type
 
@@ -68,6 +69,7 @@ export const RoomPatch = Schema.Struct({
 	requestId: RoomRequestId,
 	revision: RoomRevision,
 	changes: RoomInventory,
+	source: Schema.optionalKey(Schema.Literal('live')),
 })
 export type RoomPatch = typeof RoomPatch.Type
 
@@ -101,5 +103,7 @@ export const RoomRpcs = RpcGroup.make(
 		success: RoomSnapshot,
 		stream: true,
 	}),
-	Rpc.make('patch', { payload: RoomPatch, success: RoomServerMessage })
+	Rpc.make('patch', { payload: RoomPatch, success: RoomServerMessage }),
+	Rpc.make('claimLiveSync', { success: RoomServerMessage }),
+	Rpc.make('releaseLiveSync', { success: RoomServerMessage })
 )

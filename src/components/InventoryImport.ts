@@ -345,6 +345,7 @@ export const InventoryImport = Html.component({
 					.emit(InventoryImportEvents.Cancelled())
 			case 'Applied': {
 				if (
+					$.reads.room.liveSync ||
 					($.reads.room.id !== null && $.reads.room.status !== 'connected') ||
 					$.model.stage !== 'review' ||
 					!$.model.snapshot ||
@@ -410,6 +411,7 @@ export const InventoryImport = Html.component({
 				: null
 		const matched = preview ? Object.keys(preview.inventory).length : 0
 		const canReplace =
+			!h.reads.room.liveSync &&
 			(h.reads.room.id === null || h.reads.room.status === 'connected') &&
 			!!preview &&
 			model.selected.length > 0 &&
