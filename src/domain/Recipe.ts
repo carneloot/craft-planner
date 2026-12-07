@@ -29,6 +29,8 @@ export const GameData = Schema.Struct({
 	}),
 	importedAt: Schema.String,
 	recipes: Schema.Array(Recipe),
+	/** Internal game names mapped to English display names for inventory imports. */
+	itemNames: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 })
 export type GameData = Schema.Schema.Type<typeof GameData>
 

@@ -6,6 +6,7 @@
       "name": "craft-planner",
       "dependencies": {
         "@dagrejs/dagre": "^3.1.4",
+        "@effect/platform-browser": "4.2.1",
         "clsx": "2.1.1",
         "effect": "4.2.1",
         "fflate": "0.8.2",
@@ -83,6 +84,8 @@
     "@distilled.cloud/iceberg": ["@distilled.cloud/iceberg@1.0.0-rc.23", "", { "dependencies": { "@distilled.cloud/core": "1.0.0-rc.23" }, "peerDependencies": { "effect": "~4.1.7" } }, "sha512-R69oW90+u7r7bw3tYJ1yKhpdugT7qQHLlOAE2JVI5IpJd+7RE7HF26AgBMTANUdo2ZTCS/Qzb1ztmwQUsub6rw=="],
 
     "@distilled.cloud/s3": ["@distilled.cloud/s3@1.0.0-rc.23", "", { "dependencies": { "@distilled.cloud/aws4signer": "1.0.0-rc.23", "@distilled.cloud/core": "1.0.0-rc.23" }, "peerDependencies": { "effect": "~4.1.7" } }, "sha512-CKyBlzzVj2PIwbHDUwNpFQdBwizlqiQQNZ6zoqGBMtfoZV73JHRkPUpB8Oyyh5aAVr7Nfm9iYnUHSET0GxGq5w=="],
+
+    "@effect/platform-browser": ["@effect/platform-browser@4.2.1", "", { "peerDependencies": { "effect": "^4.2.1" } }, "sha512-fb/98o5bprBBYPA1QmsQs8Ce4r/A0Atlz7p7Z2LqtJ8ZRqAMicGQWzgXOuV6y8Rt9hP8pE1NNanHbYhzBNRRbw=="],
 
     "@effect/platform-bun": ["@effect/platform-bun@4.2.1", "", { "dependencies": { "@effect/platform-node-shared": "4.2.1" }, "peerDependencies": { "effect": "^4.2.1" } }, "sha512-Qlb5gRX487De7gpTTcBkpBhkLqbX2LLF9PXkXDXu1Ayz6FQ7pmWc6396aa/6tGbf1rcOl5ETlprzsGQXMOflMw=="],
 

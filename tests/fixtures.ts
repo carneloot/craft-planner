@@ -7,6 +7,8 @@ import { AtomRegistry } from 'effect/reactivity'
 import { Router } from 'effect/ui'
 import { TestHost } from 'effect/ui/testing'
 
+import { ReadInventory } from '../src/components/InventoryImport.ts'
+import { readInventoryFile } from '../src/domain/inventory.ts'
 import { AppRoute } from '../src/routes.ts'
 
 export const game: GameData = {
@@ -69,6 +71,24 @@ export const helmetPlan: SavedPlan = {
 export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/') =>
 	Layer.mergeAll(
 		GetGame.toLayer(() => Effect.succeed(game)),
+		ReadInventory.toLayer(({ file, gameId, request }) =>
+			readInventoryFile(file, gameId).pipe(
+				Effect.match({
+					onSuccess: (snapshot) => ({
+						_tag: 'ReadFile' as const,
+						request,
+						snapshot,
+						error: '',
+					}),
+					onFailure: (error) => ({
+						_tag: 'ReadFile' as const,
+						request,
+						snapshot: null,
+						error,
+					}),
+				})
+			)
+		),
 		AtomRegistry.layerOptions({
 			initialValues: [
 				[SavedPlans.family(game.id), saved],

@@ -16,6 +16,7 @@ import { Icon } from '../fluid/components/icons'
 import { Select } from '../fluid/components/select'
 import { Tabs } from '../fluid/components/tabs'
 import { AppRoute } from '../routes.ts'
+import { Inventory } from './Inventory.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { Focus, PlanGraph } from './PlanGraph.ts'
 import { indexFor, kindsFor, planFor } from './plans.ts'
@@ -95,6 +96,9 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	ClickedRecord: { item: Schema.String },
 	ClickedMore: { item: Schema.String },
 	ClosedStep: {},
+	OpenedInventory: {},
+	ClosedInventory: {},
+	ReplacedInventory: {},
 	RecordedCraft: {
 		item: Schema.String,
 		qty: Schema.Number,
@@ -132,6 +136,9 @@ type SavedPlanMessage = Exclude<
 			| 'ClickedRecord'
 			| 'ClickedMore'
 			| 'ClosedStep'
+			| 'OpenedInventory'
+			| 'ClosedInventory'
+			| 'ReplacedInventory'
 			| 'RecordedCraft'
 			| 'ClickedUndo'
 			| 'ClickedShow'
@@ -169,7 +176,7 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 				(target) => target.item !== message.item
 			)
 			return targets.length === 0
-				? { targets, recipeChoice: {}, gather: [], inventory: {} }
+				? { ...saved, targets, recipeChoice: {}, gather: [] }
 				: { ...saved, targets }
 		}
 		case 'UpdatedOwned':
@@ -214,6 +221,7 @@ export const Planner = Html.component({
 		/** The sidebar item to show in Graph or Steps. */
 		focus: Schema.NullOr(Focus),
 		open: Schema.NullOr(OpenStep),
+		inventoryOpen: Schema.Boolean,
 		/** Recorded crafts, oldest first. Undo reverses the newest. */
 		recorded: Schema.Array(RecordedCraft),
 	}),
@@ -232,6 +240,7 @@ export const Planner = Html.component({
 		copy: 'idle' as const,
 		focus: null,
 		open: null,
+		inventoryOpen: false,
 		recorded: [],
 	}),
 	update: ($, message) => {
@@ -282,6 +291,12 @@ export const Planner = Html.component({
 			}
 			case 'ClosedStep':
 				return $.evolve({ open: null })
+			case 'OpenedInventory':
+				return $.evolve({ inventoryOpen: true })
+			case 'ClosedInventory':
+				return $.evolve({ inventoryOpen: false })
+			case 'ReplacedInventory':
+				return $.evolve({ recorded: [], open: null })
 			case 'RecordedCraft': {
 				const { item, qty, change } = message
 				return $.evolve({
@@ -351,13 +366,17 @@ export const Planner = Html.component({
 					plan.nodes.find((node) => node.item === item)?.needed ?? 0
 				const done = (item: string) =>
 					isDone(saved.inventory[item] ?? 0, needed(item)) || needed(item) === 0
-				// Inventory stays editable even when it covers all demand or an
-				// owned craft means its ingredients are no longer needed.
+				// Keep all plan materials, even when owned crafts remove their
+				// demand. Unrelated stock belongs in the inventory modal only.
 				const materials = [
 					...plan.raw,
-					...Object.keys(saved.inventory)
-						.filter((item) => !plan.raw.some((stack) => stack.item === item))
-						.map((item) => ({ item, qty: 0 })),
+					...plan.nodes
+						.filter(
+							(node) =>
+								!node.recipe &&
+								!plan.raw.some((stack) => stack.item === node.item)
+						)
+						.map((node) => ({ item: node.item, qty: 0 })),
 				]
 				const steps = plan.nodes.filter((node) => node.recipe)
 				const speed = h.reads.settings.productionSpeed
@@ -433,63 +452,77 @@ export const Planner = Html.component({
 											)
 										)
 							),
-							materials.length > 0 &&
-								h.section.class('flex flex-col gap-2').children(
-									h.div
-										.class('flex items-baseline justify-between')
-										.children(
-											SectionTitle(h).children('Gather & inventory'),
-											h.span
-												.class('text-xs text-muted-foreground')
-												.children('Have')
-										),
-									h.ul.class('flex flex-col').children(
-										materials.map((stack) =>
-											h.li
-												.key(stack.item)
-												.class(
-													'flex items-center gap-2 border-b border-border py-1.5 last:border-0',
-													done(stack.item) && 'plan-item-done'
-												)
-												.children(
-													DoneMark(h, done(stack.item)),
-													h.span
-														.attr(
-															'title',
-															`${formatQty(stack.qty)} left to gather`
-														)
-														.class(
-															'w-14 shrink-0 text-right text-sm font-semibold text-base-item'
-														)
-														.children(formatQty(stack.qty)),
-													h.span
-														.class(
-															'min-w-0 flex-1 truncate text-sm',
-															kindClass(kindOf(stack.item))
-														)
-														.children(stack.item),
-													ShowButton(stack.item),
-													index.has(stack.item) &&
-														saved.gather.includes(stack.item) &&
-														Button(
-															h,
-															'Craft',
-															PlannerMessage.ClickedCraft({ item: stack.item }),
-															'ghost'
-														),
-													QtyInput(h, {
-														label: `${stack.item} owned`,
-														value: saved.inventory[stack.item] ?? 0,
-														onInput: (value) =>
-															PlannerMessage.UpdatedOwned({
-																item: stack.item,
-																value,
-															}),
-													})
-												)
-										)
+							h.section.class('flex flex-col gap-2').children(
+								h.div.class('flex items-baseline justify-between').children(
+									SectionTitle(h).children('Gather'),
+									Inventory(h, {
+										key: 'inventory',
+										props: {
+											gameId: h.props.gameId,
+											open: model.inventoryOpen,
+										},
+										onEmit: {
+											Opened: () => PlannerMessage.OpenedInventory(),
+											Closed: () => PlannerMessage.ClosedInventory(),
+											Replaced: () => PlannerMessage.ReplacedInventory(),
+										},
+									})
+								),
+								h.ul.class('flex flex-col').children(
+									materials.map((stack) =>
+										h.li
+											.key(stack.item)
+											.class(
+												'flex items-center gap-2 border-b border-border py-1.5 last:border-0',
+												done(stack.item) && 'plan-item-done'
+											)
+											.children(
+												DoneMark(h, done(stack.item)),
+												h.span
+													.attr(
+														'title',
+														`${formatQty(stack.qty)} left to gather`
+													)
+													.class(
+														'w-14 shrink-0 text-right text-sm font-semibold text-base-item'
+													)
+													.children(formatQty(stack.qty)),
+												h.span
+													.class('min-w-0 flex-1 text-sm')
+													.children(
+														h.span
+															.class(
+																'block truncate',
+																kindClass(kindOf(stack.item))
+															)
+															.children(stack.item),
+														needed(stack.item) === 0 &&
+															h.span
+																.class('text-xs text-muted-foreground')
+																.children('No more needed')
+													),
+												ShowButton(stack.item),
+												index.has(stack.item) &&
+													saved.gather.includes(stack.item) &&
+													Button(
+														h,
+														'Craft',
+														PlannerMessage.ClickedCraft({ item: stack.item }),
+														'ghost'
+													),
+												QtyInput(h, {
+													label: `${stack.item} owned`,
+													value: saved.inventory[stack.item] ?? 0,
+													onInput: (value) =>
+														PlannerMessage.UpdatedOwned({
+															item: stack.item,
+															value,
+														}),
+												})
+											)
 									)
 								)
+							)
 						),
 					h.main.class('flex min-h-[70vh] flex-1 flex-col lg:min-h-0').children(
 						h.div
