@@ -1,11 +1,10 @@
-import { clsx, type ClassValue } from 'clsx';
-import { extendTailwindMerge } from 'tailwind-merge';
+import { createCn } from 'cn/config';
 
 // The type-scale role utilities (see /docs/typography) are font sizes, but
-// tailwind-merge can't know that for custom classes — by default anything
+// cn can't know that for custom classes — by default anything
 // text-<word> it doesn't recognize is treated as a text *color*, so
 // cn("text-body", "text-muted-foreground") would silently drop the size.
-const twMerge = extendTailwindMerge({
+export const cn = createCn({
   extend: {
     classGroups: {
       'font-size': [
@@ -27,7 +26,3 @@ const twMerge = extendTailwindMerge({
     },
   },
 });
-
-export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}

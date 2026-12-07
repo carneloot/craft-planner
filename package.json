@@ -28,14 +28,13 @@
 	"dependencies": {
 		"@dagrejs/dagre": "^3.1.4",
 		"@effect/platform-browser": "4.2.1",
-		"clsx": "2.1.1",
+		"cn": "0.5.2",
 		"effect": "4.2.1",
 		"fflate": "0.8.2",
 		"fuse.js": "^7.5.0",
 		"javascript-lp-solver": "1.2.0",
 		"libavoid-js": "0.5.0",
-		"motion": "14.7.1",
-		"tailwind-merge": "3.7.0"
+		"motion": "14.7.1"
 	},
 	"devDependencies": {
 		"@alchemy.run/cloudflare": "2.0.0-beta.88",
