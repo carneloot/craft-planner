@@ -13,7 +13,8 @@ Built with [Effect UI](https://effect.website) (`effect/ui`) and deployed to Clo
 - `bun run test` runs the planner tests.
 - `bun run build` type-checks and builds `dist/`.
 - `bun run check` runs Oxlint and checks Oxfmt formatting.
-- `bun run import:enshrouded` downloads the latest recipes and Flame Altar upgrades from the wiki into `public/games/enshrouded.json`.
+- `bun run import:enshrouded` downloads the latest recipes and Flame Altar upgrades from the wiki, then adds the pinned English inventory-name lookup to `public/games/enshrouded.json`.
+- `bun run import:enshrouded-names` regenerates only the inventory-name lookup without changing recipes. The script pins the source build, revision, and checksums.
 - `bun run deploy` deploys the stack in `alchemy.run.ts`. It needs Cloudflare credentials in an Alchemy profile or in `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
 
 ## How it works
@@ -41,3 +42,5 @@ The site deploys as the `craft-planner` Worker at [craft.carneloot.com](https://
 ## Data
 
 The Enshrouded recipes come from the [Official Enshrouded Wiki](https://enshrouded.wiki.gg/) `Ingredients` Cargo table, under CC BY-SA 4.0. Ingredient groups such as "Any Wood" are treated as base resources. The Flame Altar upgrades come from the wiki's Flame Altar page and appear as the items "Flame Level N" and "Altar Level N". Each level takes the one before it, so entering the level you already have under "Have" skips the levels up to it. Survivor requirements are not included. Enshrouded is © Keen Games GmbH. This project is unofficial.
+
+The `itemNames` lookup contains 4,024 internal-name-to-English-label pairs from Enshrouded build `1287369`, provided through [Kiln](https://kiln.nexus). The generator joins the [pinned item catalog](https://github.com/frostdev-ops/frostdev.io/blob/0baad56e7a150d0adb8ce415fe1bfe9dafe8f7ea/public/projects/kiln/datapack-index.json) with its [English game-name data](https://assets.kiln.nexus/v1/names/1287369/en-us.json). Kiln's website source is © 2026 James Kueller, MIT. That license does not relicense the game data; Enshrouded labels remain © Keen Games GmbH. The lookup runs offline in the browser and does not contact Kiln during inventory import. New game items may need a newer source build.
