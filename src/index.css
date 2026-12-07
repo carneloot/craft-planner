@@ -36,3 +36,78 @@ body {
 	border-color: color-mix(in oklch, var(--moss) 55%, var(--border));
 	color: var(--moss);
 }
+
+.craft-target-count {
+	display: none;
+}
+
+/* Touch keeps every action available without a hover gesture. */
+@media (hover: hover) and (pointer: fine) {
+	.craft-target {
+		position: relative;
+	}
+
+	.craft-target-actions {
+		position: absolute;
+		top: 50%;
+		right: 0.25rem;
+		padding-left: 0.5rem;
+		border-radius: inherit;
+		background: inherit;
+		opacity: 0;
+		visibility: hidden;
+		pointer-events: none;
+		transform: translate(6px, -50%);
+		transition:
+			opacity 120ms ease,
+			transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+			visibility 0s;
+		transition-delay: 0s, 0s, 160ms;
+	}
+
+	.craft-target-actions::before {
+		content: '';
+		position: absolute;
+		inset: 0 100% 0 auto;
+		width: 1rem;
+		background: inherit;
+		mask-image: linear-gradient(to right, transparent, black);
+	}
+
+	.craft-target-count {
+		display: block;
+		transition:
+			opacity 120ms ease,
+			visibility 0s;
+	}
+
+	.craft-target:is(:hover, :focus-within) .craft-target-actions {
+		opacity: 1;
+		visibility: visible;
+		pointer-events: auto;
+		transform: translate(0, -50%);
+		transition-delay: 0s;
+	}
+
+	.craft-target:is(:hover, :focus-within) .craft-target-count {
+		opacity: 0;
+		visibility: hidden;
+		transition-delay: 0s, 120ms;
+	}
+
+	.craft-target:focus-within :is(.craft-target-actions, .craft-target-count) {
+		transition: none;
+	}
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: reduce) {
+	.craft-target .craft-target-actions {
+		transform: translate(0, -50%);
+		transition-property: opacity, visibility;
+		transition-delay: 0s, 120ms;
+	}
+
+	.craft-target:is(:hover, :focus-within) .craft-target-actions {
+		transition-delay: 0s;
+	}
+}

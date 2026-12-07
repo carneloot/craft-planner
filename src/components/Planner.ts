@@ -511,40 +511,53 @@ export const Planner = Html.component({
 									: h.ul.class('flex flex-col gap-1').children(
 											saved.targets.map((target) =>
 												h.li
+													.attr('tabindex', '0')
 													.class(
-														'flex items-center gap-2 rounded-md bg-surface-3 py-1 pr-1 pl-3',
+														'craft-target flex min-h-10 items-center gap-2 rounded-md bg-surface-3 py-1 pr-1 pl-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember',
 														done(target.item) && 'plan-item-done'
 													)
 													.children(
 														DoneMark(h, done(target.item)),
 														h.span
+															.attr('title', nameOf(target.item))
 															.class('min-w-0 flex-1 truncate text-sm')
 															.children(nameOf(target.item)),
-														ShowButton(target.item),
-														QtyInput(h, {
-															label: `${nameOf(target.item)} quantity`,
-															value: target.qty,
-															onInput: (value) =>
-																PlannerMessage.UpdatedTargetQty({
-																	item: target.item,
-																	value,
-																}),
-														}),
-														h.button
-															.attrs({
-																type: 'button',
-																'aria-label': `Remove ${nameOf(target.item)}`,
-															})
-															.on(
-																'click',
-																PlannerMessage.ClickedRemoveTarget({
-																	item: target.item,
-																})
-															)
+														h.span
 															.class(
-																'grid size-8 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
+																'craft-target-count shrink-0 px-2 text-sm text-muted-foreground tabular-nums'
 															)
-															.children('✕')
+															.children(`×${formatQty(target.qty)}`),
+														h.div
+															.class(
+																'craft-target-actions flex shrink-0 items-center gap-2'
+															)
+															.children(
+																ShowButton(target.item),
+																QtyInput(h, {
+																	label: `${nameOf(target.item)} quantity`,
+																	value: target.qty,
+																	onInput: (value) =>
+																		PlannerMessage.UpdatedTargetQty({
+																			item: target.item,
+																			value,
+																		}),
+																}),
+																h.button
+																	.attrs({
+																		type: 'button',
+																		'aria-label': `Remove ${nameOf(target.item)}`,
+																	})
+																	.on(
+																		'click',
+																		PlannerMessage.ClickedRemoveTarget({
+																			item: target.item,
+																		})
+																	)
+																	.class(
+																		'grid size-8 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
+																	)
+																	.children('✕')
+															)
 													)
 											)
 										)
