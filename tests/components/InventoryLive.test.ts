@@ -239,7 +239,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						})),
 					}
 					yield* TestClock.adjust('2 seconds')
-					yield* p.expect(Locator.text('Live inventory connected')).toExist()
+					yield* p.expect(Locator.text('Live sync connected')).toExist()
 					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(1)
 					if (mode === 'room') {
 						expect(registry.get(roomState(game.id)).hosting).toBe(true)
@@ -1001,7 +1001,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* TestClock.adjust('59 seconds')
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(9)
 				yield* TestClock.adjust('1 second')
-				yield* p.expect(Locator.text('Live inventory connected')).toExist()
+				yield* p.expect(Locator.text('Live sync connected')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(10)
 				yield* TestClock.adjust('59 seconds')
 				current = {
@@ -1029,9 +1029,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* TestClock.adjust('1 second')
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(12)
 				yield* TestClock.adjust('10 seconds')
-				yield* p
-					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
-					.toExist()
+				yield* p.expect(Locator.text('Live sync paused')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(12)
 			})
 	)
@@ -1113,9 +1111,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p.click(button('Close inventory'))
 				status = 503
 				yield* TestClock.adjust('2 seconds')
-				yield* p
-					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
-					.toExist()
+				yield* p.expect(Locator.text('Live sync paused')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(7)
 				status = 200
 				current = {
@@ -1129,7 +1125,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					),
 				}
 				yield* TestClock.adjust('2 seconds')
-				yield* p.expect(Locator.text('Live inventory connected')).toExist()
+				yield* p.expect(Locator.text('Live sync connected')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
 					Ore: 3,
 					'progress:flame:3': 1,
@@ -1247,9 +1243,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					containers: current.containers.filter((c) => c.id !== 'chest'),
 				}
 				yield* TestClock.adjust('2 seconds')
-				yield* p
-					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
-					.toExist()
+				yield* p.expect(Locator.text('Live sync paused')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(5)
 				yield* p.click(button('Inventory (2)'))
 				yield* p.change(backpack, { checked: false })
@@ -1265,12 +1259,10 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					live: { session: 'world-a:load-1', sequence: 4 },
 				}
 				yield* TestClock.adjust('2 seconds')
-				yield* p.expect(Locator.text('Live inventory connected')).toExist()
+				yield* p.expect(Locator.text('Live sync connected')).toExist()
 				malformed = true
 				yield* TestClock.adjust('2 seconds')
-				yield* p
-					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
-					.toExist()
+				yield* p.expect(Locator.text('Live sync paused')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(5)
 				malformed = false
 				current = {
@@ -1280,7 +1272,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					containers: good.containers.map((c) => ({ ...c, items: [] })),
 				}
 				yield* TestClock.adjust('2 seconds')
-				yield* p.expect(Locator.text('Live inventory connected')).toExist()
+				yield* p.expect(Locator.text('Live sync connected')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
 					'progress:flame:3': 1,
 				})
@@ -1290,9 +1282,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					live: { session: 'world-b:load-1', sequence: 1 },
 				}
 				yield* TestClock.adjust('2 seconds')
-				yield* p
-					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
-					.toExist()
+				yield* p.expect(Locator.text('Live sync paused')).toExist()
 				yield* p.click(button('Inventory (1)'))
 				yield* p.expect(Locator.text('The game session changed.')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
@@ -1460,9 +1450,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p.click(button('Close inventory'))
 				yield* p.expect(button('Undo')).toBeAbsent()
 				yield* TestClock.adjust('12 seconds')
-				yield* p
-					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
-					.toExist()
+				yield* p.expect(Locator.text('Live sync paused')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Wood).toBe(
 					109
 				)
@@ -1477,13 +1465,11 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					})),
 				}
 				yield* TestClock.adjust('2 seconds')
-				yield* p.expect(Locator.text('Live inventory connected')).toExist()
+				yield* p.expect(Locator.text('Live sync connected')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Wood).toBe(3)
 				denied = true
 				yield* TestClock.adjust('2 seconds')
-				yield* p
-					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
-					.toExist()
+				yield* p.expect(Locator.text('Live sync paused')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Wood).toBe(3)
 				denied = false
 				const result = yield* Deferred.make<File>()

@@ -514,6 +514,26 @@ const InventoryContent = Html.component({
 		const sync = shared ?? model.sync
 		const stations = sync.stations
 		const paused = sync.paused || disconnected
+		const syncBadge = h.span
+			.attr('role', 'status')
+			.class(
+				'inline-flex w-fit shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium',
+				paused
+					? 'border-ember/30 bg-ember/10 text-ember'
+					: sync.updatedAt
+						? 'border-moss/30 bg-moss/10 text-moss'
+						: 'border-base-item/30 bg-base-item/10 text-base-item'
+			)
+			.children(
+				h.span
+					.attr('aria-hidden', 'true')
+					.class('size-1.5 rounded-full bg-current'),
+				paused
+					? 'Live sync paused'
+					: sync.updatedAt
+						? 'Live sync connected'
+						: 'Live sync waiting'
+			)
 		const running = stations.filter(
 			(station) => station.state === 'running'
 		).length
@@ -581,7 +601,7 @@ const InventoryContent = Html.component({
 				Settled: () => undefined,
 			},
 			view: (dialog) =>
-				h.div.children(
+				h.div.class('flex flex-wrap items-center gap-x-3 gap-y-1').children(
 					dialog
 						.trigger(h.button)
 						.attrs({ type: 'button' })
@@ -589,16 +609,7 @@ const InventoryContent = Html.component({
 							'min-h-11 cursor-pointer rounded-md px-2 text-sm text-ember hover:bg-hover focus-visible:outline-2 focus-visible:outline-ember'
 						)
 						.children(`Inventory (${formatQty(count)})`),
-					(model.live || shared) &&
-						!h.props.open &&
-						h.p
-							.attr('role', 'status')
-							.class('max-w-48 text-xs text-muted-foreground')
-							.children(
-								paused
-									? 'Live sync paused. Open Inventory for details.'
-									: 'Live inventory connected'
-							),
+					(model.live || shared) && !h.props.open && syncBadge,
 					(model.live || shared) &&
 						!h.props.open &&
 						sync.updatedAt &&
@@ -672,6 +683,7 @@ const InventoryContent = Html.component({
 													'flex shrink-0 flex-col gap-2 border-b border-border px-5 py-3'
 												)
 												.children(
+													syncBadge,
 													h.p
 														.attr('role', 'status')
 														.class(
