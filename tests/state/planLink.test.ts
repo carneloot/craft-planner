@@ -1,9 +1,8 @@
+import { PlanCode } from '#state/planLink'
+import type { SavedPlan } from '#state/SavedPlans'
 import { Option, Schema } from 'effect'
 import { deflateSync, strToU8 } from 'fflate'
 import { describe, expect, it } from 'vitest'
-
-import { PlanCode } from './planLink.ts'
-import type { SavedPlan } from './SavedPlans.ts'
 
 const encode = Schema.encodeSync(PlanCode)
 const decode = Schema.decodeUnknownOption(PlanCode)

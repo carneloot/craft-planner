@@ -1,9 +1,8 @@
+import type { PlanNode } from '#domain/plan'
+import { Recipe } from '#domain/Recipe'
+import { stepDuration } from '#domain/time'
 import { Duration, Schema } from 'effect'
 import { describe, expect, it } from 'vitest'
-
-import type { PlanNode } from './plan.ts'
-import { Recipe } from './Recipe.ts'
-import { stepDuration } from './time.ts'
 
 const step = (crafts: number, time?: Duration.Duration): PlanNode => ({
 	item: 'Bars',

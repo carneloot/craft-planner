@@ -17,5 +17,5 @@
 		"erasableSyntaxOnly": true,
 		"noFallthroughCasesInSwitch": true
 	},
-	"include": ["src", "scripts", "vite.config.ts", "alchemy.run.ts"]
+	"include": ["src", "tests", "scripts", "vite.config.ts", "alchemy.run.ts"]
 }

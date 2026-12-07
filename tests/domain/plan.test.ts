@@ -1,7 +1,6 @@
+import { indexRecipes, planCrafting, type PlanOptions } from '#domain/plan'
+import type { Recipe } from '#domain/Recipe'
 import { describe, expect, it } from 'vitest'
-
-import { indexRecipes, planCrafting, type PlanOptions } from './plan.ts'
-import type { Recipe } from './Recipe.ts'
 
 const recipe = (
 	id: string,

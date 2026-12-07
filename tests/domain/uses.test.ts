@@ -1,7 +1,6 @@
+import type { Recipe } from '#domain/Recipe'
+import { indexUses, usesOf } from '#domain/uses'
 import { describe, expect, it } from 'vitest'
-
-import type { Recipe } from './Recipe.ts'
-import { indexUses, usesOf } from './uses.ts'
 
 const recipe = (id: string, output: string, inputs: string[]): Recipe => ({
 	id,
