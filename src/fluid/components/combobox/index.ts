@@ -4,6 +4,7 @@ import { weightClass } from '../icons/classes';
 import { Component, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Combobox as KitCombobox } from 'effect/ui/kit';
+import { ComboboxChangeReason } from 'effect/ui/kit/Combobox';
 import { Schema } from 'effect';
 import { Icon } from '../icons';
 import { createCandidate } from '../options';
@@ -53,8 +54,8 @@ export type FluidComboboxProps = typeof FluidComboboxProps.Type;
 
 const FluidComboboxMessage = UiSchema.TaggedEnum({
   RequestedOpenCombobox: {},
-  RequestedCloseCombobox: {},
-  RequestedComboboxText: { inputValue: Schema.String },
+  RequestedCloseCombobox: { reason: ComboboxChangeReason },
+  RequestedComboboxText: { inputValue: Schema.String, reason: ComboboxChangeReason },
   PickedCombobox: {
     value: Schema.NullOr(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
   },
@@ -67,9 +68,9 @@ export const FluidComboboxEvents = UiSchema.TaggedEnum({
   /** The "Create" row asked for its query. */
   Created: { query: Schema.String },
   /** The user typed into the input. */
-  Typed: { text: Schema.String },
+  Typed: { text: Schema.String, reason: ComboboxChangeReason },
   /** The list opened or closed, by any cause. */
-  OpenChanged: { open: Schema.Boolean },
+  OpenChanged: { open: Schema.Boolean, reason: Schema.optional(ComboboxChangeReason) },
 });
 
 const candidate = (items: readonly ComboboxItem[], query: string) =>
@@ -128,17 +129,17 @@ export const FluidCombobox = Html.component({
     FluidComboboxMessage.match(message, {
       RequestedOpenCombobox: () =>
         $.evolve({ open: true, held: false }).emit(FluidComboboxEvents.OpenChanged({ open: true })),
-      RequestedCloseCombobox: () =>
+      RequestedCloseCombobox: ({ reason }) =>
         $.model.held
           ? $.evolve({ held: false })
           : $.evolve({ open: false, text: '', editing: false }).emit(
-              FluidComboboxEvents.OpenChanged({ open: false }),
+              FluidComboboxEvents.OpenChanged({ open: false, reason }),
             ),
-      RequestedComboboxText: ({ inputValue }) =>
+      RequestedComboboxText: ({ inputValue, reason }) =>
         $.model.held && inputValue === ''
           ? $.model
           : $.evolve({ text: inputValue, editing: true, held: false }).emit(
-              FluidComboboxEvents.Typed({ text: inputValue }),
+              FluidComboboxEvents.Typed({ text: inputValue, reason }),
             ),
       PickedCombobox: ({ value }) => {
         const props = selectionProps($.props, $.model.selection);
@@ -200,9 +201,9 @@ export const FluidCombobox = Html.component({
       },
       onEmit: {
         RequestedOpen: () => FluidComboboxMessage.RequestedOpenCombobox(),
-        RequestedClose: () => FluidComboboxMessage.RequestedCloseCombobox(),
-        RequestedInputValue: ({ inputValue }) =>
-          FluidComboboxMessage.RequestedComboboxText({ inputValue }),
+        RequestedClose: ({ reason }) => FluidComboboxMessage.RequestedCloseCombobox({ reason }),
+        RequestedInputValue: ({ inputValue, reason }) =>
+          FluidComboboxMessage.RequestedComboboxText({ inputValue, reason }),
         Picked: ({ value }) => FluidComboboxMessage.PickedCombobox({ value }),
         Highlighted: () => undefined,
         Settled: () => undefined,
@@ -228,9 +229,9 @@ export interface ComboboxOptions<Msg> {
   readonly onChange?: (values: readonly string[]) => Msg;
   readonly onCreate?: (query: string) => Msg | undefined;
   /** Hears each edit of the input's text. */
-  readonly onType?: (text: string) => Msg | undefined;
+  readonly onType?: (text: string, reason: ComboboxChangeReason) => Msg | undefined;
   /** Hears the list open and close. */
-  readonly onOpenChange?: (open: boolean) => Msg | undefined;
+  readonly onOpenChange?: (open: boolean, reason?: ComboboxChangeReason) => Msg | undefined;
   readonly icon?: View.Content<Msg>;
   readonly icons?: string;
   readonly itemIcon?: (item: ComboboxItem) => View.Content<Msg> | undefined;
@@ -500,8 +501,8 @@ export function Combobox<Msg>(h: Html.H<Msg>, options: ComboboxOptions<Msg>) {
       Picked: ({ value }) => options.onPick?.(value),
       Changed: ({ values }) => options.onChange?.(values),
       Created: ({ query }) => options.onCreate?.(query),
-      Typed: ({ text }) => options.onType?.(text),
-      OpenChanged: ({ open }) => options.onOpenChange?.(open),
+      Typed: ({ text, reason }) => options.onType?.(text, reason),
+      OpenChanged: ({ open, reason }) => options.onOpenChange?.(open, reason),
     },
     view: (combobox) => layout(h, combobox, options),
   });

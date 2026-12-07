@@ -68,6 +68,7 @@ const ItemPickerMessage = UiSchema.TaggedEnum({
 	Typed: { text: Schema.String },
 	Opened: {},
 	Closed: {},
+	Cancelled: {},
 	UpdatedQty: { value: Schema.String },
 	Picked: { item: Schema.String },
 	Selected: { items: Schema.Array(Schema.String) },
@@ -109,7 +110,11 @@ export const ItemPicker = Html.component({
 		ItemPickerMessage.match(message, {
 			Typed: ({ text }) => $.evolve({ query: text }),
 			Opened: () => $.evolve({ open: true }),
-			Closed: () => $.set({ ...empty, qty: $.model.qty }),
+			Closed: () =>
+				$.props.scope === 'craftable'
+					? $.evolve({ open: false })
+					: $.set({ ...empty, qty: $.model.qty }),
+			Cancelled: () => $.set({ ...empty, qty: $.model.qty }),
 			UpdatedQty: ({ value }) => $.evolve({ qty: Number(value) || 1 }),
 			Selected: ({ items }) => $.evolve({ selected: items }),
 			Added: () =>
@@ -153,9 +158,16 @@ export const ItemPicker = Html.component({
 						items: [...new Set([...matches, ...model.selected])].map(entry),
 						filteredItems: matches.map(entry),
 					},
-					onType: (text) => ItemPickerMessage.Typed({ text }),
-					onOpenChange: (open) =>
-						open ? ItemPickerMessage.Opened() : ItemPickerMessage.Closed(),
+					onType: (text, reason) =>
+						multiple && reason === 'input-clear'
+							? undefined
+							: ItemPickerMessage.Typed({ text }),
+					onOpenChange: (open, reason) =>
+						open
+							? ItemPickerMessage.Opened()
+							: reason === 'escape-key'
+								? ItemPickerMessage.Cancelled()
+								: ItemPickerMessage.Closed(),
 					onChange: (items) => ItemPickerMessage.Selected({ items }),
 					onPick: (item) =>
 						item ? ItemPickerMessage.Picked({ item }) : undefined,
@@ -172,7 +184,7 @@ export const ItemPicker = Html.component({
 										Button(h, {
 											children: 'Cancel',
 											variant: 'tertiary',
-											onPress: ItemPickerMessage.Closed(),
+											onPress: ItemPickerMessage.Cancelled(),
 										}),
 										Button(h, {
 											children: 'Add',

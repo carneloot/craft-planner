@@ -55,6 +55,43 @@ layer(uiLayer(emptyPlan, '/', nativeGame), { buildPerTest: true })(
 
 layer(uiLayer(), { buildPerTest: true })('ItemPicker', (it) => {
 	it.effect(
+		'retains the search and pending picks after closing and reopening',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(ItemPicker, {
+					gameId: game.id,
+					scope: 'craftable',
+					label: 'Craft item',
+				})
+				const search = HtmlLocator.role('combobox', { name: 'Craft item' })
+				yield* p.type(HtmlLocator.role('spinbutton', { name: 'Quantity' }), '3')
+				yield* p.type(search, 'bar')
+				yield* p.click(HtmlLocator.role('option', { name: 'Bars' }))
+				yield* p.type(search, 'helmet')
+				yield* p.click(HtmlLocator.role('button', { name: 'Open' }))
+				yield* p.expect(HtmlLocator.role('listbox')).toBeAbsent()
+				yield* p.expect(search).toHaveValue('helmet')
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Remove Bars' }))
+					.toExist()
+				yield* p.click(search)
+				yield* p
+					.expect(HtmlLocator.role('option', { name: 'Helmet' }))
+					.toExist()
+				yield* p.expect(Locator.text('1 selected')).toExist()
+				expect(p.root.emitted).toEqual([])
+				yield* p.click(HtmlLocator.role('button', { name: 'Add' }))
+				expect(p.root.emitted).toEqual([
+					{ _tag: 'Added', items: ['Bars'], qty: 3 },
+				])
+				yield* p.expect(search).toHaveValue('')
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Remove Bars' }))
+					.toBeAbsent()
+			})
+	)
+
+	it.effect(
 		'stages multiple matches across searches and adds them at the chosen quantity',
 		() =>
 			Effect.gen(function* () {
