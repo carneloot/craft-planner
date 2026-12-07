@@ -1,6 +1,6 @@
 import type { GameData } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
-import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
+import { localPlans, type SavedPlan } from '#state/SavedPlans'
 import { Settings, Theme } from '#state/Settings'
 import { Duration, Effect, Layer } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
@@ -91,7 +91,7 @@ export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/') =>
 		),
 		AtomRegistry.layerOptions({
 			initialValues: [
-				[SavedPlans.family(game.id), saved],
+				[localPlans(game.id), saved],
 				[Settings.family(game.id), { productionSpeed: 100 }],
 				[Theme.atom, 'dark'],
 			],

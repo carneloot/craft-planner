@@ -2,6 +2,7 @@ import type { Plan, PlanNode, RecipeIndex } from '#domain/plan'
 import type { GameData, Recipe } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
+import { Rooms } from '#state/Rooms'
 import { NodePosition, type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { Graph, layout } from '@dagrejs/dagre'
@@ -427,6 +428,7 @@ export const PlanGraph = Html.component({
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
 		settings: { provider: Settings, select: (_model, props) => props.gameId },
+		room: { provider: Rooms, select: (_model, props) => props.gameId },
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
@@ -969,7 +971,8 @@ export const PlanGraph = Html.component({
 						h.reads.saved,
 						h.reads.settings.productionSpeed,
 						h.props.gameId,
-						kindOf
+						kindOf,
+						h.reads.room.id !== null && h.reads.room.status !== 'connected'
 					)
 			)
 		return h.div
@@ -1045,7 +1048,8 @@ function NodePanel<M extends PlanGraphMessage>(
 	saved: SavedPlan,
 	speed: number,
 	gameId: string,
-	kindOf: (item: string) => ItemKind
+	kindOf: (item: string) => ItemKind,
+	inventoryReadOnly: boolean
 ) {
 	const owned = saved.inventory[node.item] ?? 0
 	const duration = stepDuration(node, speed)
@@ -1105,6 +1109,7 @@ function NodePanel<M extends PlanGraphMessage>(
 					QtyInput(h, {
 						label: `${node.item} owned`,
 						value: owned,
+						readOnly: inventoryReadOnly,
 						onInput: (value) =>
 							message(
 								PlanGraphMessage.UpdatedOwned({ item: node.item, value })

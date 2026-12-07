@@ -74,7 +74,9 @@ export const SavedPlans = UiAtom.family(
 					]
 						.filter(
 							(item) =>
-								(room.inventory[item] ?? 0) !== (next.inventory[item] ?? 0)
+								(room.inventory[item] ?? 0) !== (next.inventory[item] ?? 0) ||
+								(!Object.hasOwn(room.inventory, item) &&
+									Object.hasOwn(next.inventory, item))
 						)
 						.map((item) => [item, next.inventory[item] ?? 0])
 				)

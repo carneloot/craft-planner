@@ -4,6 +4,7 @@ import type { Recipe } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
 import { isEmptyPlan } from '#state/planLink'
+import { Rooms } from '#state/Rooms'
 import { NodePosition, type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { Duration, Effect, Schema } from 'effect'
@@ -108,6 +109,7 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	},
 	ClickedUndo: {},
 	ClickedShow: { item: Schema.String },
+	ChangedRoomInventory: {},
 })
 
 /** A recorded craft, kept so Undo can reverse exactly what it changed. */
@@ -144,6 +146,7 @@ type SavedPlanMessage = Exclude<
 			| 'RecordedCraft'
 			| 'ClickedUndo'
 			| 'ClickedShow'
+			| 'ChangedRoomInventory'
 	}
 >
 
@@ -243,6 +246,11 @@ export const Planner = Html.component({
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
 		settings: { provider: Settings, select: (_model, props) => props.gameId },
+		room: {
+			provider: Rooms,
+			select: (_model, props) => props.gameId,
+			onChange: () => PlannerMessage.ChangedRoomInventory(),
+		},
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
@@ -259,6 +267,8 @@ export const Planner = Html.component({
 	}),
 	update: ($, message) => {
 		switch (message._tag) {
+			case 'ChangedRoomInventory':
+				return $.evolve({ recorded: [] })
 			case 'ClickedCopyLink':
 				// Built from the plan, not read off the address bar, which the
 				// router may not have rewritten yet after the last edit.
@@ -312,10 +322,17 @@ export const Planner = Html.component({
 			case 'ReplacedInventory':
 				return $.evolve({ recorded: [], open: null })
 			case 'RecordedCraft': {
+				if (
+					$.reads.room.id &&
+					($.reads.room.status !== 'connected' || $.reads.room.pending)
+				)
+					return $.model
 				const { item, qty, change } = message
 				return $.evolve({
 					open: null,
-					recorded: [...$.model.recorded, { item, qty, change }],
+					recorded: $.reads.room.id
+						? []
+						: [...$.model.recorded, { item, qty, change }],
 				}).run(
 					SavedPlans.set($.props.gameId, {
 						...$.reads.saved,
@@ -324,6 +341,7 @@ export const Planner = Html.component({
 				)
 			}
 			case 'ClickedUndo': {
+				if ($.reads.room.id) return $.model
 				const last = $.model.recorded.at(-1)
 				if (!last) return $.model
 				return $.evolve({ recorded: $.model.recorded.slice(0, -1) }).run(
@@ -363,6 +381,8 @@ export const Planner = Html.component({
 					.children(`Could not load the ${h.props.gameId} recipes.`),
 			onSuccess: ({ value: game }) => {
 				const saved = h.reads.saved
+				const inventoryReadOnly =
+					h.reads.room.id !== null && h.reads.room.status !== 'connected'
 				const index = indexFor(game)
 				const plan = planFor(index, saved)
 				const kindOf = kindsFor(index, plan, saved.targets)
@@ -527,6 +547,7 @@ export const Planner = Html.component({
 												QtyInput(h, {
 													label: `${stack.item} owned`,
 													value: saved.inventory[stack.item] ?? 0,
+													readOnly: inventoryReadOnly,
 													onInput: (value) =>
 														PlannerMessage.UpdatedOwned({
 															item: stack.item,
@@ -562,6 +583,7 @@ export const Planner = Html.component({
 									})
 								),
 								!isEmptyPlan(saved) &&
+									!h.reads.room.id &&
 									Button(
 										h,
 										model.copy === 'copied'
@@ -661,7 +683,8 @@ export const Planner = Html.component({
 											index,
 											saved,
 											h.reads.settings.productionSpeed,
-											model.open
+											model.open,
+											inventoryReadOnly
 										),
 						model.tab !== 'uses' && UndoBar(h, model.recorded, kindOf)
 					)
@@ -680,7 +703,8 @@ function StepItems<M extends PlannerMessage>(
 	index: RecipeIndex,
 	saved: SavedPlan,
 	speed: number,
-	open: typeof OpenStep.Type | null
+	open: typeof OpenStep.Type | null,
+	inventoryReadOnly: boolean
 ) {
 	const message = (value: PlannerMessage) => value as M
 	return h.ol
@@ -822,6 +846,7 @@ function StepItems<M extends PlannerMessage>(
 											QtyInput(h, {
 												label: `${step.item} owned`,
 												value: owned,
+												readOnly: inventoryReadOnly,
 												onInput: (value) =>
 													message(
 														PlannerMessage.UpdatedOwned({

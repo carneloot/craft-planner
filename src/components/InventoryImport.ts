@@ -4,6 +4,7 @@ import {
 	replaceInventory,
 } from '#domain/inventory'
 import { GetGame } from '#queries/GetGame'
+import { Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
 import { DateTime, Effect, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -87,6 +88,7 @@ export const InventoryImport = Html.component({
 	events: InventoryImportEvents,
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
+		room: { provider: Rooms, select: (_model, props) => props.gameId },
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
@@ -169,6 +171,7 @@ export const InventoryImport = Html.component({
 					.emit(InventoryImportEvents.Cancelled())
 			case 'Applied': {
 				if (
+					($.reads.room.id !== null && $.reads.room.status !== 'connected') ||
 					$.model.stage !== 'review' ||
 					!$.model.snapshot ||
 					!AsyncResult.isSuccess($.queries.game) ||
@@ -217,6 +220,7 @@ export const InventoryImport = Html.component({
 				: null
 		const matched = preview ? Object.keys(preview.inventory).length : 0
 		const canReplace =
+			(h.reads.room.id === null || h.reads.room.status === 'connected') &&
 			!!preview &&
 			model.selected.length > 0 &&
 			!(preview.unknown.length > 0 && matched === 0)
@@ -281,7 +285,9 @@ export const InventoryImport = Html.component({
 					h.p
 						.class('text-sm text-muted-foreground')
 						.children(
-							'Export your backpack and nearby chests with the host-only mod. Files stay in this browser.'
+							h.reads.room.id !== null
+								? 'Export your backpack and nearby chests with the host-only mod. Files stay in this browser; replacing inventory shares the counts with everyone in this room.'
+								: 'Export your backpack and nearby chests with the host-only mod. Files stay in this browser.'
 						),
 					h.a
 						.attrs({

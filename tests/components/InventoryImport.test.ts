@@ -1,3 +1,4 @@
+import { emptyRoom, roomState } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
 import { expect, it, layer } from '@effect/vitest'
 import { Effect } from 'effect'
@@ -106,6 +107,39 @@ it('resolves exact internal names without guessing, and lets manual matches over
 })
 
 layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
+	it.effect(
+		'keeps a prepared import unapplied while its room is disconnected',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				registry.set(roomState(game.id), {
+					...emptyRoom,
+					id: 'a'.repeat(32),
+					status: 'connected',
+					inventory: saved.inventory,
+				})
+				const p = yield* HtmlPlay.make(InventoryImport, { gameId: game.id })
+				yield* p.change(input, { files: [file(snapshot)] })
+				yield* p.click(HtmlLocator.role('button', { name: 'Match items' }))
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Review replacement' })
+				)
+				const replace = HtmlLocator.role('button', {
+					name: /^Replace inventory/,
+				})
+				yield* p.expect(replace).toBeDisabled(false)
+				registry.set(roomState(game.id), {
+					...registry.get(roomState(game.id)),
+					status: 'disconnected',
+				})
+				yield* p.expect(replace).toBeDisabled()
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual(
+					saved.inventory
+				)
+				expect(p.root.emitted).toEqual([])
+			})
+	)
+
 	it.effect(
 		'previews selected containers, maps names, replaces counts, and never adds on reimport',
 		() =>

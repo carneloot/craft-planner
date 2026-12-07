@@ -1,5 +1,6 @@
 import { replaceInventory } from '#domain/inventory'
 import { GetGame } from '#queries/GetGame'
+import { Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -48,6 +49,7 @@ export const Inventory = Html.component({
 	events: UiSchema.TaggedEnum({ Opened: {}, Closed: {}, Replaced: {} }),
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
+		room: { provider: Rooms, select: (_model, props) => props.gameId },
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
@@ -62,6 +64,18 @@ export const Inventory = Html.component({
 		notice: '',
 	}),
 	update: ($, message) => {
+		if (
+			$.reads.room.id !== null &&
+			$.reads.room.status !== 'connected' &&
+			[
+				'PickedItem',
+				'UpdatedOwned',
+				'StartedImport',
+				'RequestedClear',
+				'ConfirmedClear',
+			].includes(message._tag)
+		)
+			return $.model
 		switch (message._tag) {
 			case 'Opened':
 				return $.evolve({
@@ -143,9 +157,14 @@ export const Inventory = Html.component({
 	},
 	view: (h, model) => {
 		const saved = h.reads.saved
+		const readOnly =
+			h.reads.room.id !== null && h.reads.room.status !== 'connected'
+		const retained = replaceInventory(saved.inventory, {}, h.props.gameId)
 		const canClear =
-			Object.keys(saved.inventory).length >
-			Object.keys(replaceInventory(saved.inventory, {}, h.props.gameId)).length
+			!readOnly &&
+			Object.entries(saved.inventory).some(
+				([item, qty]) => qty > 0 && !Object.hasOwn(retained, item)
+			)
 		const planItems = new Set(
 			AsyncResult.isSuccess(h.queries.game)
 				? planFor(indexFor(h.queries.game.value), saved).nodes.map(
@@ -218,7 +237,11 @@ export const Inventory = Html.component({
 															h.p.class('mt-1 text-sm text-muted-foreground')
 														)
 														.children(
-															'Your stock for this game. Quantity edits save immediately.'
+															readOnly
+																? 'Room disconnected. Reconnect before editing shared inventory.'
+																: h.reads.room.id !== null
+																	? 'Shared stock for this room. Quantity edits update everyone.'
+																	: 'Your stock for this game. Quantity edits save immediately.'
 														)
 												),
 												dialog
@@ -324,6 +347,7 @@ export const Inventory = Html.component({
 																			FluidButton(h, {
 																				children: 'Import inventory',
 																				variant: 'tertiary',
+																				disabled: readOnly,
 																				onPress:
 																					InventoryMessage.StartedImport(),
 																			})
@@ -360,6 +384,7 @@ export const Inventory = Html.component({
 																					children: 'Clear all items',
 																					variant: 'destructive',
 																					className: 'min-h-11',
+																					disabled: readOnly,
 																					onPress:
 																						InventoryMessage.ConfirmedClear(),
 																				})
@@ -423,6 +448,7 @@ export const Inventory = Html.component({
 																					QtyInput(h, {
 																						label: `${item} inventory`,
 																						value: saved.inventory[item] ?? 0,
+																						readOnly,
 																						onInput: (value) =>
 																							InventoryMessage.UpdatedOwned({
 																								item,
@@ -473,19 +499,20 @@ export const Inventory = Html.component({
 																			})
 																		)
 																),
-															ItemPicker(h, {
-																key: 'add-inventory',
-																props: {
-																	gameId: h.props.gameId,
-																	scope: 'all',
-																	label: 'Add an inventory item',
-																},
-																onEmit: {
-																	Added: () => undefined,
-																	Picked: ({ item }) =>
-																		InventoryMessage.PickedItem({ item }),
-																},
-															})
+															!readOnly &&
+																ItemPicker(h, {
+																	key: 'add-inventory',
+																	props: {
+																		gameId: h.props.gameId,
+																		scope: 'all',
+																		label: 'Add an inventory item',
+																	},
+																	onEmit: {
+																		Added: () => undefined,
+																		Picked: ({ item }) =>
+																			InventoryMessage.PickedItem({ item }),
+																	},
+																})
 														)
 												)
 									)

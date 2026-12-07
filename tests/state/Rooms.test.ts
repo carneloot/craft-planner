@@ -227,6 +227,15 @@ it.effect(
 				...solo,
 				targets: [{ item: 'Helmet', qty: 8 }],
 			})
+			registry.set(SavedPlans.family(gameId), {
+				...registry.get(SavedPlans.family(gameId)),
+				inventory: { Ore: 2, Wood: 21, Ash: 0 },
+			})
+			expect(registry.get(SavedPlans.family(gameId)).inventory).toEqual({
+				Ore: 2,
+				Wood: 21,
+				Ash: 0,
+			})
 			expect(registry.get(SavedPlans.family('other-game')).inventory).toEqual({
 				Ore: 99,
 			})
@@ -241,6 +250,7 @@ it.effect(
 			expect(registry.get(SavedPlans.family(gameId)).inventory).toEqual({
 				Ore: 2,
 				Wood: 21,
+				Ash: 0,
 			})
 			registry.set(roomState(gameId), idle)
 			expect(registry.get(SavedPlans.family(gameId))).toEqual({

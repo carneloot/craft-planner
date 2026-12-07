@@ -221,7 +221,7 @@ layer(
 	{ buildPerTest: true }
 )('App empty plan', (it) => {
 	it.effect(
-		'clears the query and overrides only after removing the last target',
+		'clears the query and overrides but preserves stock after removing the last target',
 		() =>
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
