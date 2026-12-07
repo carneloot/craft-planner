@@ -43,6 +43,17 @@ describe('PlanCode', () => {
 		})
 	})
 
+	it('preserves completion quantities in links and accepts older plans', () => {
+		const completed = { ...plan, inventory: { Coal: 15, 'Copper Bars': 25 } }
+		expect(Option.getOrThrow(decode(encode(completed)))).toEqual({
+			...completed,
+		})
+		const bytes = deflateSync(strToU8(JSON.stringify(plan)))
+		const oldCode =
+			'1' + Schema.encodeSync(Schema.Uint8ArrayFromBase64Url)(bytes)
+		expect(Option.getOrThrow(decode(oldCode))).toEqual(plan)
+	})
+
 	it('rejects links it cannot read', () => {
 		const code = encode(plan)
 		expect(Option.isNone(decode('2' + code.slice(1)))).toBe(true)

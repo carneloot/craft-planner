@@ -24,3 +24,9 @@ body {
 	line-height: var(--lh-body);
 	font-variant-numeric: tabular-nums;
 }
+
+.plan-item-done {
+	background: color-mix(in oklch, var(--moss) 12%, var(--surface-3));
+	border-color: color-mix(in oklch, var(--moss) 55%, var(--border));
+	color: var(--moss);
+}

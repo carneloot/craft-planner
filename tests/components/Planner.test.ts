@@ -61,6 +61,153 @@ layer(uiLayer(), { buildPerTest: true })('Planner targets', (it) => {
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 	it.effect(
+		'keeps fully owned materials and crafts editable in the left list',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				const sidebar = Locator.tag('aside')
+				const ore = HtmlLocator.role('spinbutton', { name: 'Ore owned' }).pipe(
+					Locator.inside(sidebar)
+				)
+				const oreRow = Locator.make('Ore inventory row', (root) =>
+					Locator.tag('li')
+						.pipe(Locator.inside(sidebar))
+						.all(root)
+						.filter(
+							(node) =>
+								HtmlLocator.role('spinbutton', { name: 'Ore owned' }).all(node)
+									.length > 0
+						)
+				)
+				for (const [owned, missing] of [
+					['2', '4'],
+					['6', '0'],
+					['9', '0'],
+					['1', '5'],
+				] as const) {
+					yield* p.type(ore, owned)
+					yield* p.expect(ore).toHaveValue(owned)
+					yield* p
+						.expect(
+							HtmlLocator.role('button', { name: 'Mark Ore as done' }).pipe(
+								Locator.inside(sidebar)
+							)
+						)
+						.toHaveAttribute(
+							'aria-pressed',
+							Number(owned) >= 6 ? 'true' : 'false'
+						)
+					yield* p
+						.expect(
+							Locator.attr('title', `${missing} left to gather`).pipe(
+								Locator.inside(oreRow)
+							)
+						)
+						.toHaveText(missing)
+				}
+				yield* p.keydown(
+					HtmlLocator.role('button', { name: /^Bars, 8 needed/ }),
+					'Enter'
+				)
+				yield* p.type(
+					HtmlLocator.role('spinbutton', { name: 'Bars owned' }),
+					'8'
+				)
+				const bars = HtmlLocator.role('spinbutton', {
+					name: 'Bars owned',
+				}).pipe(Locator.inside(sidebar))
+				yield* p.expect(bars).toHaveValue('8')
+				yield* p.expect(ore).toHaveValue('1')
+				yield* p
+					.expect(
+						Locator.attr('title', '0 left to gather').pipe(
+							Locator.inside(oreRow)
+						)
+					)
+					.toHaveText('0')
+				yield* p.type(bars, '')
+				yield* p.expect(bars).toHaveValue('')
+				yield* p.type(bars, '3')
+				yield* p.expect(bars).toHaveValue('3')
+				yield* p
+					.expect(
+						Locator.attr('title', '2 left to gather').pipe(
+							Locator.inside(oreRow)
+						)
+					)
+					.toHaveText('2')
+			})
+	)
+
+	it.effect(
+		'links completion to inventory and keeps completed crafts visible across views',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				const bars = HtmlLocator.role('button', { name: /^Bars, 8 needed/ })
+				const toggle = HtmlLocator.role('button', {
+					name: 'Mark Bars as done',
+				})
+				yield* p.click(HtmlLocator.role('button', { name: 'Mark Ore as done' }))
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+					Ore: 6,
+				})
+				yield* p.keydown(bars, 'Enter')
+				yield* p.click(toggle.pipe(Locator.inside(HtmlLocator.role('dialog'))))
+				yield* p
+					.expect(toggle.pipe(Locator.inside(HtmlLocator.role('dialog'))))
+					.toHaveAttribute('aria-pressed', 'true')
+				yield* p
+					.expect(bars)
+					.toHaveAccessibleName('Bars, 8 needed. Done. Covered by inventory')
+				expect(registry.get(SavedPlans.family(game.id))).toEqual({
+					...helmetPlan,
+					inventory: { Ore: 6, Bars: 8 },
+				})
+				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+				yield* p
+					.expect(Locator.tag('ol'))
+					.toHaveText(/Bars: covered by inventory/)
+				const toggleBars = toggle.pipe(Locator.inside(Locator.tag('ol')))
+				const owned = HtmlLocator.role('spinbutton', {
+					name: 'Bars owned',
+				}).pipe(Locator.inside(Locator.tag('ol')))
+				for (const [qty, checked] of [
+					['9', 'true'],
+					['8', 'true'],
+					['7', 'false'],
+				] as const) {
+					yield* p.type(owned, qty)
+					yield* p.expect(owned).toHaveValue(qty)
+					yield* p.expect(toggleBars).toHaveAttribute('aria-pressed', checked)
+				}
+				yield* p.click(toggleBars)
+				yield* p.expect(owned).toHaveValue('8')
+				yield* p.expect(toggleBars).toHaveAttribute('aria-pressed', 'true')
+				yield* p.type(
+					HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }),
+					'3'
+				)
+				yield* p.expect(toggleBars).toHaveAttribute('aria-pressed', 'false')
+				yield* p.click(toggleBars)
+				yield* p.expect(owned).toHaveValue('12')
+				yield* p.click(toggleBars)
+				yield* p.expect(toggleBars).toHaveAttribute('aria-pressed', 'false')
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+					Ore: 6,
+					Bars: 0,
+				})
+				yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+				yield* p
+					.expect(HtmlLocator.role('button', { name: /^Bars, 12 needed/ }))
+					.toHaveAccessibleName('Bars, 12 needed. Craft 3× · Smelter')
+				yield* p.click(HtmlLocator.role('button', { name: 'Remove Helmet' }))
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(emptyPlan)
+			})
+	)
+
+	it.effect(
 		'shows the rounded total on graph and steps and updates it with the plan',
 		() =>
 			Effect.gen(function* () {

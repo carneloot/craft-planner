@@ -36,6 +36,36 @@ export function Button<M>(
 	return FluidButton(h, { children: label, onPress, variant, size: 'compact' })
 }
 
+/** An owned item is done once inventory covers its demand. */
+export const isDone = (owned: number, needed: number) =>
+	owned > 0 && owned >= needed
+
+/** Sets or clears the owned quantity required to complete an item. */
+export function DoneToggle<M>(
+	h: Html.H<M>,
+	item: string,
+	done: boolean,
+	onPress: M,
+	compact = false
+) {
+	return h.button
+		.attrs({
+			type: 'button',
+			'aria-label': `Mark ${item} as done`,
+			'aria-pressed': done ? 'true' : 'false',
+			title: done ? 'Mark as not done' : 'Mark as done',
+		})
+		.on('click', onPress)
+		.class(
+			'flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium hover:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember',
+			done ? 'text-moss' : 'text-muted-foreground'
+		)
+		.children(
+			h.span.attr('aria-hidden', 'true').children(done ? '☑' : '☐'),
+			h.span.class(compact ? 'sr-only' : '').children('Done')
+		)
+}
+
 /** A compact Fluid number field that shows 0 as empty, so typing replaces it. */
 export function QtyInput<M>(
 	h: Html.H<M>,

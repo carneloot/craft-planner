@@ -13,7 +13,14 @@ import { Html } from 'effect/ui/html'
 import { Select } from '../fluid/components/select'
 import { indexFor, planFor } from './plans.ts'
 import { TrackViewport } from './TrackViewport.ts'
-import { Button, formatCraftTime, formatQty, QtyInput } from './ui.ts'
+import {
+	Button,
+	DoneToggle,
+	formatCraftTime,
+	formatQty,
+	isDone,
+	QtyInput,
+} from './ui.ts'
 
 const WIDTH = 220
 const HEIGHT = 64
@@ -92,6 +99,8 @@ const truncate = (text: string, max: number) =>
 	text.length > max ? `${text.slice(0, max - 1)}…` : text
 
 function subtitle(node: PlanNode) {
+	if (node.needed > 0 && node.fromInventory >= node.needed)
+		return 'Covered by inventory'
 	if (node.recipe) {
 		const where = node.recipe.stations.join(' + ') || 'By hand'
 		return `Craft ${formatQty(node.crafts)}× · ${where}`
@@ -181,6 +190,7 @@ const PlanGraphMessage = UiSchema.TaggedEnum({
 	ClickedZoomOut: {},
 	ClickedFit: {},
 	ClickedClosePanel: {},
+	ClickedToggleDone: { item: Schema.String, needed: Schema.Number },
 	UpdatedOwned: { item: Schema.String, value: Schema.String },
 	ClickedGatherInstead: { item: Schema.String },
 	ClickedCraft: { item: Schema.String },
@@ -190,6 +200,7 @@ const PlanGraphMessage = UiSchema.TaggedEnum({
 
 /** Edits made in a node's panel, for the planner to save. */
 export const PlanGraphEvents = UiSchema.TaggedEnum({
+	RequestedToggleDone: { item: Schema.String, needed: Schema.Number },
 	RequestedOwned: { item: Schema.String, value: Schema.String },
 	RequestedGatherInstead: { item: Schema.String },
 	RequestedCraft: { item: Schema.String },
@@ -358,6 +369,8 @@ export const PlanGraph = Html.component({
 					: $.model
 			},
 			ClickedClosePanel: () => $.evolve({ selected: null }),
+			ClickedToggleDone: ({ item, needed }) =>
+				$.emit(PlanGraphEvents.RequestedToggleDone({ item, needed })),
 			UpdatedOwned: ({ item, value }) =>
 				$.emit(PlanGraphEvents.RequestedOwned({ item, value })),
 			ClickedGatherInstead: ({ item }) =>
@@ -511,13 +524,19 @@ export const PlanGraph = Html.component({
 								h.g.children(
 									laid.nodes.map(({ node, x, y }) => {
 										const isSelected = node.item === model.selected
+										const done = isDone(
+											h.reads.saved.inventory[node.item] ?? 0,
+											node.needed
+										)
 										const stroke = isSelected
 											? 'var(--foreground)'
-											: targets.has(node.item)
-												? 'var(--color-ember)'
-												: node.recipe
-													? 'color-mix(in oklab, var(--foreground) 35%, transparent)'
-													: 'color-mix(in oklch, var(--color-moss) 50%, transparent)'
+											: done
+												? 'var(--color-moss)'
+												: targets.has(node.item)
+													? 'var(--color-ember)'
+													: node.recipe
+														? 'color-mix(in oklab, var(--foreground) 35%, transparent)'
+														: 'color-mix(in oklch, var(--color-moss) 50%, transparent)'
 										return (
 											h.g
 												.attrs({
@@ -525,7 +544,7 @@ export const PlanGraph = Html.component({
 													opacity: dimmed(node.item) ? '0.25' : '1',
 													role: 'button',
 													tabindex: '0',
-													'aria-label': `${node.item}, ${formatQty(node.needed)} needed. ${subtitle(node)}`,
+													'aria-label': `${node.item}, ${formatQty(node.needed)} needed. ${done ? 'Done. ' : ''}${subtitle(node)}`,
 													'aria-pressed': isSelected ? 'true' : 'false',
 												})
 												.class('cursor-pointer outline-none')
@@ -569,9 +588,11 @@ export const PlanGraph = Html.component({
 														width: String(WIDTH),
 														height: String(HEIGHT),
 														rx: '8',
-														fill: isSelected
-															? 'var(--surface-5)'
-															: 'var(--surface-3)',
+														fill: done
+															? 'color-mix(in oklch, var(--color-moss) 12%, var(--surface-3))'
+															: isSelected
+																? 'var(--surface-5)'
+																: 'var(--surface-3)',
 														stroke,
 														'stroke-width': isSelected ? '2' : '1',
 													}),
@@ -598,11 +619,17 @@ export const PlanGraph = Html.component({
 															x: '12',
 															y: '46',
 															'font-size': '11',
-															fill: node.recipe
-																? 'var(--muted-foreground)'
-																: 'var(--color-moss)',
+															fill:
+																done || !node.recipe
+																	? 'var(--color-moss)'
+																	: 'var(--muted-foreground)',
 														})
-														.children(truncate(subtitle(node), 34))
+														.children(
+															truncate(
+																`${done ? '✓ Done · ' : ''}${subtitle(node)}`,
+																34
+															)
+														)
 												)
 										)
 									})
@@ -681,6 +708,17 @@ function NodePanel<M extends PlanGraphMessage>(
 						)
 						.children('✕')
 				),
+			DoneToggle(
+				h,
+				node.item,
+				isDone(saved.inventory[node.item] ?? 0, node.needed),
+				message(
+					PlanGraphMessage.ClickedToggleDone({
+						item: node.item,
+						needed: node.needed,
+					})
+				)
+			),
 			Duration.isPositive(duration) &&
 				h.p
 					.class('text-xs text-ember')

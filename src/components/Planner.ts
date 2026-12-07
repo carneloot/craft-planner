@@ -18,8 +18,10 @@ import { PlanGraph } from './PlanGraph.ts'
 import { indexFor, planFor } from './plans.ts'
 import {
 	Button,
+	DoneToggle,
 	formatCraftTime,
 	formatQty,
+	isDone,
 	parseQty,
 	QtyInput,
 	SectionTitle,
@@ -53,6 +55,7 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	PickedCraftItem: { item: Schema.String, qty: Schema.Number },
 	UpdatedTargetQty: { item: Schema.String, value: Schema.String },
 	ClickedRemoveTarget: { item: Schema.String },
+	ClickedToggleDone: { item: Schema.String, needed: Schema.Number },
 	UpdatedOwned: { item: Schema.String, value: Schema.String },
 	ClickedGatherInstead: { item: Schema.String },
 	ClickedCraft: { item: Schema.String },
@@ -121,6 +124,20 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 					[message.item]: parseQty(message.value),
 				},
 			}
+		case 'ClickedToggleDone': {
+			return {
+				...saved,
+				inventory: {
+					...saved.inventory,
+					[message.item]: isDone(
+						saved.inventory[message.item] ?? 0,
+						message.needed
+					)
+						? 0
+						: message.needed,
+				},
+			}
+		}
 		case 'ClickedGatherInstead':
 			return { ...saved, gather: [...saved.gather, message.item] }
 		case 'ClickedCraft':
@@ -224,6 +241,18 @@ export const Planner = Html.component({
 				const saved = h.reads.saved
 				const index = indexFor(game)
 				const plan = planFor(index, saved)
+				const needed = (item: string) =>
+					plan.nodes.find((node) => node.item === item)?.needed ?? 0
+				const done = (item: string) =>
+					isDone(saved.inventory[item] ?? 0, needed(item))
+				// Inventory stays editable even when it covers all demand or an
+				// owned craft means its ingredients are no longer needed.
+				const materials = [
+					...plan.raw,
+					...Object.keys(saved.inventory)
+						.filter((item) => !plan.raw.some((stack) => stack.item === item))
+						.map((item) => ({ item, qty: 0 })),
+				]
 				const steps = plan.nodes.filter(
 					(node) => node.recipe && node.needed > 0
 				)
@@ -262,9 +291,20 @@ export const Planner = Html.component({
 											saved.targets.map((target) =>
 												h.li
 													.class(
-														'flex items-center gap-2 rounded-md bg-surface-3 py-1 pr-1 pl-3'
+														'flex items-center gap-2 rounded-md bg-surface-3 py-1 pr-1 pl-3',
+														done(target.item) && 'plan-item-done'
 													)
 													.children(
+														DoneToggle(
+															h,
+															target.item,
+															done(target.item),
+															PlannerMessage.ClickedToggleDone({
+																item: target.item,
+																needed: needed(target.item),
+															}),
+															true
+														),
 														h.span
 															.class('min-w-0 flex-1 truncate text-sm')
 															.children(target.item),
@@ -296,24 +336,40 @@ export const Planner = Html.component({
 											)
 										)
 							),
-							plan.raw.length > 0 &&
+							materials.length > 0 &&
 								h.section.class('flex flex-col gap-2').children(
 									h.div
 										.class('flex items-baseline justify-between')
 										.children(
-											SectionTitle(h).children('Gather'),
+											SectionTitle(h).children('Gather & inventory'),
 											h.span
 												.class('text-xs text-muted-foreground')
 												.children('Have')
 										),
 									h.ul.class('flex flex-col').children(
-										plan.raw.map((stack) =>
+										materials.map((stack) =>
 											h.li
+												.key(stack.item)
 												.class(
-													'flex items-center gap-2 border-b border-border py-1.5 last:border-0'
+													'flex items-center gap-2 border-b border-border py-1.5 last:border-0',
+													done(stack.item) && 'plan-item-done'
 												)
 												.children(
+													DoneToggle(
+														h,
+														stack.item,
+														done(stack.item),
+														PlannerMessage.ClickedToggleDone({
+															item: stack.item,
+															needed: needed(stack.item),
+														}),
+														true
+													),
 													h.span
+														.attr(
+															'title',
+															`${formatQty(stack.qty)} left to gather`
+														)
 														.class(
 															'w-14 shrink-0 text-right text-sm font-semibold text-moss'
 														)
@@ -322,6 +378,7 @@ export const Planner = Html.component({
 														.class('min-w-0 flex-1 truncate text-sm')
 														.children(stack.item),
 													index.has(stack.item) &&
+														saved.gather.includes(stack.item) &&
 														Button(
 															h,
 															'Craft',
@@ -429,6 +486,8 @@ export const Planner = Html.component({
 												targets: saved.targets.map((target) => target.item),
 											},
 											onEmit: {
+												RequestedToggleDone: ({ item, needed }) =>
+													PlannerMessage.ClickedToggleDone({ item, needed }),
 												RequestedOwned: ({ item, value }) =>
 													PlannerMessage.UpdatedOwned({ item, value }),
 												RequestedGatherInstead: ({ item }) =>
@@ -468,11 +527,22 @@ function StepItems<M extends PlannerMessage>(
 			if (!recipe) return null
 			const options = index.get(step.item) ?? []
 			const duration = stepDuration(step, speed)
+			const done = isDone(saved.inventory[step.item] ?? 0, step.needed)
 			return h.li
 				.class(
-					'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-surface-3 px-4 py-3'
+					'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-surface-3 px-4 py-3',
+					done && 'plan-item-done'
 				)
 				.children(
+					DoneToggle(
+						h,
+						step.item,
+						done,
+						PlannerMessage.ClickedToggleDone({
+							item: step.item,
+							needed: step.needed,
+						}) as M
+					),
 					h.span
 						.class('w-6 text-sm text-muted-foreground')
 						.children(`${position + 1}.`),
