@@ -174,6 +174,45 @@ layer(
 	{ buildPerTest: true }
 )('Weighted ingredient groups', (it) => {
 	it.effect(
+		'keeps unused alternatives valid and hidden choices discoverable after coverage',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const saved = registry.get(SavedPlans.family(game.id))
+				registry.set(SavedPlans.family(game.id), {
+					...saved,
+					inventory: { Bones: 4, Teeth: 1 },
+				})
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: 'Fish Bones, 4 owned. Owned, not used',
+						})
+					)
+					.toExist()
+				yield* p.expect(Locator.attr('width', 'Infinity')).toBeAbsent()
+				const tool = HtmlLocator.role('button', {
+					name: /^Any Fish Parts for Tool,/,
+				})
+				yield* p
+					.expect(
+						Locator.attr('stroke', 'var(--color-ember)').pipe(
+							Locator.inside(tool)
+						)
+					)
+					.toExist()
+				registry.set(SavedPlans.family(game.id), {
+					...saved,
+					inventory: { Bones: 0, Teeth: 3 },
+				})
+				yield* p
+					.expect(tool)
+					.toHaveAccessibleName(/Covered by inventory · \+1 options/)
+			})
+	)
+
+	it.effect(
 		'shows recipe-specific costs and preserves another recipe’s allocation when recording',
 		() =>
 			Effect.gen(function* () {

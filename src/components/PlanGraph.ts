@@ -364,15 +364,15 @@ const truncate = (text: string, max: number) =>
 function subtitle(node: GraphNode) {
 	if (node.spare) return 'Owned, not used'
 	const choice = node.choice
+	const more = choice && choice.hidden > 0 ? ` · +${choice.hidden} options` : ''
 	if (choice && node.needed > 0 && node.gather > 0) {
-		const more = choice.hidden > 0 ? ` · +${choice.hidden} options` : ''
 		return choice.mode === 'batches'
 			? `${formatQty(choice.batches - choice.coveredBatches)} of ${formatQty(choice.batches)} batches short${more}`
 			: `${formatQty(node.gather)} short${more}`
 	}
 	if (node.needed === 0) return 'No more needed'
 	if (node.needed > 0 && node.fromInventory >= node.needed)
-		return 'Covered by inventory'
+		return `Covered by inventory${more}`
 	if (node.recipe) {
 		const where = node.recipe.stations.join(' + ') || 'By hand'
 		return `Craft ${formatQty(node.crafts)}× · ${where}`
@@ -1059,7 +1059,7 @@ export const PlanGraph = Html.component({
 												? 'var(--color-ember)'
 												: done
 													? 'var(--color-moss)'
-													: targets.has(node.item)
+													: node.choice || targets.has(node.item)
 														? 'var(--color-ember)'
 														: `color-mix(in oklch, ${kindColor(kindOf(node.item))} 45%, transparent)`
 										return (
@@ -1153,6 +1153,7 @@ export const PlanGraph = Html.component({
 														})
 														.children(count),
 													owned > 0 &&
+														node.needed > 0 &&
 														!done &&
 														h.rect.attrs({
 															x: '12',
