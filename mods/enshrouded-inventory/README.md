@@ -127,9 +127,9 @@ Workstation detection and quantities have automated mock coverage but still need
 
 ## Sync world flame strength
 
-Version 0.4.2 exports world flame strength in `diagnostics.serverProgress`. Live sync uses this reading to mark all catalogued Flame levels through your current strength as achieved. No mod update beyond 0.4.2 is needed. The reading does not depend on your selected containers or the **Include backpack** toggle.
+Version 0.4.2 exports world flame strength in `diagnostics.serverProgress`. Live sync and confirmed manual imports use this reading to mark all catalogued Flame levels through your current strength as achieved. Manual imports show these changes in the replacement review. No mod update beyond 0.4.2 is needed. The reading does not depend on your selected containers or the **Include backpack** toggle.
 
-Missing, zero, or conflicting readings preserve the last known Flame progress. Flame strength and an altar's build-area upgrade are different progressions, so `Altar Level N` entries remain manual. Manual snapshot imports leave both progressions unchanged.
+Missing, zero, or conflicting readings preserve the last known Flame progress. Flame strength and an altar's build-area upgrade are different progressions, so `Altar Level N` entries remain manual.
 
 ## Troubleshoot missing chests or unmatched items
 

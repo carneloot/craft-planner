@@ -1,3 +1,4 @@
+import { GetGame } from '#queries/GetGame'
 import { emptyRoom, roomState } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
 import { expect, it, layer } from '@effect/vitest'
@@ -175,7 +176,7 @@ it.effect(
 				expect(
 					replaceInventory(current, preview.inventory, game.id, preview.flame)
 				).toEqual(expected)
-				// Manual imports keep progression even if the file has diagnostic readings.
+				// Clearing stock without a new world reading preserves progression.
 				expect(replaceInventory(current, preview.inventory, game.id)).toEqual({
 					...current,
 					Ore: 7,
@@ -185,6 +186,74 @@ it.effect(
 )
 
 layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
+	it.effect(
+		'previews flame strength and applies it only after confirming a manual import',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(InventoryImport, {
+					gameId: game.id,
+				}).pipe(
+					Effect.provide(
+						GetGame.toLayer(() =>
+							Effect.succeed({
+								...game,
+								items: {
+									...game.items,
+									...Object.fromEntries(
+										[3, 9, 10].map((level) => [
+											`progress:flame:${level}`,
+											{ name: `Flame Level ${level}` },
+										])
+									),
+								},
+								recipes: [
+									...game.recipes,
+									...[3, 9, 10].map((level) => ({
+										id: `flame-${level}`,
+										output: { item: `progress:flame:${level}`, qty: 1 },
+										inputs: [],
+										stations: [],
+									})),
+								],
+							})
+						)
+					)
+				)
+				yield* p.change(input, {
+					files: [
+						file({
+							...snapshot,
+							containers: snapshot.containers.slice(0, 1),
+							diagnostics: {
+								serverProgress: {
+									'1024': { level: 9, currentHighestAltarLevel: 4 },
+								},
+							},
+						}),
+					],
+				})
+				yield* p.click(HtmlLocator.role('button', { name: 'Match items' }))
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Review replacement' })
+				)
+				yield* p.expect(Locator.text('Flame Level 9')).toExist()
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+				yield* p.click(
+					HtmlLocator.role('button', { name: /^Replace inventory$/ })
+				)
+				expect(registry.get(SavedPlans.family(game.id))).toEqual({
+					...saved,
+					inventory: {
+						Ore: 7,
+						'progress:flame:3': 1,
+						'progress:flame:9': 1,
+						'progress:altar:2': 1,
+					},
+				})
+			})
+	)
+
 	it.effect(
 		'keeps a prepared import unapplied while its room is disconnected',
 		() =>

@@ -407,7 +407,8 @@ export const InventoryImport = Html.component({
 							inventory: replaceInventory(
 								$.reads.saved.inventory,
 								preview.inventory,
-								$.props.gameId
+								$.props.gameId,
+								preview.flame
 							),
 						})
 					)
@@ -444,7 +445,7 @@ export const InventoryImport = Html.component({
 					current,
 					preview.inventory,
 					h.props.gameId,
-					h.props.live ? preview.flame : undefined
+					preview.flame
 				)
 			: current
 		const planItems = new Set(
@@ -847,7 +848,7 @@ export const InventoryImport = Html.component({
 						h.p
 							.class('text-sm text-muted-foreground')
 							.children(
-								h.props.live && preview.flame
+								preview.flame
 									? 'Replaces all current item counts, including items absent from this snapshot, and syncs world flame strength. Crafting targets and Altar progress stay unchanged. Recorded-craft undo history is cleared.'
 									: 'Replaces all current item counts, including items absent from this snapshot. Crafting targets and Flame / Altar progress stay unchanged. Recorded-craft undo history is cleared.'
 							),

@@ -265,7 +265,7 @@ export function inventoryPreview(
 	}
 }
 
-/** Only live sync supplies world flame progress; manual imports retain it. */
+/** Imports supply world flame progress when available; clearing stock retains it. */
 export function replaceInventory(
 	current: Readonly<Record<string, number>>,
 	incoming: Readonly<Record<string, number>>,
