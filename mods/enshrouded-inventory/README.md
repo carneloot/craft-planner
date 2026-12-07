@@ -1,8 +1,8 @@
 # Export your hosted inventory to Craft Planner
 
-This experimental EMF Lua mod exports your backpack, your action bar, nearby loaded storage chests, and automated workstation storage to one JSON file. Install it only on the Windows PC that hosts the game. Friends do not need the mod.
+This experimental EMF Lua mod exports your backpack, your action bar, readable storage chests, and automated workstation storage to one JSON file. Select your main Flame Altar to keep the storage scan at your base instead of following you. Install it only on the Windows PC that hosts the game. Friends do not need the mod.
 
-The exporter does not move items, change components, request a save, or write game saves. It writes only its own files in the export folder. It rejects chat commands, including commands from chat admins.
+The exporter does not move items, change components, request a game save, or write game saves. It writes its own export files and saves the selected altar through EMF's separate per-world mod data. It rejects chat commands, including commands from chat admins.
 
 **No actual game session has been tested.** First validate the exporter in a disposable local world with a disposable local character. See the checklist below before relying on the quantities.
 
@@ -14,10 +14,20 @@ The exporter does not move items, change components, request a save, or write ga
 4. Start the game and enable **Craft Planner inventory export** and **lua** in EMF's Mods tab.
 5. Host your world. Do not join someone else's world or use a dedicated server for this exporter.
 
+## Choose your main altar base
+
+With version 0.5.0, stand within 100 metres of your main Flame Altar and press **F8**. Choose its **Track Altar at…** button in the EMF window. Coordinates and distance distinguish nearby altars. Change **Choose inventory altar** in the mod's key settings if F8 conflicts with another binding.
+
+EMF remembers the altar's persistent base GUID separately for each world. The scan resolves that altar again on every export and includes supported chests and automated workstation storage inside its build box, regardless of the host's position. Newly discovered containers join live sync automatically. The host backpack and action bar remain optional in the planner; exclude them for base-only counts. Friends' backpacks are never exported.
+
+The default is still player-radius mode until you choose an altar. Press F8 and choose **Use player radius instead** to restore it. Changing the source changes the live session; disconnect and review a new browser connection. A missing or abandoned altar stops exports rather than falling back to your current position.
+
+**Remote availability still needs a game test.** The mod reads entities exposed by the server world and cannot force an area to load. Another player using the base does not by itself prove that every chest remains readable when everyone leaves. The build box currently treats `BaseIdComponent.buildZoneSize` as full axis lengths centred on the altar. Compare boundary chests with the actual build area before relying on complete base counts. See [the API evidence](API.md#altar-targeting-in-050).
+
 ## Create and import a snapshot
 
-1. Stand near the storage chests you want to count. Wait for their area to load.
-2. In EMF's Mods tab, set **Export storage radius (metres)**. The default is 25 metres, with a range of 1 to 100 metres.
+1. Choose your main altar as described above, or stand near the storage chests you want to count in player-radius mode.
+2. For player-radius mode, set **Export storage radius (metres)** in EMF's Mods tab. The default is 25 metres, with a range of 1 to 100 metres. A selected altar ignores this radius.
 3. Ask friends to stop moving items while you export. Close inventory and crafting screens.
 4. Open the host's local EMF console, normally with the key under Esc.
 5. Run this command with no arguments:
@@ -49,7 +59,7 @@ Version 0.3.0 supports two live transports. **Live inventory export** is the mas
 
 1. In EMF's Mods tab, enable **Live inventory export**.
 2. Leave **Live transport** set to `folder`.
-3. Host your world and stand near the loaded storage chests you want to count.
+3. Host your world. Choose your main altar with F8, or stand near your storage in player-radius mode.
 4. In Craft Planner's live inventory connection, choose the installed mod's `export` folder through the browser's folder picker. Use desktop Chrome or Edge with folder access support.
 5. Review the containers and item mappings before applying their counts.
 
@@ -59,7 +69,7 @@ Folder mode needs no companion or Python installation. The browser reads `export
 
 1. Install Python 3 from [python.org](https://www.python.org/downloads/windows/) on the host PC. Enable its launcher or PATH option during installation. No DLL, compiler, build step, or Python package installation is needed.
 2. In EMF's Mods tab, enable **Live inventory export** and set **Live transport** to `api`.
-3. Host your world and stand near the loaded storage chests you want to count.
+3. Host your world. Choose your main altar with F8, or stand near your storage in player-radius mode.
 4. Double-click `start-companion.cmd` inside the installed `planner_inventory` folder. Keep its console window open beside the game.
 5. In Craft Planner, choose the companion API connection. Paste the pairing token printed in that local console into the token field. The default endpoint is `http://127.0.0.1:43189/v1/inventory`.
 6. If the browser asks for local-network or nearby-device access for Craft Planner, allow it for this site. This permission lets the browser contact the loopback companion. It does not grant access to your save files.
@@ -79,7 +89,7 @@ Press Ctrl+C in the companion console to stop it. The launcher then waits for a 
 
 ### Review live counts and mode changes
 
-The mod overwrites the selected mode's file on its first eligible server callback, then at the configured interval in wall-clock seconds. It writes heartbeats even when counts have not changed. Changing the interval publishes a heartbeat immediately without changing the session. The browser adopts the new interval on its next poll, which can still wait for the old interval. Failed reads retry after two seconds. The radius setting applies to live and manual exports. The private `planner_inventory.export` command still creates a separate timestamped snapshot and never overwrites an older manual export.
+The mod overwrites the selected mode's file on its first eligible server callback, then at the configured interval in wall-clock seconds. It writes heartbeats even when counts have not changed. Changing the interval publishes a heartbeat immediately without changing the session. The browser adopts the new interval on its next poll, which can still wait for the old interval. Failed reads retry after two seconds. The selected altar or player radius applies to live and manual exports. The private `planner_inventory.export` command still creates a separate timestamped snapshot and never overwrites an older manual export.
 
 On the first tick after a Lua load or an effective mode change, the mod replaces **both** live JSON files with `{"disabled":true}` before publishing another heartbeat. This includes disabling live export. This invalid document prevents a recently written other-mode file from remaining usable. A failure to clear either file blocks publication in the new mode and retries after two seconds. A locked old file can remain readable until it expires, but the mod never publishes a new-mode heartbeat while that clear has failed. Closing the game without another tick cannot clear files; the last heartbeat expires after three configured intervals, with a minimum of 10 seconds.
 
@@ -87,7 +97,7 @@ Both consumers must reject tombstones, malformed or partial files, wrong transpo
 
 Keep the same game process, world, and mod load while connected. Each live snapshot has an opaque session string and an increasing sequence number. Loading another world, restarting the game, or reloading the mod changes that session string. Review and reconnect rather than assuming that reused entity IDs identify the same chests.
 
-The browser keeps its last valid counts during a partial write or a temporary Windows file lock and retries. It freezes the connection if the snapshot exceeds the expiry limit, the session changes, or a selected container disappears. Walking outside the radius or unloading a chest can make that container disappear. Check the game and review the selection before reconnecting. These are loaded snapshots, not a transaction with crafting or item movement.
+The browser keeps its last valid counts during a partial write or a temporary Windows file lock and retries. It pauses the whole update if the snapshot exceeds the expiry limit or a tracked container disappears. This avoids double-counting transfers between missing and readable containers. Fresh data containing every tracked container resumes updates. Removing or moving tracked storage outside the base requires a new connection. Changing the source or game session also requires reconnecting. Player-radius mode can lose containers when you walk away; altar mode does not filter by your distance. Neither mode can read unloaded inventories. These are readable snapshots, not a transaction with crafting or item movement.
 
 To stop writing heartbeats, turn off **Live inventory export** or close the game. Stop the companion separately if you started it. Manual exports remain available.
 
@@ -97,11 +107,11 @@ Live failures appear in EMF's log as `Live inventory export failed`. Identical r
 
 ## Sync workstation storage and production states
 
-Version 0.4.0 includes placed automated workstations with initialized storage, `Crafting`, and `FactoryStation`. The same radius, interval, transport, and selection rules apply as for chests. Ordinary workbenches without automated production are not included.
+Version 0.4.0 includes placed automated workstations with initialized storage, `Crafting`, and `FactoryStation`. The same altar or radius, interval, transport, and selection rules apply as for chests. Ordinary workbenches without automated production are not included.
 
 To upgrade, disconnect live sync and close the companion before replacing the mod files. Keep `export/inventory-live-generation.txt`. Restart the companion if you use API mode, then reconnect and review the newly available workstation containers.
 
-Select each workstation whose stored items you want to count. Its input and output inventories contribute actual stored quantities, including completed output that you have not collected. Duplicate links within a container count once. The exporter does not reserve ingredients, add expected output, or move items. Ingredients already consumed by the game are no longer owned. A running batch contributes nothing until its output appears in storage.
+Altar mode includes all supported workstations in the base. In radius mode, select each workstation whose stored items you want to count. Its input and output inventories contribute actual stored quantities, including completed output that you have not collected. Duplicate links within a container count once. The exporter does not reserve ingredients, add expected output, or move items. Ingredients already consumed by the game are no longer owned. A running batch contributes nothing until its output appears in storage.
 
 While connected, the Inventory panel lists each selected workstation as **Idle**, **Missing materials**, **Paused**, **Stopped**, **Crafting**, or **Output full**. The gather section also shows how many selected workstations are crafting. A paused sync labels the displayed states as last known, rather than claiming production is still active.
 
@@ -146,6 +156,10 @@ Use only a disposable local character and local world for these checks.
 - Have a friend hold 31 logs beside you. Confirm that the friend's bag is absent.
 - Put distinct items in a villager inventory, an animal inventory, a tombstone, and a world loot chest. Confirm that none appears.
 - Test a chest just inside and another just outside the radius. Include chests above or below you, since distance is a 3D sphere.
+- Press F8 near an altar and choose it. Check distinct chests at the centre, corners, and each face of its actual build area, plus chests just outside. Include vertical boundaries and repeat after a build-area upgrade.
+- Walk or teleport at least 2 km away. Have a friend transfer items at the base, then have everyone leave it. Check fresh timestamps and exact quantities in both cases. Missing tracked storage must pause the browser without reducing or mixing counts. An entirely unreadable altar must stop exports, never follow you.
+- Add a chest and an automated workstation while base sync is connected. Confirm that both join the totals automatically. Remove a tracked container and confirm that updates pause until you review a new connection.
+- Reload the mod and reload the world. Confirm the same altar remains selected even if entity IDs change. Load a different world and confirm that its selection is independent. Change or abandon the selected altar and confirm that the existing browser connection cannot silently adopt another base.
 - Walk far enough away to unload a chest, then export again. Confirm that the file does not claim to include unloaded storage.
 - Run the command from chat as an admin and as a regular friend. Confirm rejection and no file update.
 - Join someone else's hosted world. Confirm rejection and no file update.
@@ -161,7 +175,7 @@ Use only a disposable local character and local world for these checks.
 ## Limitations
 
 - Only the current host's backpack and action bar are included. Equipment, cosmetic slots, currency, virtual inventories, and every other player's backpack are excluded.
-- Only currently loaded entities inside the host-centred radius can appear. This is not a full-world or save-file scan. A larger radius does not load distant chests.
+- Only readable entities in the selected altar's build box or the host-centred radius can appear. This is not a save-file scan. Selecting an altar does not force its entities to load. Remote readability and the build-box interpretation still need runtime validation.
 - Chest detection is intentionally narrower than EMF's Quick Stack mod. It requires an initialized inventory, a nonzero `UsedItem.itemId`, and either an `UpgradeStorage` template or an internal item name matching the storage family. It excludes players, NPCs, animals, stations, and temporary loot. See [the API evidence and detection rationale](API.md).
 - Coverage of every chest tier is not confirmed. Unknown storage types without `UpgradeStorage` are skipped. Do not broaden the predicate to all `InventorySetup` entities, since that includes stations and living inventories.
 - Chest and workstation names come from the placed item type, plus the entity ID and current distance. Player-written labels are not read.
@@ -180,7 +194,7 @@ luac -p mods/enshrouded-inventory/tests/test_export.lua
 python3 mods/enshrouded-inventory/tests/validate.py
 ```
 
-The checks validate the manifest and fixed export folder, execute the real Lua entry point against read-only mocked components, and parse its output independently with Python. Asymmetric fixtures cover category filtering, duplicate links, exclusions, a 3D radius boundary, empty inventories, names, maximum uint32 IDs, timestamp collisions across mod reloads, observed and synthetic upgraded storage types without upgrade markers, malformed near-matches, and failure paths. Live checks cover the disabled default, unchanged-count heartbeats, throttled world reads and retries, disappearing containers, world changes, reloads at the same timestamp, shutdown, clock rollback, corrupt generation state, transport changes, and recovery after encoding or file failures.
+The checks validate the manifest and fixed export folder, execute the real Lua entry point against read-only mocked components, and parse its output independently with Python. Asymmetric fixtures cover category filtering, duplicate links, exclusions, a 3D radius boundary, empty inventories, names, maximum uint32 IDs, timestamp collisions across mod reloads, observed and synthetic upgraded storage types without upgrade markers, malformed near-matches, and failure paths. Altar checks cover the F8 picker, a host 2 km away, an asymmetric build box, new containers, per-world persistence, entity renumbering, abandoned altars, missing inventories, source changes, and failed selection saves. Live checks cover the disabled default, unchanged-count heartbeats, throttled world reads and retries, disappearing containers, world changes, reloads at the same timestamp, shutdown, clock rollback, corrupt generation state, transport changes, and recovery after encoding or file failures.
 
 `validate.py` also runs `tests/test_companion.py`. These tests copy the companion to a disposable installed folder and launch its actual CLI on an ephemeral loopback port. Real HTTP requests cover authentication, exact origins, rebinding Host rejection, preflight, methods, paths, size limits, stale and partial data, disabled and wrong transport, recovery, token rotation, idle sockets, and shutdown. No game, browser permission, or Windows launcher behavior is verified by these tests.
 

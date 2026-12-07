@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "main.lua").read_text()
 manifest = json.loads((ROOT / "mod.json").read_text())
 assert manifest["id"] == "planner_inventory"
-assert manifest["version"] == "0.4.2"
-assert 'VERSION = "0.4.2"' in (ROOT / "companion.py").read_text()
+assert manifest["version"] == "0.5.0"
+assert 'VERSION = "0.5.0"' in (ROOT / "companion.py").read_text()
 assert (ROOT / "start-companion.cmd").is_file()
 assert manifest["emf"] >= 29 and manifest["depends"]["lua"] == ">=1.21"
 assert (ROOT / manifest["main"]).is_file()
@@ -33,6 +33,7 @@ assert not re.search(r"\{\s*players\s*=\s*true", source)
 assert set(re.findall(r"emf\.(\w+)\s*\(", source)) <= {
     "item_name", "item_info", "sender", "local_player", "setting", "language", "reply", "command",
     "session", "session_token", "on_tick",
+    "on_world_data", "save_world_data", "on_key", "window", "window_close", "log",
 }
 assert set(re.findall(r"world:(\w+)\s*\(", source)) <= {
     "get", "template", "is_server", "position", "entities",
@@ -48,6 +49,15 @@ result = subprocess.run(
 )
 print(result.stderr, end="")
 snapshots = [json.loads(line) for line in result.stdout.splitlines()]
+base_manual, base_live, radius_live = snapshots[-3:]
+del snapshots[-3:]
+assert base_manual["base"]["id"] == "01234567-89ab-cdef-0123-456789abcdef"
+assert base_manual["base"]["size"] == {"x": 40, "y": 60, "z": 80}
+assert {c["id"] for c in base_manual["containers"]} == {"backpack:7", "chest:20", "chest:21", "chest:22"}
+assert base_live["base"]["id"] == base_manual["base"]["id"]
+assert "base" not in radius_live
+assert base_live["live"]["session"] != radius_live["live"]["session"]
+print("Altar JSON checks passed: pinned base metadata, complete discovered storage and source identity changes")
 progress = snapshots.pop()
 assert progress["diagnostics"]["serverProgress"] == {
     "7": {"level": 0, "currentAltarCount": 3, "currentHighestAltarLevel": 2},

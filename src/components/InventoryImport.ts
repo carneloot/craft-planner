@@ -319,6 +319,14 @@ export const InventoryImport = Html.component({
 					loading: false,
 				})
 			case 'ToggledContainer':
+				if (
+					$.model.snapshot?.base &&
+					$.model.snapshot.containers.some(
+						(container) =>
+							container.id === message.id && container.kind !== 'backpack'
+					)
+				)
+					return $.model
 				return $.evolve({
 					selected: $.model.selected.includes(message.id)
 						? $.model.selected.filter((id) => id !== message.id)
@@ -373,6 +381,9 @@ export const InventoryImport = Html.component({
 							connection: {
 								source: $.model.source,
 								session: $.model.snapshot.live.session,
+								...($.model.snapshot.base
+									? { base: $.model.snapshot.base }
+									: {}),
 								selected: $.model.selected,
 								backpacks: $.model.snapshot.containers
 									.filter((container) => container.kind === 'backpack')
@@ -508,7 +519,7 @@ export const InventoryImport = Html.component({
 					h.p
 						.class('text-xs text-muted-foreground')
 						.children(
-							'Experimental mod. Back up your saves before installing. Only loaded chests and automated workstations within the export radius are included. Unfinished crafts do not count as owned.'
+							'Experimental mod. Back up your saves before installing. Press F8 in game to track your main altar base instead of following your position. Only readable chests and automated workstations are included. Unfinished crafts do not count as owned.'
 						),
 					h.props.live &&
 						h.fieldset.class('flex flex-wrap gap-x-5 gap-y-2').children(
@@ -653,8 +664,14 @@ export const InventoryImport = Html.component({
 							h.p
 								.class('text-xs text-muted-foreground')
 								.children(
-									`Exported ${DateTime.formatLocal(DateTime.makeUnsafe(snapshot.exportedAt), { dateStyle: 'short', timeStyle: 'short' })} · ${snapshot.language} · ${snapshot.radius} m radius`
+									`Exported ${DateTime.formatLocal(DateTime.makeUnsafe(snapshot.exportedAt), { dateStyle: 'short', timeStyle: 'short' })} · ${snapshot.language} · ${snapshot.base?.name ?? `${snapshot.radius} m radius`}`
 								),
+							snapshot.base &&
+								h.p
+									.class('text-sm text-muted-foreground')
+									.children(
+										'All base storage is included. New containers join automatically during live sync. Your backpack is optional. Missing tracked storage pauses the whole update.'
+									),
 							h.fieldset.class('max-h-48 overflow-y-auto').children(
 								h.legend
 									.class('mb-1 text-sm font-medium')
@@ -678,6 +695,9 @@ export const InventoryImport = Html.component({
 													'aria-label': `Include ${container.name}`,
 												})
 												.checked(model.selected.includes(container.id))
+												.disabled(
+													!!snapshot.base && container.kind !== 'backpack'
+												)
 												.on(
 													'change',
 													ImportMessage.ToggledContainer({ id: container.id })
@@ -835,7 +855,7 @@ export const InventoryImport = Html.component({
 							h.p
 								.class('text-sm text-muted-foreground')
 								.children(
-									'Game counts will replace inventory at the sync interval set in the mod. Manual edits and craft recording stay locked until you disconnect. Only the selected containers are tracked. Missing containers pause updates; a new game session requires reconnecting.'
+									`Game counts will replace inventory at the sync interval set in the mod. Manual edits and craft recording stay locked until you disconnect. ${snapshot?.base ? 'All storage in the selected base is tracked, including newly discovered containers.' : 'Only the selected containers are tracked.'} Missing containers pause updates; changing the base or game session requires reconnecting.`
 								)
 					),
 			h.div.class('flex flex-wrap gap-2').children(

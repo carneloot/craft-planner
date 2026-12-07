@@ -49,6 +49,108 @@ const snapshot: InventorySnapshot = {
 	],
 }
 
+layer(uiLayer(saved), { buildPerTest: true })(
+	'Altar-wide live inventory',
+	(it) => {
+		it.effect(
+			'includes new base storage, keeps the backpack optional, and pauses incomplete or changed sources',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					let current: InventorySnapshot = {
+						...snapshot,
+						base: { id: 'main-altar', name: 'Main altar base' },
+						containers: snapshot.containers.slice(0, 2),
+					}
+					vi.stubGlobal(
+						'showDirectoryPicker',
+						async (): Promise<InventoryFolder> => ({
+							name: 'export',
+							getFileHandle: async () => ({
+								getFile: async () =>
+									new File([JSON.stringify(current)], 'inventory-live.json'),
+							}),
+						})
+					)
+					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					yield* p.click(button('Inventory (2)'))
+					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
+					yield* p
+						.expect(Locator.text('All base storage is included'))
+						.toExist()
+					yield* p
+						.expect(
+							HtmlLocator.role('checkbox', { name: 'Include Base chest' })
+						)
+						.toBeDisabled(true)
+					yield* p
+						.expect(HtmlLocator.role('checkbox', { name: 'Include Host bag' }))
+						.toBeDisabled(false)
+					yield* p.change(
+						HtmlLocator.role('checkbox', { name: 'Include Host bag' }),
+						{ checked: false }
+					)
+					yield* p.click(button('Match items'))
+					yield* p.click(button('Review replacement'))
+					yield* p.click(button('Start live sync'))
+					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(7)
+					const station: InventorySnapshot['containers'][number] = {
+						id: 'new-smelter',
+						name: 'New smelter',
+						kind: 'workstation',
+						items: [{ id: 'Ore', name: 'Ore', qty: 13 }],
+						workstation: { state: 'running' },
+					}
+					current = {
+						...current,
+						live: { session: 'world-a:load-1', sequence: 2 },
+						containers: [...snapshot.containers, station],
+					}
+					yield* TestClock.adjust('2 seconds')
+					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(
+						120
+					)
+					yield* p.expect(Locator.text('New smelter')).toExist()
+					// Keep 13 cached smelter ore out of a fresh total that may contain the same items.
+					current = {
+						...current,
+						live: { session: 'world-a:load-1', sequence: 3 },
+						containers: snapshot.containers,
+					}
+					yield* TestClock.adjust('2 seconds')
+					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(
+						120
+					)
+					yield* p
+						.expect(Locator.text('A selected container is no longer loaded'))
+						.toExist()
+					current = {
+						...current,
+						live: { session: 'world-a:load-1', sequence: 4 },
+						containers: [...snapshot.containers, { ...station, items: [] }],
+					}
+					yield* TestClock.adjust('2 seconds')
+					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(
+						107
+					)
+					// Even a malformed producer retaining its session cannot silently switch bases.
+					current = {
+						...current,
+						base: { id: 'other-altar', name: 'Other base' },
+						live: { session: 'world-a:load-1', sequence: 5 },
+						containers: [],
+					}
+					yield* TestClock.adjust('2 seconds')
+					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(
+						107
+					)
+					yield* p.expect(Locator.text('The inventory base changed')).toExist()
+				})
+		)
+	}
+)
+
 layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 	'Live inventory with settings',
 	(it) => {

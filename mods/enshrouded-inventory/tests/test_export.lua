@@ -4,6 +4,7 @@ local original_print = print
 local utc_date = os.date
 local command, output, reply, opens, reads, current, files, last_path
 local tick, in_callback, scans, logs = nil, false, 0, {}
+local world_data, data_pending, key_pressed, window_def, window_click
 local now = 1798761599
 os.time = function() return now end
 local timestamp = "2026-12-31T23:59:59Z"
@@ -148,6 +149,19 @@ emf = setmetatable({
     assert(key == "radius"); return current.radius
   end,
   on_tick = function(fn) tick = fn end,
+  on_world_data = function(fn) world_data, data_pending = fn, true end,
+  save_world_data = function(text)
+    if current.save_error then return false end
+    current.world_data = text
+    return true
+  end,
+  on_key = function(key, fn) assert(key == "altar_key"); key_pressed = fn end,
+  window = function(id, def, fn)
+    assert(id == "altar" and in_callback)
+    window_def, window_click = def, fn
+    return true
+  end,
+  window_close = function(id) assert(id == "altar"); window_def = nil end,
   session_token = function() return current.token or "game-process-1-world-1" end,
   session = function() return current.session == nil and 1 or current.session end,
   log = function(text) logs[#logs + 1] = text; if current.log_error then error("log failure") end end,
@@ -203,6 +217,7 @@ local function run(c, args, keep_files)
   current, output, reply, opens, reads = c, nil, nil, 0, {}
   if not keep_files then files = {} end
   in_callback = true
+  if data_pending then world_data(world, c.world_data or ""); data_pending = false end
   command(world, args or {})
   in_callback = false
   return output, reply
@@ -309,6 +324,7 @@ local function step(delta, expected)
   output, reads, opens = nil, {}, 0
   local before = scans
   in_callback = true
+  if data_pending then world_data(world, current.world_data or ""); data_pending = false end
   assert(pcall(tick, world), "live callback escaped and would pause the mod")
   in_callback = false
   if expected then
@@ -473,3 +489,88 @@ json, message = run(c)
 assert(json, message)
 original_print((json:gsub("\n$", "")))
 io.stderr:write("Lua world-progress diagnostic checks passed: host, outside radius, missing position, raw zero\n")
+
+-- Select through the public in-game picker. A distant host and a tempting second
+-- altar must not move the source. Use unequal axis lengths to catch a sphere or
+-- accidental doubling of the full dimensions, including the vertical faces.
+local base_id = "01234567-89ab-cdef-0123-456789abcdef"
+local other_id = "11111111-2222-3333-4444-555555555555"
+c = fixture(); current = c
+c.entities = {7, 20, 21, 22, 60, 61}
+c.components[60] = {BaseIdComponent = {baseId = base_id, wasAbandoned = false,
+  buildZoneSize = {x = 40, y = 60, z = 80}}}
+c.components[61] = {BaseIdComponent = {baseId = other_id, wasAbandoned = false,
+  buildZoneSize = {x = 160, y = 160, z = 160}}}
+c.positions[60], c.positions[61] = {10, 20, 30}, {80, 20, 30}
+c.positions[20], c.positions[21], c.positions[22] = {30, 50, 70}, {-10, -10, -10}, {30.01, 20, 30}
+c.allowed[22], c.allowed[1022] = true, true
+reload()
+in_callback = true
+world_data(world, ""); data_pending = false
+key_pressed(world)
+assert(window_def.rows[2].button == base_id and window_def.rows[3].button == other_id)
+window_click(world, {kind = "click", key = base_id})
+in_callback = false
+assert(c.world_data == "altar:" .. base_id .. "\n" and not window_def)
+c.positions[7] = {2010, 20, 3030}
+json, message = run(c)
+assert(json and json:find('"base":', 1, true), message)
+assert(json:find('"chest:20"', 1, true) and json:find('"chest:21"', 1, true))
+assert(not json:find('"chest:22"', 1, true), "outside x face must not count")
+for _, position in ipairs({{10, 50.01, 30}, {10, 20, 70.01}, {-10.01, 20, 30}, {10, -10.01, 30}, {10, 20, -10.01}}) do
+  c.positions[22] = position
+  json, message = run(c)
+  assert(json and not json:find('"chest:22"', 1, true), message)
+end
+-- New storage anywhere inside the box is discovered without selecting again.
+c.positions[22] = {10, 20, 69}
+json, message = run(c)
+assert(json and json:find('"chest:22"', 1, true), message)
+original_print((json:gsub("\n$", "")))
+-- A reload resolves the saved GUID even when the altar's entity ID changes.
+c.components[62], c.positions[62] = c.components[60], c.positions[60]
+c.components[60], c.positions[60] = nil, nil
+c.entities[5] = 62
+reload(); json, message = run(c)
+assert(json and json:find(base_id, 1, true), message)
+c.components[62].BaseIdComponent.wasAbandoned = true
+json, message = run(c)
+assert(not json and opens == 0 and message:find("Selected altar is unavailable", 1, true), message)
+c.components[62].BaseIdComponent.wasAbandoned = false
+c.components[62].BaseIdComponent.buildZoneSize.x = 0
+json, message = run(c)
+assert(not json and opens == 0 and message:find("build-zone size unavailable", 1, true), message)
+c.components[62].BaseIdComponent.buildZoneSize.x = 40
+c.live_export = true
+step(0, true)
+local pinned_live = files[live_path]
+c.components[1022].Inventory = nil
+step(2, false)
+assert(files[live_path] == pinned_live, "partial inventory must not publish fresh totals")
+c.components[1022].Inventory = inventory({{202, 17}})
+-- Switching back and forth must change live identity even in the same second.
+in_callback = true
+key_pressed(world)
+window_click(world, {kind = "click", key = "nearby"})
+in_callback = false
+c.positions[7] = {10, 20, 30}
+step(2, true)
+-- Corrupt persisted data fails closed; an explicit picker choice repairs it.
+timestamp = "2026-12-31T23:59:59Z"
+c.world_data = "broken"; reload()
+json, message = run(c)
+assert(not json and opens == 0 and message:find("Invalid saved altar", 1, true), message)
+in_callback = true; key_pressed(world)
+c.save_error = true
+window_click(world, {kind = "click", key = base_id})
+assert(c.world_data == "broken", "save refusal must not change selection")
+c.save_error = nil
+window_click(world, {kind = "click", key = base_id})
+in_callback = false
+json, message = run(c)
+assert(json and json:find(base_id, 1, true), message)
+-- A new world's callback resets the selected GUID instead of borrowing the last base.
+in_callback = true; world_data(world, ""); in_callback = false
+json, message = run(c)
+assert(json and not json:find('"base":', 1, true), message)
+io.stderr:write("Lua altar checks passed: picker, far host, box faces/corners, discovery, persistence, entity renumbering, unavailable base, partial inventory, source switching and world isolation\n")

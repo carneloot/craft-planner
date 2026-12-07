@@ -374,6 +374,11 @@ const InventoryContent = Html.component({
 						'The game session changed. Disconnect and reconnect to review its containers. Last good counts are retained.',
 						true
 					)
+				if (snapshot.base?.id !== live.base?.id)
+					return pause(
+						'The inventory base changed. Disconnect and reconnect to review it. Last good counts are retained.',
+						true
+					)
 				if (
 					live.selected.some(
 						(id) =>
@@ -394,9 +399,19 @@ const InventoryContent = Html.component({
 				)
 					return $.model
 				if (!AsyncResult.isSuccess($.queries.game)) return $.model
+				const selected = snapshot.base
+					? [
+							...new Set([
+								...live.selected,
+								...snapshot.containers
+									.filter((container) => container.kind !== 'backpack')
+									.map((container) => container.id),
+							]),
+						]
+					: live.selected
 				const preview = inventoryPreview(
 					snapshot,
-					live.selected,
+					selected,
 					live.aliases,
 					$.queries.game.value
 				)
@@ -408,7 +423,7 @@ const InventoryContent = Html.component({
 						'No live items match the planner. Disconnect and review item matches. Last good counts are retained.'
 					)
 				const workstations = snapshot.containers.flatMap((container) =>
-					live.selected.includes(container.id) && container.workstation
+					selected.includes(container.id) && container.workstation
 						? [
 								{
 									id: container.id,
@@ -427,6 +442,7 @@ const InventoryContent = Html.component({
 					paused: false,
 				}
 				return $.evolve({
+					live: { ...live, selected },
 					sequence: snapshot.live.sequence,
 					selectionChanged: false,
 					sync,
@@ -507,7 +523,7 @@ const InventoryContent = Html.component({
 		const liveStatus =
 			sync.error ||
 			(sync.updatedAt
-				? `Live sync · ${shared ? 'Shared by room host' : model.live?.source.kind === 'api' ? 'Companion API' : 'Export folder'} · Updated ${DateTime.formatLocal(DateTime.makeUnsafe(sync.updatedAt), { timeStyle: 'medium' })}${model.live ? ` · ${model.live.selected.length} selected container${model.live.selected.length === 1 ? '' : 's'}` : ''} · ${sync.unknown} unmapped item types skipped`
+				? `Live sync · ${shared ? 'Shared by room host' : model.live?.source.kind === 'api' ? 'Companion API' : 'Export folder'} · ${model.live?.base ? `${model.live.base.name} · ` : ''}Updated ${DateTime.formatLocal(DateTime.makeUnsafe(sync.updatedAt), { timeStyle: 'medium' })}${model.live ? ` · ${model.live.selected.length} selected container${model.live.selected.length === 1 ? '' : 's'}` : ''} · ${sync.unknown} unmapped item types skipped`
 				: 'Live sync · Waiting for a fresh game update…')
 		const canClear =
 			!readOnly &&
