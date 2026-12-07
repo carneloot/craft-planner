@@ -40,29 +40,42 @@ export function Button<M>(
 export const isDone = (owned: number, needed: number) =>
 	owned > 0 && owned >= needed
 
-/** Sets or clears the owned quantity required to complete an item. */
-export function DoneToggle<M>(
-	h: Html.H<M>,
-	item: string,
-	done: boolean,
-	onPress: M,
-	compact = false
-) {
-	return h.button
-		.attrs({
-			type: 'button',
-			'aria-label': `Mark ${item} as done`,
-			'aria-pressed': done ? 'true' : 'false',
-			title: done ? 'Mark as not done' : 'Mark as done',
-		})
-		.on('click', onPress)
+/** Shows whether inventory covers an item; Done follows the counts. */
+export function DoneMark<M>(h: Html.H<M>, done: boolean) {
+	return h.span
+		.attrs({ role: 'img', 'aria-label': done ? 'Done' : 'Not done' })
 		.class(
-			'flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium hover:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember',
+			'grid size-5 shrink-0 place-items-center text-sm',
+			done ? 'text-moss' : 'text-muted-foreground'
+		)
+		.children(done ? '✓' : '○')
+}
+
+/** Owned against needed, as "7 / 9" over a bar. */
+export function Progress<M>(h: Html.H<M>, owned: number, needed: number) {
+	if (needed === 0)
+		return h.span
+			.class('w-24 shrink-0 text-xs text-muted-foreground')
+			.children('No more needed')
+	const done = isDone(owned, needed)
+	const share = needed > 0 ? Math.min(1, owned / needed) : 1
+	return h.span
+		.class(
+			'flex w-24 shrink-0 flex-col gap-1 text-xs tabular-nums',
 			done ? 'text-moss' : 'text-muted-foreground'
 		)
 		.children(
-			h.span.attr('aria-hidden', 'true').children(done ? '☑' : '☐'),
-			h.span.class(compact ? 'sr-only' : '').children('Done')
+			h.span.children(
+				`${formatQty(owned)} / ${formatQty(needed)}${done ? ' · Done' : ''}`
+			),
+			h.span
+				.attr('aria-hidden', 'true')
+				.class('h-1 overflow-hidden rounded-full bg-surface-5')
+				.children(
+					h.span
+						.class('block h-full rounded-full', done ? 'bg-moss' : 'bg-ember')
+						.style({ width: `${share * 100}%` })
+				)
 		)
 }
 
