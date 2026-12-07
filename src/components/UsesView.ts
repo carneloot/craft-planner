@@ -2,8 +2,8 @@ import type { GameData, Recipe } from '#domain/Recipe'
 import { usesOf } from '#domain/uses'
 import type { Html } from 'effect/ui/html'
 
-import { usesIndexFor } from './plans.ts'
-import { Button, formatQty, SectionTitle } from './ui.ts'
+import { indexFor, kindsFor, usesIndexFor } from './plans.ts'
+import { Button, formatQty, kindClass, SectionTitle } from './ui.ts'
 
 const stations = (recipe: Recipe) => recipe.stations.join(' + ') || 'By hand'
 
@@ -24,18 +24,24 @@ export function UsesView<M>(
 	const total =
 		new Set(direct.map((recipe) => recipe.output.item)).size +
 		further.reduce((sum, items) => sum + items.length, 0)
+	const kindOf = kindsFor(indexFor(options.game))
 	const ItemLink = (item: string) =>
 		h.button
 			.attrs({ type: 'button', title: `Show what ${item} is used for` })
 			.on('click', options.onShowUses(item))
-			.class('cursor-pointer text-left hover:text-ember hover:underline')
+			.class(
+				'cursor-pointer text-left hover:underline',
+				kindClass(kindOf(item))
+			)
 			.children(item)
 
 	return h.div
 		.class('flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4')
 		.children(
 			h.div.children(
-				h.h2.class('text-lg font-semibold').children(options.item),
+				h.h2
+					.class('text-lg font-semibold', kindClass(kindOf(options.item)))
+					.children(options.item),
 				h.p
 					.class('text-sm text-muted-foreground')
 					.children(

@@ -36,6 +36,67 @@ export function Button<M>(
 	return FluidButton(h, { children: label, onPress, variant, size: 'compact' })
 }
 
+/**
+ * Base items are gathered, intermediates are crafted into something else,
+ * and targets are what the plan makes.
+ */
+export type ItemKind = 'base' | 'intermediate' | 'target'
+
+/** The text color for an item's kind; targets keep the default color. */
+export const kindClass = (kind: ItemKind) =>
+	kind === 'base'
+		? 'text-base-item'
+		: kind === 'intermediate'
+			? 'text-intermediate'
+			: ''
+
+/** The SVG fill for an item's kind. */
+export const kindColor = (kind: ItemKind) =>
+	kind === 'base'
+		? 'var(--color-base-item)'
+		: kind === 'intermediate'
+			? 'var(--color-intermediate)'
+			: 'var(--foreground)'
+
+/** Explains the two item colors. */
+export function KindLegend<M>(h: Html.H<M>) {
+	const entry = (kind: ItemKind, label: string) =>
+		h.span
+			.class('flex items-center gap-1.5')
+			.children(
+				h.span
+					.attr('aria-hidden', 'true')
+					.class(
+						'size-2 rounded-full',
+						kind === 'base' ? 'bg-base-item' : 'bg-intermediate'
+					),
+				h.span.class(kindClass(kind)).children(label)
+			)
+	return h.p
+		.attrs({ 'aria-label': 'Item colors' })
+		.class('flex shrink-0 items-center gap-3 text-xs')
+		.children(entry('base', 'Gathered'), entry('intermediate', 'Crafted'))
+}
+
+/** An item's name in its kind's color. */
+export function ItemName<M>(h: Html.H<M>, item: string, kind: ItemKind) {
+	return h.span.class(kindClass(kind)).children(item)
+}
+
+/** Stacks as "4 Linen · 8 Shroud Sack", each name in its kind's color. */
+export function StackList<M>(
+	h: Html.H<M>,
+	stacks: ReadonlyArray<{ readonly item: string; readonly qty: number }>,
+	kindOf: (item: string) => ItemKind,
+	separator = ' · '
+) {
+	return stacks.flatMap((stack, i) => [
+		i > 0 ? separator : '',
+		`${formatQty(stack.qty)} `,
+		ItemName(h, stack.item, kindOf(stack.item)),
+	])
+}
+
 /** An owned item is done once inventory covers its demand. */
 export const isDone = (owned: number, needed: number) =>
 	owned > 0 && owned >= needed

@@ -8,6 +8,8 @@ import type { GameData } from '#domain/Recipe'
 import { indexUses, type UsesIndex } from '#domain/uses'
 import type { SavedPlan } from '#state/SavedPlans'
 
+import type { ItemKind } from './ui.ts'
+
 const indexes = new WeakMap<GameData, RecipeIndex>()
 
 /** The game's recipes by output item, built once per game. */
@@ -35,6 +37,28 @@ export function planFor(index: RecipeIndex, saved: SavedPlan) {
 		byPlan.set(saved, plan)
 	}
 	return plan
+}
+
+/**
+ * Each item's kind: the plan's targets, the items it crafts, and the items it
+ * gathers. Items outside the plan count as intermediates when they have a
+ * recipe.
+ */
+export function kindsFor(
+	index: RecipeIndex,
+	plan?: Plan,
+	targets: ReadonlyArray<{ readonly item: string }> = []
+): (item: string) => ItemKind {
+	const targetItems = new Set(targets.map((target) => target.item))
+	const crafted = new Map(
+		plan?.nodes.map((node) => [node.item, node.recipe !== undefined])
+	)
+	return (item) =>
+		targetItems.has(item)
+			? 'target'
+			: (crafted.get(item) ?? index.has(item))
+				? 'intermediate'
+				: 'base'
 }
 
 const usesIndexes = new WeakMap<GameData, UsesIndex>()

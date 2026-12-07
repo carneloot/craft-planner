@@ -12,13 +12,14 @@ import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { Button as FluidButton } from '../fluid/components/button'
+import { Icon } from '../fluid/components/icons'
 import { Select } from '../fluid/components/select'
 import { Tabs } from '../fluid/components/tabs'
 import { AppRoute } from '../routes.ts'
 import { Inventory } from './Inventory.ts'
 import { ItemPicker } from './ItemPicker.ts'
-import { PlanGraph } from './PlanGraph.ts'
-import { indexFor, planFor } from './plans.ts'
+import { Focus, PlanGraph } from './PlanGraph.ts'
+import { indexFor, kindsFor, planFor } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
 import {
 	Button,
@@ -26,6 +27,11 @@ import {
 	formatCraftTime,
 	formatQty,
 	isDone,
+	type ItemKind,
+	ItemName,
+	kindClass,
+	KindLegend,
+	StackList,
 	parseQty,
 	Progress,
 	QtyInput,
@@ -49,6 +55,21 @@ const CopyLink = Command.make(
 			Effect.as(true),
 			Effect.orElseSucceed(() => false)
 		)
+)
+
+/** Scrolls the first highlighted step into view once it is drawn. */
+const ScrollToFocus = Command.make('ScrollToFocus', {}, () =>
+	Effect.promise(
+		() =>
+			new Promise<void>((resolve) =>
+				requestAnimationFrame(() => {
+					document
+						.querySelector('ol [aria-current="true"]')
+						?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+					resolve()
+				})
+			)
+	)
 )
 
 /** Waits before the Copy link button goes back to its label. */
@@ -84,6 +105,7 @@ const PlannerMessage = UiSchema.TaggedEnum({
 		change: Schema.Record(Schema.String, Schema.Number),
 	},
 	ClickedUndo: {},
+	ClickedShow: { item: Schema.String },
 })
 
 /** A recorded craft, kept so Undo can reverse exactly what it changed. */
@@ -119,6 +141,7 @@ type SavedPlanMessage = Exclude<
 			| 'ReplacedInventory'
 			| 'RecordedCraft'
 			| 'ClickedUndo'
+			| 'ClickedShow'
 	}
 >
 
@@ -195,6 +218,8 @@ export const Planner = Html.component({
 		/** The item whose uses the Uses tab shows. */
 		usesItem: Schema.NullOr(Schema.String),
 		copy: CopyState,
+		/** The sidebar item to show in Graph or Steps. */
+		focus: Schema.NullOr(Focus),
 		open: Schema.NullOr(OpenStep),
 		inventoryOpen: Schema.Boolean,
 		/** Recorded crafts, oldest first. Undo reverses the newest. */
@@ -213,6 +238,7 @@ export const Planner = Html.component({
 		tab: 'graph' as const,
 		usesItem: null,
 		copy: 'idle' as const,
+		focus: null,
 		open: null,
 		inventoryOpen: false,
 		recorded: [],
@@ -241,7 +267,17 @@ export const Planner = Html.component({
 			case 'SettledCopy':
 				return $.evolve({ copy: 'idle' })
 			case 'ClickedTab':
-				return $.evolve({ tab: message.tab })
+				return $.evolve({ tab: message.tab, focus: null })
+			case 'ClickedShow': {
+				const tab = $.model.tab === 'uses' ? 'graph' : $.model.tab
+				const next = $.evolve({
+					tab,
+					focus: { item: message.item, seq: ($.model.focus?.seq ?? 0) + 1 },
+				})
+				return tab === 'steps'
+					? next.run(ScrollToFocus.make().pipe(Command.asNoop))
+					: next
+			}
 			case 'ClickedRecord':
 			case 'ClickedMore': {
 				const panel = message._tag === 'ClickedRecord' ? 'record' : 'more'
@@ -315,6 +351,17 @@ export const Planner = Html.component({
 				const saved = h.reads.saved
 				const index = indexFor(game)
 				const plan = planFor(index, saved)
+				const kindOf = kindsFor(index, plan, saved.targets)
+				const where = model.tab === 'steps' ? 'steps' : 'graph'
+				const ShowButton = (item: string) =>
+					plan.nodes.some((node) => node.item === item) &&
+					FluidButton(h, {
+						children: Icon('search'),
+						label: `Show ${item} in ${where}`,
+						variant: 'ghost',
+						size: 'icon-compact',
+						onPress: PlannerMessage.ClickedShow({ item }),
+					})
 				const needed = (item: string) =>
 					plan.nodes.find((node) => node.item === item)?.needed ?? 0
 				const done = (item: string) =>
@@ -376,6 +423,7 @@ export const Planner = Html.component({
 														h.span
 															.class('min-w-0 flex-1 truncate text-sm')
 															.children(target.item),
+														ShowButton(target.item),
 														QtyInput(h, {
 															label: `${target.item} quantity`,
 															value: target.qty,
@@ -436,18 +484,24 @@ export const Planner = Html.component({
 														`${formatQty(stack.qty)} left to gather`
 													)
 													.class(
-														'w-14 shrink-0 text-right text-sm font-semibold text-moss'
+														'w-14 shrink-0 text-right text-sm font-semibold text-base-item'
 													)
 													.children(formatQty(stack.qty)),
 												h.span
 													.class('min-w-0 flex-1 text-sm')
 													.children(
-														h.span.class('block truncate').children(stack.item),
+														h.span
+															.class(
+																'block truncate',
+																kindClass(kindOf(stack.item))
+															)
+															.children(stack.item),
 														needed(stack.item) === 0 &&
 															h.span
 																.class('text-xs text-muted-foreground')
 																.children('No more needed')
 													),
+												ShowButton(stack.item),
 												index.has(stack.item) &&
 													saved.gather.includes(stack.item) &&
 													Button(
@@ -506,14 +560,21 @@ export const Planner = Html.component({
 							),
 						model.tab !== 'uses' &&
 							saved.targets.length > 0 &&
-							h.p
+							h.div
 								.class(
-									'shrink-0 border-b border-border px-4 py-2 text-sm text-muted-foreground'
+									'flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-2'
 								)
 								.children(
-									'Total crafting time ',
-									h.b.class('text-foreground').children(formatCraftTime(total)),
-									', if every timed step runs one after another'
+									h.p
+										.class('text-sm text-muted-foreground')
+										.children(
+											'Total crafting time ',
+											h.b
+												.class('text-foreground')
+												.children(formatCraftTime(total)),
+											', if every timed step runs one after another'
+										),
+									KindLegend(h)
 								),
 						model.tab === 'uses'
 							? h.div.class('flex min-h-0 flex-1 flex-col').children(
@@ -556,6 +617,7 @@ export const Planner = Html.component({
 											props: {
 												gameId: h.props.gameId,
 												targets: saved.targets.map((target) => target.item),
+												...(model.focus ? { focus: model.focus } : {}),
 											},
 											onEmit: {
 												RequestedRecord: ({ item, qty, change }) =>
@@ -576,12 +638,14 @@ export const Planner = Html.component({
 											h,
 											h.props.gameId,
 											steps.toReversed(),
+											kindOf,
+											model.focus?.item ?? null,
 											index,
 											saved,
 											h.reads.settings.productionSpeed,
 											model.open
 										),
-						model.tab !== 'uses' && UndoBar(h, model.recorded)
+						model.tab !== 'uses' && UndoBar(h, model.recorded, kindOf)
 					)
 				)
 			},
@@ -593,6 +657,8 @@ function StepItems<M extends PlannerMessage>(
 	h: Html.H<M>,
 	gameId: string,
 	steps: ReadonlyArray<PlanNode>,
+	kindOf: (item: string) => ItemKind,
+	focus: string | null,
 	index: RecipeIndex,
 	saved: SavedPlan,
 	speed: number,
@@ -611,9 +677,16 @@ function StepItems<M extends PlannerMessage>(
 				// An ingredient its consumers no longer need is finished too.
 				const done = isDone(owned, step.needed) || step.needed === 0
 				const panel = open?.item === step.item ? open.panel : null
+				// A gathered item shows the steps that use it.
+				const focused =
+					focus !== null &&
+					(step.item === focus ||
+						recipe.inputs.some((input) => input.item === focus))
 				return h.li
 					.key(step.item)
+					.attr('aria-current', focused ? 'true' : 'false')
 					.class(
+						focused && 'ring-2 ring-ember',
 						'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-surface-3 px-4 py-3',
 						done && 'plan-item-done'
 					)
@@ -622,42 +695,42 @@ function StepItems<M extends PlannerMessage>(
 						h.span
 							.class('w-6 text-sm text-muted-foreground')
 							.children(`${position + 1}.`),
-						h.div
-							.class('min-w-48 flex-1')
-							.children(
-								step.crafts === 0
-									? h.p
-											.class('text-sm text-muted-foreground')
-											.children(
-												`${step.item}: ${step.needed === 0 ? 'no more needed' : 'covered by inventory'}`
-											)
-									: h.p
-											.class('text-sm')
-											.children(
-												'Craft ',
-												h.b(`${formatQty(step.crafts)}×`),
-												` ${step.item}`,
-												h.span
-													.class('text-muted-foreground')
-													.children(
-														` → ${formatQty(step.crafts * recipe.output.qty)}`,
-														step.surplus > 0
-															? `, ${formatQty(step.surplus)} spare`
-															: ''
-													)
-											),
-								step.crafts > 0 &&
-									h.p
-										.class('text-xs text-muted-foreground')
+						h.div.class('min-w-48 flex-1').children(
+							step.crafts === 0
+								? h.p
+										.class('text-sm text-muted-foreground')
 										.children(
-											recipe.inputs
-												.map(
-													(input) =>
-														`${formatQty(input.qty * step.crafts)} ${input.item}`
-												)
-												.join(' · ')
+											ItemName(h, step.item, kindOf(step.item)),
+											`: ${step.needed === 0 ? 'no more needed' : 'covered by inventory'}`
 										)
-							),
+								: h.p
+										.class('text-sm')
+										.children(
+											'Craft ',
+											h.b(`${formatQty(step.crafts)}×`),
+											' ',
+											ItemName(h, step.item, kindOf(step.item)),
+											h.span
+												.class('text-muted-foreground')
+												.children(
+													` → ${formatQty(step.crafts * recipe.output.qty)}`,
+													step.surplus > 0
+														? `, ${formatQty(step.surplus)} spare`
+														: ''
+												)
+										),
+							step.crafts > 0 &&
+								h.p.class('text-xs text-muted-foreground').children(
+									...StackList(
+										h,
+										recipe.inputs.map((input) => ({
+											item: input.item,
+											qty: input.qty * step.crafts,
+										})),
+										kindOf
+									)
+								)
+						),
 						Duration.isPositive(duration) &&
 							h.span
 								.class('text-sm text-ember')
@@ -756,13 +829,14 @@ function StepItems<M extends PlannerMessage>(
 /** The newest recorded craft, with Undo; earlier ones undo in turn. */
 function UndoBar<M extends PlannerMessage>(
 	h: Html.H<M>,
-	recorded: ReadonlyArray<typeof RecordedCraft.Type>
+	recorded: ReadonlyArray<typeof RecordedCraft.Type>,
+	kindOf: (item: string) => ItemKind
 ) {
 	const last = recorded.at(-1)
 	if (!last) return null
 	const used = Object.entries(last.change)
 		.filter(([, qty]) => qty < 0)
-		.map(([item, qty]) => `${formatQty(-qty)} ${item}`)
+		.map(([item, qty]) => ({ item, qty: -qty }))
 	return h.div
 		.attrs({ role: 'status' })
 		.class(
@@ -772,8 +846,10 @@ function UndoBar<M extends PlannerMessage>(
 			h.span
 				.class('min-w-0 flex-1')
 				.children(
-					`Recorded ${formatQty(last.qty)} ${last.item}`,
-					used.length > 0 ? `, used ${used.join(', ')}` : ''
+					`Recorded ${formatQty(last.qty)} `,
+					ItemName(h, last.item, kindOf(last.item)),
+					used.length > 0 ? ', used ' : '',
+					...StackList(h, used, kindOf, ', ')
 				),
 			recorded.length > 1 &&
 				h.span
