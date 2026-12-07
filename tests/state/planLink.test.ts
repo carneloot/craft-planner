@@ -21,6 +21,7 @@ describe('PlanCode', () => {
 	it('round-trips a plan and arranged nodes, dropping owned counts of 0', () => {
 		const arranged = {
 			...plan,
+			ingredientChoice: { 'group:any-fish-parts': '2244383765' },
 			nodePositions: { '170689373': { x: -120.5, y: 84 } },
 		}
 		const code = encode(arranged)

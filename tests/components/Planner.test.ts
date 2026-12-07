@@ -109,6 +109,135 @@ const groupedPlan = {
 	inventory: { Bones: 5, Teeth: 3 },
 }
 
+layer(
+	uiLayer({ ...emptyPlan, targets: [{ item: 'Dust', qty: 3 }] }, '/', {
+		...groupedGame,
+		recipes: [
+			...groupedGame.recipes,
+			{
+				id: 'bones',
+				output: { item: 'Bones', qty: 1 },
+				inputs: [{ item: 'Ore', qty: 2 }],
+				stations: [],
+			},
+			{
+				id: 'teeth',
+				output: { item: 'Teeth', qty: 2 },
+				inputs: [{ item: 'Wood', qty: 3 }],
+				stations: [],
+			},
+		],
+	}),
+	{ buildPerTest: true }
+)('Craftable group selection', (it) => {
+	it.effect(
+		'switches alternatives from an unused item or the group, keeping stock first',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				const teeth = HtmlLocator.role('button', {
+					name: /^Fish Teeth, 6 needed\. Alternative · Craft 3×/,
+				})
+				yield* p.expect(teeth).toExist()
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: /^Fish Bones, 6 needed\. Craft 6×/,
+						})
+					)
+					.toExist()
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: /^Wood, 9 needed\. Alternative · Gather 9$/,
+						})
+					)
+					.toExist()
+				yield* p.keydown(teeth, 'Enter')
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Use for Any Fish Parts' })
+				)
+				expect(
+					registry.get(SavedPlans.family(game.id)).ingredientChoice
+				).toEqual({
+					Parts: 'Teeth',
+				})
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: /^Fish Teeth, 6 needed\. Craft 3×/,
+						})
+					)
+					.toExist()
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Show Wood in graph' }))
+					.toExist()
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Show Ore in graph' }))
+					.toBeAbsent()
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: /^Fish Bones, 6 needed\. Alternative · Craft 6×/,
+						})
+					)
+					.toExist()
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: /^Ore, 12 needed\. Alternative · Gather 12$/,
+						})
+					)
+					.toExist()
+				const group = HtmlLocator.role('button', {
+					name: /^Any Fish Parts for Dust,/,
+				})
+				yield* p.keydown(group, 'Enter')
+				yield* p.type(
+					HtmlLocator.role('spinbutton', { name: 'Fish Scales owned' }),
+					'2'
+				)
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: /^Fish Teeth, 4 needed\. Craft 2×/,
+						})
+					)
+					.toExist()
+				yield* p.click(
+					HtmlLocator.role('combobox', {
+						name: 'Ingredient to craft for Any Fish Parts',
+					})
+				)
+				yield* p.click(HtmlLocator.role('option', { name: /^Fish Bones$/ }))
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: /^Fish Bones, 4 needed\. Craft 4×/,
+						})
+					)
+					.toExist()
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Show Ore in graph' }))
+					.toExist()
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Show Wood in graph' }))
+					.toBeAbsent()
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: /^Fish Teeth, 4 needed\. Alternative · Craft 2×/,
+						})
+					)
+					.toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+					Scales: 2,
+				})
+			})
+	)
+})
+
 layer(uiLayer(groupedPlan, '/', groupedGame), { buildPerTest: true })(
 	'Ingredient groups',
 	(it) => {
@@ -955,6 +1084,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 					...helmetPlan,
 					inventory: { Helmet: 2, Ore: 9, Wood: 13 },
 					recipeChoice: { Bars: 'bars' },
+					ingredientChoice: { Parts: 'Bones' },
 					gather: ['Wood'],
 					nodePositions: { Helmet: { x: 130, y: 75 } },
 				}
@@ -966,6 +1096,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 					...saved,
 					targets: [],
 					recipeChoice: {},
+					ingredientChoice: {},
 					gather: [],
 				})
 				yield* p

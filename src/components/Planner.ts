@@ -99,6 +99,7 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	ClickedGatherInstead: { item: Schema.String },
 	ClickedCraft: { item: Schema.String },
 	PickedRecipe: { item: Schema.String, recipeId: Schema.String },
+	PickedIngredient: { group: Schema.String, item: Schema.String },
 	ClickedTab: { tab: Tab },
 	PickedUsesItem: { item: Schema.String },
 	ClickedCopyLink: {},
@@ -209,13 +210,25 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 				),
 			}
 		case 'ClickedClearTargets':
-			return { ...saved, targets: [], recipeChoice: {}, gather: [] }
+			return {
+				...saved,
+				targets: [],
+				recipeChoice: {},
+				ingredientChoice: {},
+				gather: [],
+			}
 		case 'ClickedRemoveTarget': {
 			const targets = saved.targets.filter(
 				(target) => target.item !== message.item
 			)
 			return targets.length === 0
-				? { ...saved, targets, recipeChoice: {}, gather: [] }
+				? {
+						...saved,
+						targets,
+						recipeChoice: {},
+						ingredientChoice: {},
+						gather: [],
+					}
 				: { ...saved, targets }
 		}
 		case 'UpdatedOwned':
@@ -240,6 +253,17 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 					...saved.recipeChoice,
 					[message.item]: message.recipeId,
 				},
+			}
+		case 'PickedIngredient':
+			return {
+				...saved,
+				ingredientChoice: {
+					...saved.ingredientChoice,
+					[message.group]: message.item,
+				},
+				gather: saved.gather.filter(
+					(item) => item !== message.group && item !== message.item
+				),
 			}
 	}
 }
@@ -804,6 +828,8 @@ export const Planner = Html.component({
 													PlannerMessage.ClickedCraft({ item }),
 												RequestedRecipe: ({ item, recipeId }) =>
 													PlannerMessage.PickedRecipe({ item, recipeId }),
+												RequestedIngredient: ({ group, item }) =>
+													PlannerMessage.PickedIngredient({ group, item }),
 												RequestedUses: ({ item }) =>
 													PlannerMessage.RequestedUsesInGraph({ item }),
 												RequestedMoveNode: ({ item, position }) =>

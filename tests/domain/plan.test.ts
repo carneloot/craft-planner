@@ -242,6 +242,43 @@ describe('planCrafting', () => {
 		expect(raw(gathered)).toEqual({ Teeth: 2 })
 	})
 
+	it('expands the chosen craftable alternative without requiring the other recipes', () => {
+		const list = [
+			recipe('product', ['Product', 1], [['Material', 2]]),
+			recipe('fiber', ['Fiber', 1], [['Wood', 2]]),
+			recipe('reed', ['Reed', 4], [['Ore', 3]]),
+		]
+		for (const [group, needed, ore] of [
+			[{ mode: 'units', members: ['Fiber', 'Reed'] }, 5, 6],
+			[
+				{
+					mode: 'batches',
+					costs: {
+						'2': [
+							{ item: 'Fiber', qty: 2 },
+							{ item: 'Reed', qty: 3 },
+						],
+					},
+				},
+				9,
+				9,
+			],
+		] satisfies [IngredientGroups[string], number, number][]) {
+			const result = plan(
+				[['Product', 3]],
+				{
+					ingredientGroups: { Material: group },
+					ingredientChoice: { Material: 'Reed' },
+					inventory: { Fiber: 1 },
+				},
+				list
+			)
+			expect(node(result, 'Reed')?.needed).toBe(needed)
+			expect(node(result, 'Fiber')).toBeUndefined()
+			expect(raw(result)).toEqual({ Ore: ore })
+		}
+	})
+
 	it('expands weighted group shortages using each consumer’s native cost', () => {
 		const result = plan(
 			[

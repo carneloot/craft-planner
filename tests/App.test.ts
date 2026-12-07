@@ -216,6 +216,7 @@ layer(
 			...helmetPlan,
 			targets: [...helmetPlan.targets, { item: 'Barstool', qty: 1 }],
 			recipeChoice: { Bars: 'bars-furnace' },
+			ingredientChoice: { Parts: 'Bones' },
 			gather: ['Bars'],
 			inventory: { Bars: 3 },
 		},
@@ -235,6 +236,7 @@ layer(
 				expect(registry.get(SavedPlans.family(game.id))).toEqual({
 					...helmetPlan,
 					recipeChoice: { Bars: 'bars-furnace' },
+					ingredientChoice: { Parts: 'Bones' },
 					gather: ['Bars'],
 					inventory: { Bars: 3 },
 				})
@@ -244,6 +246,7 @@ layer(
 				expect(router.location().url).toBe('/enshrouded')
 				expect(registry.get(SavedPlans.family(game.id))).toEqual({
 					...emptyPlan,
+					ingredientChoice: {},
 					inventory: { Bars: 3 },
 				})
 				expect(registry.get(Settings.family(game.id))).toEqual({

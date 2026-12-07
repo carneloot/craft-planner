@@ -17,6 +17,10 @@ export const SavedPlan = Schema.Struct({
 	targets: Schema.Array(Stack),
 	/** Recipe ID per item, for items with several recipes. */
 	recipeChoice: Schema.Record(Schema.String, Schema.String),
+	/** Native item to craft per ingredient group; absent in older plans. */
+	ingredientChoice: Schema.optionalKey(
+		Schema.Record(Schema.String, Schema.String)
+	),
 	/** Items gathered even though they have a recipe. */
 	gather: Schema.Array(Schema.String),
 	/** Items already owned. */
