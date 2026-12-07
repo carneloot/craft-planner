@@ -113,6 +113,45 @@ layer(uiLayer(groupedPlan, '/', groupedGame), { buildPerTest: true })(
 	'Ingredient groups',
 	(it) => {
 		it.effect(
+			'shows every option until allocation, then only allocated group inputs',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					const saved = registry.get(SavedPlans.family(game.id))
+					registry.set(SavedPlans.family(game.id), { ...saved, inventory: {} })
+					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					const scales = HtmlLocator.role('button', { name: /^Fish Scales,/ })
+					const teeth = HtmlLocator.role('button', { name: /^Fish Teeth,/ })
+					const bones = HtmlLocator.role('button', {
+						name: /^Fish Bones, 3 needed/,
+					})
+					yield* p.expect(scales).toHaveAccessibleName(/Not owned$/)
+					yield* p.expect(teeth).toHaveAccessibleName(/Not owned$/)
+					yield* p.expect(bones).toExist()
+					for (const inventory of [
+						{ Bones: 3, Teeth: 1, Scales: 0 },
+						{ Bones: 3, Teeth: 10, Scales: 9 },
+					]) {
+						registry.set(SavedPlans.family(game.id), { ...saved, inventory })
+						yield* p.expect(scales).toBeAbsent()
+						yield* p.expect(teeth).toExist()
+						// Bones are reserved for Tool, not a group input to Dust.
+						yield* p.expect(bones).toHaveAccessibleName(/Covered by inventory$/)
+						expect(
+							p.root.all(Locator.attr('marker-end', 'url(#arrow)'))
+						).toHaveLength(3)
+					}
+					registry.set(SavedPlans.family(game.id), {
+						...saved,
+						inventory: { Bones: 3, Teeth: 0, Scales: 0 },
+					})
+					yield* p.expect(scales).toHaveAccessibleName(/Not owned$/)
+					yield* p.expect(teeth).toHaveAccessibleName(/Not owned$/)
+					yield* p.expect(bones).toExist()
+				})
+		)
+
+		it.effect(
 			'edits actual stock, shows group coverage, and records only unreserved members with undo',
 			() =>
 				Effect.gen(function* () {
@@ -130,11 +169,11 @@ layer(uiLayer(groupedPlan, '/', groupedGame), { buildPerTest: true })(
 							HtmlLocator.role('button', { name: /^Fish Teeth, 3 needed/ })
 						)
 						.toExist()
-					// A short junction shows every option, even unowned ones.
+					// Once stock is allocated, unused alternatives stay in the panel.
 					const scales = HtmlLocator.role('button', {
 						name: /^Fish Scales, 0 owned\. Not owned/,
 					})
-					yield* p.expect(scales).toExist()
+					yield* p.expect(scales).toBeAbsent()
 					const group = HtmlLocator.role('button', {
 						name: /^Any Fish Parts for Dust, 6 needed/,
 					})
@@ -271,6 +310,33 @@ layer(
 				yield* p
 					.expect(tool)
 					.toHaveAccessibleName(/Done\. Covered by inventory$/)
+				const dustPlan = { ...saved, targets: [{ item: 'Dust', qty: 3 }] }
+				const teeth = HtmlLocator.role('button', { name: /^Fish Teeth,/ })
+				registry.set(SavedPlans.family(game.id), {
+					...dustPlan,
+					inventory: { Bones: 5, Teeth: 0 },
+				})
+				yield* p.expect(teeth).toBeAbsent()
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: /^Any Fish Parts for Dust, 3 needed\. 2 of 3 batches short/,
+						})
+					)
+					.toExist()
+				registry.set(SavedPlans.family(game.id), {
+					...dustPlan,
+					inventory: { Bones: 4, Teeth: 0 },
+				})
+				// Owned stock that cannot pay for a batch is not an allocation.
+				yield* p.expect(teeth).toHaveAccessibleName(/Not owned$/)
+				yield* p
+					.expect(
+						HtmlLocator.role('button', {
+							name: 'Fish Bones, 4 owned. Owned, not used',
+						})
+					)
+					.toExist()
 			})
 	)
 

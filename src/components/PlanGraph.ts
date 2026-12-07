@@ -102,9 +102,9 @@ const choiceId = (group: string, consumer: string) =>
 const graphs = new WeakMap<Plan, GraphPlan>()
 
 /**
- * Shows unit groups as shared junctions, fed by the native members the player
- * owns or uses. Batch groups keep one junction per recipe because their costs
- * differ. A short junction shows every option that could be gathered.
+ * Shows unit groups as shared junctions, fed by allocated native stock.
+ * Batch groups keep one junction per recipe because their costs differ.
+ * A junction with unmet demand and no allocation shows every native option.
  * Groups that are targets keep their node.
  */
 function choiceGraph(
@@ -146,12 +146,15 @@ function choiceGraph(
 			(sum, stock) => sum + stock.qty / perUnit(stock.item),
 			0
 		)
-		const short = covered < edge.qty
+		const showOptions =
+			group.mode === 'units'
+				? groupNode.fromInventory === 0 && groupNode.needed > 0
+				: covered === 0 && edge.qty > 0
 		const members = [edge.from, ...options.map((option) => option.item)]
 		for (const item of members) {
 			const used = stocks.find((stock) => stock.item === item)?.qty ?? 0
 			const owned = (inventory[item] ?? 0) > 0
-			if (used === 0 && !owned && (!short || item === edge.from)) continue
+			if (used === 0 && (!showOptions || item === edge.from)) continue
 			const option = options.find((option) => option.item === item)
 			const connection = edges.find(
 				(edge) => edge.from === item && edge.to === id

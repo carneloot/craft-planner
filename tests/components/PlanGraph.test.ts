@@ -401,7 +401,7 @@ for (const owned of [0, 5, 9]) {
 					{ item: 'Wax', qty: 1 },
 					{ item: 'String', qty: 1 },
 				],
-				inventory: { Fiber: owned },
+				inventory: { Fiber: owned, Reed: owned === 9 ? 9 : 0 },
 			},
 			'/',
 			fiberGame
@@ -425,7 +425,10 @@ for (const owned of [0, 5, 9]) {
 						covered === 7 ? 'Covered by inventory' : `${7 - covered} short`
 					)
 					// Two consumers, plus each visible native option, each have one connection.
-					expect(p.root.all(connections)).toHaveLength(covered === 7 ? 3 : 4)
+					expect(p.root.all(connections)).toHaveLength(covered > 0 ? 3 : 4)
+					const reed = HtmlLocator.role('button', { name: /^Reed,/ })
+					if (covered > 0) yield* p.expect(reed).toBeAbsent()
+					else yield* p.expect(reed).toHaveAccessibleName(/Not owned$/)
 					yield* p.keydown(choices, 'Enter')
 					yield* p
 						.expect(HtmlLocator.role('dialog', { name: 'Any Fiber' }))
