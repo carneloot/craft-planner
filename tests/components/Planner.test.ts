@@ -62,8 +62,20 @@ layer(uiLayer(groupedPlan, '/', groupedGame), { buildPerTest: true })(
 				Effect.gen(function* () {
 					const registry = yield* AtomRegistry.AtomRegistry
 					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					// Each recipe's group requirement is its own junction, fed by
+					// native item nodes; the shared group node is not drawn.
+					yield* p
+						.expect(
+							HtmlLocator.role('button', { name: /^Any Fish Parts, 6 needed/ })
+						)
+						.toBeAbsent()
+					yield* p
+						.expect(
+							HtmlLocator.role('button', { name: /^Fish Teeth, 3 needed/ })
+						)
+						.toExist()
 					const group = HtmlLocator.role('button', {
-						name: /^Any Fish Parts, 6 needed/,
+						name: /^Any Fish Parts for Dust, 6 needed/,
 					})
 					yield* p.keydown(group, 'Enter')
 					yield* p
@@ -167,16 +179,27 @@ layer(
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
 				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				// Costs and coverage belong to each recipe's own junction.
 				yield* p.keydown(
-					HtmlLocator.role('button', { name: /^Any Fish Parts, 3 needed/ }),
+					HtmlLocator.role('button', {
+						name: /^Any Fish Parts for Dust, 1 needed/,
+					}),
 					'Enter'
 				)
+				yield* p.expect(Locator.text('5 per craft')).toExist()
 				yield* p
-					.expect(Locator.text('Dust: 5 Fish Bones or 1 Fish Teeth per craft.'))
-					.toExist()
+					.expect(Locator.text('Covered by: '))
+					.toHaveText(/^Covered by: 1 Fish Teeth\./)
+				yield* p.keydown(
+					HtmlLocator.role('button', {
+						name: /^Any Fish Parts for Tool, 2 needed/,
+					}),
+					'Enter'
+				)
+				yield* p.expect(Locator.text('9 per craft')).toExist()
 				yield* p
-					.expect(Locator.text('Tool: 9 Fish Bones or 2 Fish Teeth per craft.'))
-					.toExist()
+					.expect(Locator.text('Covered by: '))
+					.toHaveText(/^Covered by: 9 Fish Bones\./)
 				yield* p.click(HtmlLocator.role('button', { name: 'Close' }))
 				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
 				yield* p.click(HtmlLocator.role('button', { name: 'Record Tool' }))

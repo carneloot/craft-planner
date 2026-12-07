@@ -1,6 +1,13 @@
 import { groupMembers, ingredientOptions } from '#domain/ingredients'
 import type { Plan, PlanNode, RecipeIndex } from '#domain/plan'
-import { type GameData, type Recipe, itemName } from '#domain/Recipe'
+import {
+	type GameData,
+	type IngredientGroup,
+	type IngredientGroups,
+	type Recipe,
+	type Stack,
+	itemName,
+} from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
 import { Rooms } from '#state/Rooms'
@@ -46,17 +53,174 @@ const MAX_SCALE = 3
 /** Movement in pixels under which a press counts as a click, not a drag. */
 const CLICK_SLOP = 4
 
+/** One recipe's ingredient-group requirement, shown as its own junction. */
+interface Choice {
+	readonly group: string
+	readonly consumer: string
+	readonly mode: IngredientGroup['mode']
+	/** Recipe batches, and the group amount each one needs. */
+	readonly batches: number
+	readonly perBatch: number
+	/** Native costs per batch (`batches`) or per unit (`units`). */
+	readonly options: ReadonlyArray<Stack>
+	readonly coveredBatches: number
+	/** Members left off the graph because they are neither owned nor used. */
+	readonly hidden: number
+}
+
+interface GraphNode extends PlanNode {
+	readonly choice?: Choice
+	/** An owned group member that this plan does not use. */
+	readonly spare?: boolean
+}
+
+interface GraphEdge {
+	from: string
+	to: string
+	qty: number
+	/** Shown instead of a quantity on an unused alternative. */
+	note?: string
+}
+
+interface GraphPlan {
+	readonly nodes: ReadonlyArray<GraphNode>
+	readonly edges: ReadonlyArray<GraphEdge>
+}
+
 interface Laid {
-	readonly nodes: ReadonlyArray<{ node: PlanNode; x: number; y: number }>
+	readonly nodes: ReadonlyArray<{ node: GraphNode; x: number; y: number }>
 	readonly edges: ReadonlyArray<{
 		from: string
 		to: string
 		qty: number
+		note?: string
 		points: ReadonlyArray<{ x: number; y: number }>
 	}>
 }
 
-const layouts = new WeakMap<Plan, Laid>()
+const choiceId = (group: string, consumer: string) =>
+	`${group}\u0000${consumer}`
+
+const graphs = new WeakMap<Plan, GraphPlan>()
+
+/**
+ * Replaces each shared group node with one junction per consuming recipe, fed
+ * by the native members the player owns or uses. Costs differ per recipe, so a
+ * junction belongs to its recipe. Groups that are targets keep their node.
+ */
+function choiceGraph(
+	plan: Plan,
+	groups: IngredientGroups,
+	inventory: Readonly<Record<string, number>>,
+	targets: ReadonlySet<string>
+): GraphPlan {
+	const cached = graphs.get(plan)
+	if (cached) return cached
+	const byItem = new Map<string, GraphNode>(
+		plan.nodes.map((node) => [node.item, node])
+	)
+	const extra = new Map<string, GraphNode>()
+	const edges: GraphEdge[] = []
+	const replaced = new Set<string>()
+	for (const edge of plan.edges) {
+		const group = groups[edge.from]
+		const groupNode = byItem.get(edge.from)
+		const consumer = byItem.get(edge.to)
+		const input = consumer?.recipe?.inputs.find(
+			(input) => input.item === edge.from
+		)
+		if (!group || !groupNode || !consumer || !input || targets.has(edge.from)) {
+			edges.push(edge)
+			continue
+		}
+		replaced.add(edge.from)
+		const id = choiceId(edge.from, edge.to)
+		const options = ingredientOptions(input, groups)
+		const stocks = groupNode.inventoryByConsumer?.[edge.to] ?? []
+		// Units per native item: a batch option pays `qty` for `perBatch` units.
+		const perUnit = (item: string) =>
+			group.mode === 'units' || item === edge.from
+				? 1
+				: options.find((option) => option.item === item)!.qty / input.qty
+		const covered = stocks.reduce(
+			(sum, stock) => sum + stock.qty / perUnit(stock.item),
+			0
+		)
+		const members = [edge.from, ...options.map((option) => option.item)]
+		let hidden = 0
+		for (const item of members) {
+			const used = stocks.find((stock) => stock.item === item)?.qty ?? 0
+			if (used === 0 && (inventory[item] ?? 0) <= 0) {
+				if (item !== edge.from) hidden++
+				continue
+			}
+			const option = options.find((option) => option.item === item)
+			edges.push({
+				from: item,
+				to: id,
+				qty: used,
+				...(used === 0 && option && group.mode === 'batches'
+					? { note: `${formatQty(option.qty)}/batch` }
+					: {}),
+			})
+			// Stock entered for the group itself becomes its own native node.
+			const known =
+				extra.get(item) ?? (item === edge.from ? undefined : byItem.get(item))
+			extra.set(
+				item,
+				known
+					? {
+							...known,
+							needed: known.needed + used,
+							fromInventory: known.fromInventory + used,
+							spare: known.spare && used === 0,
+						}
+					: {
+							item,
+							needed: used,
+							fromInventory: used,
+							crafts: 0,
+							surplus: 0,
+							gather: 0,
+							spare: used === 0,
+						}
+			)
+		}
+		extra.set(id, {
+			item: id,
+			needed: edge.qty,
+			fromInventory: covered,
+			inventoryUsed: stocks,
+			crafts: 0,
+			surplus: 0,
+			gather: edge.qty - covered,
+			choice: {
+				group: edge.from,
+				consumer: edge.to,
+				mode: group.mode,
+				batches: consumer.crafts,
+				perBatch: input.qty,
+				options,
+				coveredBatches: covered / input.qty,
+				hidden,
+			},
+		})
+		edges.push({ from: id, to: edge.to, qty: edge.qty })
+	}
+	const nodes = [
+		...plan.nodes
+			.filter((node) => !replaced.has(node.item))
+			.map((node) => extra.get(node.item) ?? node),
+		...[...extra.values()].filter(
+			(node) => !byItem.has(node.item) || replaced.has(node.item)
+		),
+	]
+	const graph = { nodes, edges }
+	graphs.set(plan, graph)
+	return graph
+}
+
+const layouts = new WeakMap<GraphPlan, Laid>()
 
 function routingInput(laid: Laid): RoutingInput {
 	return {
@@ -66,7 +230,7 @@ function routingInput(laid: Laid): RoutingInput {
 }
 
 /** Lays the plan out once per plan, ingredients left of what they make. */
-function layoutPlan(plan: Plan): Laid {
+function layoutPlan(plan: GraphPlan): Laid {
 	const cached = layouts.get(plan)
 	if (cached) return cached
 	// Stable insertion order keeps target selection order out of the layout.
@@ -122,6 +286,7 @@ function layoutPlan(plan: Plan): Laid {
 			from: edge.from,
 			to: edge.to,
 			qty: edge.qty,
+			...(edge.note ? { note: edge.note } : {}),
 			points: (graph.edge(edge.from, edge.to).points ?? []).map(
 				(p: { x: number; y: number }) => ({ x: p.x + PAD, y: p.y + PAD })
 			),
@@ -177,7 +342,7 @@ function positionLayout(
 }
 
 /** The item, everything that goes into it, and everything it goes into. */
-function supplyChain(plan: Plan, item: string): ReadonlySet<string> {
+function supplyChain(plan: GraphPlan, item: string): ReadonlySet<string> {
 	const chain = new Set([item])
 	const walk = (from: 'from' | 'to', to: 'from' | 'to') => {
 		const queue = [item]
@@ -196,7 +361,15 @@ function supplyChain(plan: Plan, item: string): ReadonlySet<string> {
 const truncate = (text: string, max: number) =>
 	text.length > max ? `${text.slice(0, max - 1)}…` : text
 
-function subtitle(node: PlanNode) {
+function subtitle(node: GraphNode) {
+	if (node.spare) return 'Owned, not used'
+	const choice = node.choice
+	if (choice && node.needed > 0 && node.gather > 0) {
+		const more = choice.hidden > 0 ? ` · +${choice.hidden} options` : ''
+		return choice.mode === 'batches'
+			? `${formatQty(choice.batches - choice.coveredBatches)} of ${formatQty(choice.batches)} batches short${more}`
+			: `${formatQty(node.gather)} short${more}`
+	}
 	if (node.needed === 0) return 'No more needed'
 	if (node.needed > 0 && node.fromInventory >= node.needed)
 		return 'Covered by inventory'
@@ -283,7 +456,7 @@ function centreOn(
 	item: string,
 	camera: Camera
 ): Camera | undefined {
-	const found = laid.nodes.find(({ node }) => node.item === item)
+	const found = graphItem(laid, item)
 	if (!found) return undefined
 	const scale = clampScale(Math.max(camera.scale, 1))
 	const panel = box.width >= 640 ? 300 : 0
@@ -371,6 +544,23 @@ export const PlanGraphEvents = UiSchema.TaggedEnum({
 	RequestedResetLayout: {},
 })
 
+function graphFor(game: GameData, saved: SavedPlan) {
+	return choiceGraph(
+		planFor(indexFor(game), saved),
+		game.ingredientGroups ?? {},
+		saved.inventory,
+		new Set(saved.targets.map((target) => target.item))
+	)
+}
+
+/** The node for an item, or its first junction when the item is a group. */
+function graphItem(laid: Laid, item: string) {
+	return (
+		laid.nodes.find(({ node }) => node.item === item) ??
+		laid.nodes.find(({ node }) => node.choice?.group === item)
+	)
+}
+
 function layoutOf(
 	game: AsyncResult.AsyncResult<GameData, unknown>,
 	saved: SavedPlan,
@@ -379,7 +569,7 @@ function layoutOf(
 ) {
 	if (!AsyncResult.isSuccess(game)) return undefined
 	let laid = positionLayout(
-		layoutPlan(planFor(indexFor(game.value), saved)),
+		layoutPlan(graphFor(game.value, saved)),
 		saved.nodePositions ?? {}
 	)
 	if (routed?.routes && routed.key === JSON.stringify(routingInput(laid))) {
@@ -511,8 +701,12 @@ export const PlanGraph = Html.component({
 								$.model.fitted && current ? fitCamera(box, current) : camera,
 						})
 			},
-			FocusedItem: ({ item }) => {
+			FocusedItem: ({ item: requested }) => {
 				const current = laid()
+				// A group is shown as junctions; focus the first one.
+				const item = current
+					? (graphItem(current, requested)?.node.item ?? requested)
+					: requested
 				const centred =
 					box && current ? centreOn(box, current, item, camera) : undefined
 				return centred
@@ -691,10 +885,15 @@ export const PlanGraph = Html.component({
 	view: (h, model) => {
 		const game = h.queries.game
 		if (!AsyncResult.isSuccess(game)) return h.div.class('flex-1')
-		const nameOf = (item: string) => itemName(game.value, item)
+		const nameOf = (item: string) =>
+			itemName(game.value, item.split('\u0000')[0]!)
 		const index = indexFor(game.value)
-		const plan = planFor(index, h.reads.saved)
-		const kindOf = kindsFor(index, plan, h.reads.saved.targets)
+		const plan = graphFor(game.value, h.reads.saved)
+		const kindOf = kindsFor(
+			index,
+			planFor(index, h.reads.saved),
+			h.reads.saved.targets
+		)
 		const laid = layoutOf(
 			game,
 			h.reads.saved,
@@ -707,9 +906,9 @@ export const PlanGraph = Html.component({
 		const focus = model.hovered ?? model.selected
 		const chain = focus ? supplyChain(plan, focus) : undefined
 		const dimmed = (item: string) => chain !== undefined && !chain.has(item)
-		const selected = laid.nodes.find(
-			({ node }) => node.item === model.selected
-		)?.node
+		const selected = model.selected
+			? graphItem(laid, model.selected)?.node
+			: undefined
 		const dragging =
 			Object.keys(model.pointers).length > 0 && model.moved >= CLICK_SLOP
 		const { x, y, scale } = model.camera
@@ -821,7 +1020,7 @@ export const PlanGraph = Html.component({
 													'marker-end': 'url(#arrow)',
 												}),
 												mid &&
-													edge.qty > 0 &&
+													(edge.qty > 0 || edge.note) &&
 													h.svgText
 														.attrs({
 															x: String(mid.x),
@@ -832,21 +1031,24 @@ export const PlanGraph = Html.component({
 																? 'var(--foreground)'
 																: 'var(--muted-foreground)',
 														})
-														.children(formatQty(edge.qty))
+														.children(edge.note ?? formatQty(edge.qty))
 											)
 									})
 								),
 								h.g.children(
 									laid.nodes.map(({ node, x, y }) => {
-										const isSelected = node.item === model.selected
+										const isSelected = node.item === selected?.item
 										const owned = node.inventoryUsed
 											? node.fromInventory
 											: (h.reads.saved.inventory[node.item] ?? 0)
 										const activity = h.props.activities?.[node.item]
 										const collection = h.props.collections?.[node.item]
-										const done = isDone(owned, node.needed) || node.needed === 0
-										const count =
-											node.needed === 0
+										const done =
+											!node.spare &&
+											(isDone(owned, node.needed) || node.needed === 0)
+										const count = node.spare
+											? formatQty(owned)
+											: node.needed === 0
 												? ''
 												: owned > 0
 													? `${formatQty(owned)} / ${formatQty(node.needed)}`
@@ -867,7 +1069,7 @@ export const PlanGraph = Html.component({
 													opacity: dimmed(node.item) ? '0.25' : '1',
 													role: 'button',
 													tabindex: '0',
-													'aria-label': `${nameOf(node.item)}, ${formatQty(node.needed)} needed. ${done ? 'Done. ' : ''}${subtitle(node)}${activity ? `. ${activity.label}` : ''}${collection ? `. ${collection.label}` : ''}`,
+													'aria-label': `${nameOf(node.item)}${node.choice ? ` for ${nameOf(node.choice.consumer)}` : ''}, ${node.spare ? `${formatQty(owned)} owned` : `${formatQty(node.needed)} needed`}. ${done ? 'Done. ' : ''}${subtitle(node)}${activity ? `. ${activity.label}` : ''}${collection ? `. ${collection.label}` : ''}`,
 													'aria-pressed': isSelected ? 'true' : 'false',
 													'aria-description': `Drag or use arrow keys to move. Press Enter to edit.${activity ? ` ${activity.detail}` : ''}${collection ? ` ${collection.detail}` : ''}`,
 												})
@@ -925,6 +1127,7 @@ export const PlanGraph = Html.component({
 																: 'var(--surface-3)',
 														stroke,
 														'stroke-width': isSelected ? '2' : '1',
+														'stroke-dasharray': node.choice ? '5 4' : 'none',
 													}),
 													h.svgText
 														.attrs({
@@ -1097,8 +1300,8 @@ type PlanGraphMessage = typeof PlanGraphMessage.Type
 /** Edits one item: owned count, recipe, and whether to craft or gather it. */
 function NodePanel<M extends PlanGraphMessage>(
 	h: Html.H<M>,
-	node: PlanNode,
-	plan: Plan,
+	node: GraphNode,
+	plan: GraphPlan,
 	index: RecipeIndex,
 	saved: SavedPlan,
 	speed: number,
@@ -1108,11 +1311,12 @@ function NodePanel<M extends PlanGraphMessage>(
 	activity: CraftingActivity | undefined,
 	collection: CollectionNotice | undefined
 ) {
-	const name = itemName(game, node.item)
+	const choice = node.choice
+	const name = itemName(game, choice?.group ?? node.item)
 	const owned = node.inventoryUsed
 		? node.fromInventory
 		: (saved.inventory[node.item] ?? 0)
-	const group = game.ingredientGroups?.[node.item]
+	const group = choice ? undefined : game.ingredientGroups?.[node.item]
 	const members = groupMembers(group)
 	const duration = stepDuration(node, speed)
 	const options = index.get(node.item) ?? []
@@ -1137,7 +1341,9 @@ function NodePanel<M extends PlanGraphMessage>(
 							.children(name),
 						h.p
 							.class('text-xs text-muted-foreground')
-							.children(`${formatQty(node.needed)} needed · ${subtitle(node)}`)
+							.children(
+								`${formatQty(node.needed)} needed${choice ? ` for ${itemName(game, choice.consumer)}` : ''} · ${subtitle(node)}`
+							)
 					),
 					h.button
 						.attrs({ type: 'button', 'aria-label': 'Close' })
@@ -1169,6 +1375,7 @@ function NodePanel<M extends PlanGraphMessage>(
 				h.p
 					.class('text-xs text-ember')
 					.children(`⏱ ${formatCraftTime(duration)}`),
+			choice && ChoiceDetails(h, node, choice, game, saved, inventoryReadOnly),
 			group &&
 				h.div.class('flex flex-col gap-2').children(
 					plan.nodes.flatMap(
@@ -1223,7 +1430,8 @@ function NodePanel<M extends PlanGraphMessage>(
 						)
 					)
 				),
-			(!group || (saved.inventory[node.item] ?? 0) > 0) &&
+			!choice &&
+				(!group || (saved.inventory[node.item] ?? 0) > 0) &&
 				h.label
 					.class(
 						'flex items-center justify-between gap-2 text-xs text-muted-foreground'
@@ -1278,7 +1486,76 @@ function NodePanel<M extends PlanGraphMessage>(
 			Button(
 				h,
 				'See what it makes',
-				message(PlanGraphMessage.ClickedSeeUses({ item: node.item }))
+				message(
+					PlanGraphMessage.ClickedSeeUses({ item: choice?.group ?? node.item })
+				)
 			)
+		)
+}
+
+/** One recipe's group requirement: its options, their use, and the shortfall. */
+function ChoiceDetails<M extends PlanGraphMessage>(
+	h: Html.H<M>,
+	node: GraphNode,
+	choice: Choice,
+	game: GameData,
+	saved: SavedPlan,
+	inventoryReadOnly: boolean
+) {
+	const name = (item: string) => itemName(game, item)
+	const used = (item: string) =>
+		node.inventoryUsed?.find((stock) => stock.item === item)?.qty ?? 0
+	const batches = choice.mode === 'batches'
+	return h.div
+		.class('flex flex-col gap-2 text-xs text-muted-foreground')
+		.children(
+			h.p.children(
+				batches
+					? `${formatQty(choice.perBatch)} per craft, ${formatQty(choice.batches)} ${choice.batches === 1 ? 'craft' : 'crafts'}. Each craft uses one option.`
+					: 'Any mix of these items, one per unit.'
+			),
+			h.p.children(
+				'Covered by: ',
+				node.inventoryUsed
+					?.map((stock) => `${formatQty(stock.qty)} ${name(stock.item)}`)
+					.join(', ') || 'no stock yet',
+				'. Specific item requirements are reserved first.'
+			),
+			h.div.class('flex max-h-48 flex-col gap-2 overflow-y-auto').children(
+				choice.options.map((option) =>
+					h.label.class('flex items-center justify-between gap-2').children(
+						h.span
+							.class('flex min-w-0 flex-col')
+							.children(
+								h.span.class('text-foreground').children(name(option.item)),
+								[
+									batches && `${formatQty(option.qty)} per craft`,
+									used(option.item) > 0 &&
+										`${formatQty(used(option.item))} used`,
+								]
+									.filter(Boolean)
+									.join(' · ')
+							),
+						QtyInput(h, {
+							label: `${name(option.item)} owned`,
+							value: saved.inventory[option.item] ?? 0,
+							disabled: inventoryReadOnly,
+							onInput: (value) =>
+								PlanGraphMessage.UpdatedOwned({
+									item: option.item,
+									value,
+								}) as M,
+						})
+					)
+				)
+			),
+			node.gather > 0 &&
+				h.p
+					.class('text-ember')
+					.children(
+						batches
+							? `Each missing craft needs ${choice.options.map((option) => `${formatQty(option.qty)} ${name(option.item)}`).join(' or ')}.`
+							: `${formatQty(node.gather)} missing: any mix of the items above.`
+					)
 		)
 }

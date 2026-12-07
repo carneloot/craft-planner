@@ -39,6 +39,8 @@ export interface PlanNode {
 	inventoryUsed?: ReadonlyArray<Stack>
 	/** Native group members reserved for this recipe's batches. */
 	groupInventory?: ReadonlyArray<Stack>
+	/** A group's reserved native stock, split by the recipe it was reserved for. */
+	inventoryByConsumer?: { readonly [consumer: string]: ReadonlyArray<Stack> }
 	/** Set when the plan crafts this item; absent for gathered items. */
 	recipe?: Recipe
 	crafts: number
@@ -164,6 +166,9 @@ export function planCrafting(
 	)
 	for (const node of groupNodes) {
 		node.inventoryUsed = allocated.get(node.item)?.stocks ?? []
+		node.inventoryByConsumer = Object.fromEntries(
+			allocated.get(node.item)?.consumers ?? []
+		)
 		node.fromInventory = allocated.get(node.item)?.qty ?? 0
 		node.gather = node.needed - node.fromInventory
 	}
