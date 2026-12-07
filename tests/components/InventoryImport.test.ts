@@ -11,6 +11,7 @@ import {
 	type InventorySnapshot,
 	inventoryPreview,
 	readInventorySnapshot,
+	replaceInventory,
 } from '../../src/domain/inventory.ts'
 import { game, helmetPlan, uiLayer } from '../fixtures.ts'
 
@@ -105,6 +106,91 @@ it('resolves exact internal names without guessing, and lets manual matches over
 		expect(inventoryPreview(unknown, selected, {}, data).inventory).toEqual({})
 	}
 })
+
+it.effect(
+	'uses world flame strength without confusing altar upgrades or losing older progress',
+	() =>
+		Effect.gen(function* () {
+			const data = {
+				...game,
+				recipes: [
+					...game.recipes,
+					...[2, 3, 8, 9, 10].map((level) => ({
+						id: `flame-${level}`,
+						output: { item: `Flame Level ${level}`, qty: 1 },
+						inputs: [],
+						stations: [],
+					})),
+				],
+			}
+			const current = {
+				Ore: 91,
+				'Flame Level 3': 1,
+				'Flame Level 10': 1,
+				'Altar Level 2': 1,
+			}
+			for (const [serverProgress, expected] of [
+				[
+					{
+						'1024': {
+							level: 9,
+							currentAltarCount: 14,
+							currentHighestAltarLevel: 4,
+						},
+					},
+					{
+						Ore: 7,
+						'Flame Level 2': 1,
+						'Flame Level 3': 1,
+						'Flame Level 8': 1,
+						'Flame Level 9': 1,
+						'Altar Level 2': 1,
+					},
+				],
+				[
+					{},
+					{
+						Ore: 7,
+						'Flame Level 3': 1,
+						'Flame Level 10': 1,
+						'Altar Level 2': 1,
+					},
+				],
+				[
+					{ '1024': { level: 0 } },
+					{
+						Ore: 7,
+						'Flame Level 3': 1,
+						'Flame Level 10': 1,
+						'Altar Level 2': 1,
+					},
+				],
+				[
+					{ a: { level: 8 }, b: { level: 9 } },
+					{
+						Ore: 7,
+						'Flame Level 3': 1,
+						'Flame Level 10': 1,
+						'Altar Level 2': 1,
+					},
+				],
+			] as const) {
+				const decoded = yield* readInventorySnapshot(
+					JSON.stringify({ ...snapshot, diagnostics: { serverProgress } }),
+					game.id
+				)
+				const preview = inventoryPreview(decoded, ['player'], {}, data)
+				expect(
+					replaceInventory(current, preview.inventory, game.id, preview.flame)
+				).toEqual(expected)
+				// Manual imports keep progression even if the file has diagnostic readings.
+				expect(replaceInventory(current, preview.inventory, game.id)).toEqual({
+					...current,
+					Ore: 7,
+				})
+			}
+		})
+)
 
 layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
 	it.effect(

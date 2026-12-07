@@ -64,6 +64,13 @@ export const InventorySnapshot = Schema.Struct({
 			),
 		})
 	),
+	diagnostics: Schema.optionalKey(
+		Schema.Struct({
+			serverProgress: Schema.optionalKey(
+				Schema.Record(Schema.String, Schema.Struct({ level: Count }))
+			),
+		})
+	),
 	radius: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
 	containers: Schema.Array(
 		Schema.Struct({
@@ -223,24 +230,49 @@ export function inventoryPreview(
 			}
 		}
 	}
+	const levels = new Set(
+		Object.values(snapshot.diagnostics?.serverProgress ?? {}).map(
+			(progress) => progress.level
+		)
+	)
+	const level = levels.size === 1 ? [...levels][0] : undefined
+	// World flame strength unlocks every preceding level, independently of stock.
+	const flame =
+		game.id === 'enshrouded' && level !== undefined && level > 0
+			? Object.fromEntries(
+					game.recipes.flatMap((recipe) => {
+						const match = /^Flame Level (\d+)$/.exec(recipe.output.item)
+						return match && Number(match[1]) <= level
+							? [[recipe.output.item, 1]]
+							: []
+					})
+				)
+			: undefined
 	return {
 		inventory: Object.fromEntries(inventory),
+		flame,
 		access,
 		unknown: [...sources.values()].filter((source) => source.item === null),
 		sources: [...sources.values()],
 	}
 }
 
-/** Snapshot imports replace item counts, but altar progress is not inventory. */
+/** Only live sync supplies world flame progress; manual imports retain it. */
 export function replaceInventory(
 	current: Readonly<Record<string, number>>,
 	incoming: Readonly<Record<string, number>>,
-	gameId: string
+	gameId: string,
+	flame?: Readonly<Record<string, number>>
 ) {
 	return {
 		...Object.fromEntries(
-			Object.entries(current).filter(([item]) => isAltarProgress(gameId, item))
+			Object.entries(current).filter(
+				([item]) =>
+					isAltarProgress(gameId, item) &&
+					!(flame && /^Flame Level \d+$/.test(item))
+			)
 		),
 		...incoming,
+		...flame,
 	}
 }

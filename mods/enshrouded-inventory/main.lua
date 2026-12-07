@@ -126,8 +126,8 @@ local function snapshot_of(world)
   local seen = {[host] = true}
   for _, id in ipairs(world:entities()) do
     -- World progression is not storage: it can be on the host, outside the storage
-    -- radius, or on an entity without a position. Keep raw readings diagnostic
-    -- until their relationship to the displayed flame strength is verified in game.
+    -- radius, or on an entity without a position. Export raw readings so the
+    -- planner can sync world flame strength independently of selected containers.
     local progress = world:get("NetworkServerProgress", id)
     if progress then
       diagnostics.serverProgress[tostring(id)] = {level = progress.level,
