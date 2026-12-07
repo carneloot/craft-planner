@@ -4,6 +4,7 @@ import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import Fuse from 'fuse.js'
 
 import { Combobox } from '../fluid/components/combobox'
 import { Input } from '../fluid/components/input'
@@ -13,38 +14,41 @@ const MAX_MATCHES = 30
 const Scope = Schema.Literals(['craftable', 'all'])
 type Scope = typeof Scope.Type
 
-const itemLists = new WeakMap<GameData, Record<Scope, ReadonlyArray<string>>>()
+const itemMatchers = new WeakMap<GameData, Record<Scope, Fuse<string>>>()
 
 /** Items with a recipe, or every item any recipe makes or takes, by name. */
-function itemsOf(game: GameData, scope: Scope) {
-	let lists = itemLists.get(game)
-	if (!lists) {
+function matcherFor(game: GameData, scope: Scope) {
+	let matchers = itemMatchers.get(game)
+	if (!matchers) {
 		const craftable = new Set(game.recipes.map((recipe) => recipe.output.item))
 		const all = new Set(craftable)
 		for (const recipe of game.recipes)
 			for (const input of recipe.inputs) all.add(input.item)
-		lists = { craftable: [...craftable].sort(), all: [...all].sort() }
-		itemLists.set(game, lists)
+		const options = {
+			threshold: 0.4,
+			useTokenSearch: true,
+			tokenMatch: 'all',
+		} as const
+		matchers = {
+			craftable: new Fuse([...craftable].sort(), options),
+			all: new Fuse([...all].sort(), options),
+		}
+		itemMatchers.set(game, matchers)
 	}
-	return lists[scope]
+	return matchers[scope]
 }
 
-/** Prefix matches first, then shorter names. */
+/** Rank fuzzy matches by relevance, requiring every query word in any order. */
 function matchesFor(
 	game: AsyncResult.AsyncResult<GameData, unknown>,
 	scope: Scope,
 	query: string
 ): ReadonlyArray<string> {
-	const needle = query.trim().toLowerCase()
+	const needle = query.trim()
 	if (!needle || !AsyncResult.isSuccess(game)) return []
-	return itemsOf(game.value, scope)
-		.filter((item) => item.toLowerCase().includes(needle))
-		.sort(
-			(a, b) =>
-				Number(!a.toLowerCase().startsWith(needle)) -
-					Number(!b.toLowerCase().startsWith(needle)) || a.length - b.length
-		)
-		.slice(0, MAX_MATCHES)
+	return matcherFor(game.value, scope)
+		.search(needle, { limit: MAX_MATCHES })
+		.map(({ item }) => item)
 }
 
 const ItemPickerMessage = UiSchema.TaggedEnum({

@@ -35,6 +35,24 @@ layer(uiLayer(), { buildPerTest: true })('ItemPicker', (it) => {
 			})
 	)
 
+	it.effect('matches words in any order and requires every word', () =>
+		Effect.gen(function* () {
+			const p = yield* HtmlPlay.make(ItemPicker, {
+				gameId: game.id,
+				scope: 'craftable',
+				label: 'Craft item',
+			})
+			const search = HtmlLocator.role('combobox', { name: 'Craft item' })
+			yield* p.type(search, 'bar a')
+			yield* p.expect(HtmlLocator.role('option', { name: 'A Bar' })).toExist()
+			yield* p.type(search, 'bar helmet')
+			yield* p.expect(HtmlLocator.role('option')).toBeAbsent()
+			yield* p
+				.expect(HtmlLocator.role('status'))
+				.toHaveText('No matching items')
+		})
+	)
+
 	it.effect(
 		'includes raw resources only in all scope and handles no matches',
 		() =>
@@ -61,7 +79,7 @@ layer(uiLayer(), { buildPerTest: true })('ItemPicker', (it) => {
 	)
 
 	it.effect(
-		'does not offer raw resources as crafting targets and clamps quantities',
+		'excludes raw resources, finds misspelled items, and clamps quantities',
 		() =>
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(ItemPicker, {
@@ -76,7 +94,10 @@ layer(uiLayer(), { buildPerTest: true })('ItemPicker', (it) => {
 					HtmlLocator.role('spinbutton', { name: 'Quantity' }),
 					'-2'
 				)
-				yield* p.type(search, 'helmet')
+				yield* p.type(search, '  hElmt  ')
+				expect(
+					p.root.all(HtmlLocator.role('option')).map(Locator.textOf)
+				).toEqual(['Helmet'])
 				yield* p.keydown(search, 'Enter')
 				expect(p.root.emitted).toContainEqual({
 					_tag: 'Picked',
