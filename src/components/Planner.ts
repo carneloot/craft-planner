@@ -1,4 +1,5 @@
 import { applyChange } from '#domain/craft'
+import { InventoryAccess, LiveWorkstation } from '#domain/inventory'
 import type { PlanNode, RecipeIndex } from '#domain/plan'
 import type { Recipe } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
@@ -16,6 +17,16 @@ import { Icon } from '../fluid/components/icons'
 import { Select } from '../fluid/components/select'
 import { Tabs } from '../fluid/components/tabs'
 import { AppRoute } from '../routes.ts'
+import {
+	CollectionNotice,
+	collectionNotices,
+	CollectionWarning,
+} from './CollectionNotice.ts'
+import {
+	ActivityBar,
+	CraftingActivity,
+	craftingActivities,
+} from './CraftingActivity.ts'
 import { Inventory } from './Inventory.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { Focus, PlanGraph } from './PlanGraph.ts'
@@ -102,6 +113,11 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	ClosedInventory: {},
 	ReplacedInventory: {},
 	SyncChanged: { active: Schema.Boolean },
+	WorkstationsChanged: {
+		stations: Schema.Array(LiveWorkstation),
+		access: InventoryAccess,
+		paused: Schema.Boolean,
+	},
 	RecordedCraft: {
 		item: Schema.String,
 		qty: Schema.Number,
@@ -143,6 +159,7 @@ type SavedPlanMessage = Exclude<
 			| 'ClosedInventory'
 			| 'ReplacedInventory'
 			| 'SyncChanged'
+			| 'WorkstationsChanged'
 			| 'RecordedCraft'
 			| 'ClickedUndo'
 			| 'ClickedShow'
@@ -228,7 +245,13 @@ const recipeLabel = (recipe: Recipe) =>
 /** Targets, the gather list and the plan, for one game. */
 export const Planner = Html.component({
 	name: 'Planner',
-	restore: (model) => ({ ...model, liveInventory: false }),
+	restore: (model) => ({
+		...model,
+		liveInventory: false,
+		inventoryAccess: null,
+		workstations: [],
+		workstationSyncPaused: false,
+	}),
 	props: Schema.Struct({ gameId: Schema.String }),
 	model: Schema.Struct({
 		tab: Tab,
@@ -240,6 +263,9 @@ export const Planner = Html.component({
 		open: Schema.NullOr(OpenStep),
 		inventoryOpen: Schema.Boolean,
 		liveInventory: Schema.Boolean,
+		inventoryAccess: Schema.NullOr(InventoryAccess),
+		workstations: Schema.Array(LiveWorkstation),
+		workstationSyncPaused: Schema.Boolean,
 		/** Recorded crafts, oldest first. Undo reverses the newest. */
 		recorded: Schema.Array(RecordedCraft),
 	}),
@@ -260,6 +286,9 @@ export const Planner = Html.component({
 		open: null,
 		inventoryOpen: false,
 		liveInventory: false,
+		inventoryAccess: null,
+		workstations: [],
+		workstationSyncPaused: false,
 		recorded: [],
 	}),
 	update: ($, message) => {
@@ -319,8 +348,17 @@ export const Planner = Html.component({
 			case 'SyncChanged':
 				return $.evolve({
 					liveInventory: message.active,
+					inventoryAccess: null,
+					workstations: [],
+					workstationSyncPaused: false,
 					recorded: [],
 					open: null,
+				})
+			case 'WorkstationsChanged':
+				return $.evolve({
+					inventoryAccess: message.access,
+					workstations: message.stations,
+					workstationSyncPaused: message.paused,
 				})
 			case 'RecordedCraft': {
 				if ($.model.liveInventory) return $.model
@@ -380,6 +418,17 @@ export const Planner = Html.component({
 				const saved = h.reads.saved
 				const index = indexFor(game)
 				const plan = planFor(index, saved)
+				const collections = collectionNotices(
+					plan,
+					saved.inventory,
+					model.inventoryAccess,
+					model.workstationSyncPaused
+				)
+				const activities = craftingActivities(
+					model.workstations,
+					game,
+					model.workstationSyncPaused
+				)
 				const kindOf = kindsFor(index, plan, saved.targets)
 				const where = model.tab === 'steps' ? 'steps' : 'graph'
 				const ShowButton = (item: string) =>
@@ -496,6 +545,12 @@ export const Planner = Html.component({
 											Replaced: () => PlannerMessage.ReplacedInventory(),
 											SyncChanged: ({ active }) =>
 												PlannerMessage.SyncChanged({ active }),
+											WorkstationsChanged: ({ stations, access, paused }) =>
+												PlannerMessage.WorkstationsChanged({
+													stations,
+													access,
+													paused,
+												}),
 										},
 									})
 								),
@@ -650,6 +705,8 @@ export const Planner = Html.component({
 												gameId: h.props.gameId,
 												targets: saved.targets.map((target) => target.item),
 												inventoryReadOnly: model.liveInventory,
+												activities,
+												collections,
 												...(model.focus ? { focus: model.focus } : {}),
 											},
 											onEmit: {
@@ -681,7 +738,9 @@ export const Planner = Html.component({
 											saved,
 											h.reads.settings.productionSpeed,
 											model.open,
-											model.liveInventory
+											model.liveInventory,
+											activities,
+											collections
 										),
 						model.tab !== 'uses' && UndoBar(h, model.recorded, kindOf)
 					)
@@ -701,7 +760,9 @@ function StepItems<M extends PlannerMessage>(
 	saved: SavedPlan,
 	speed: number,
 	open: typeof OpenStep.Type | null,
-	inventoryReadOnly: boolean
+	inventoryReadOnly: boolean,
+	activities: Readonly<Record<string, CraftingActivity>>,
+	collections: Readonly<Record<string, CollectionNotice>>
 ) {
 	const message = (value: PlannerMessage) => value as M
 	return h.ol
@@ -727,7 +788,9 @@ function StepItems<M extends PlannerMessage>(
 					.class(
 						focused && 'ring-2 ring-ember',
 						'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-surface-3 px-4 py-3',
-						done && 'plan-item-done'
+						collections[step.item]
+							? 'border-ember/60'
+							: done && 'plan-item-done'
 					)
 					.children(
 						DoneMark(h, done),
@@ -768,7 +831,9 @@ function StepItems<M extends PlannerMessage>(
 										})),
 										kindOf
 									)
-								)
+								),
+							ActivityBar(h, step.item, activities[step.item]),
+							CollectionWarning(h, step.item, collections[step.item])
 						),
 						Duration.isPositive(duration) &&
 							h.span

@@ -6,6 +6,48 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const isAltarProgress = (gameId: string, item: string) =>
 	gameId === 'enshrouded' && /^(Flame|Altar) Level \d+$/.test(item)
 
+export const Workstation = Schema.Struct({
+	state: Schema.Literals([
+		'idle',
+		'missing-materials',
+		'paused',
+		'stopped',
+		'running',
+		'output-full',
+	]),
+	recipeId: Schema.optionalKey(Schema.NonEmptyString),
+})
+
+export const LiveWorkstation = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	...Workstation.fields,
+})
+
+/** A known recipe names its output, never a prediction of owned stock. */
+export function workstationOutput(
+	station: typeof Workstation.Type,
+	game: GameData
+) {
+	const id = station.recipeId
+	return (station.state === 'running' || station.state === 'paused') &&
+		id &&
+		game.recipeOutputs &&
+		Object.hasOwn(game.recipeOutputs, id)
+		? game.recipeOutputs[id]
+		: undefined
+}
+
+export const workstationLabels: Record<typeof Workstation.Type.state, string> =
+	{
+		idle: 'Idle',
+		'missing-materials': 'Missing materials',
+		paused: 'Paused',
+		stopped: 'Stopped',
+		running: 'Crafting',
+		'output-full': 'Output full',
+	}
+
 /** Versioned, read-only snapshot written by the host's export mod. */
 export const InventorySnapshot = Schema.Struct({
 	version: Schema.Literal(1),
@@ -27,7 +69,9 @@ export const InventorySnapshot = Schema.Struct({
 		Schema.Struct({
 			id: Schema.NonEmptyString,
 			name: Schema.NonEmptyString,
-			kind: Schema.Literals(['backpack', 'chest']),
+			kind: Schema.Literals(['backpack', 'chest', 'workstation']),
+			craftingAccessible: Schema.optionalKey(Schema.Boolean),
+			workstation: Schema.optionalKey(Workstation),
 			items: Schema.Array(
 				Schema.Struct({
 					id: Schema.NonEmptyString,
@@ -42,6 +86,13 @@ export const InventorySnapshot = Schema.Struct({
 		if (Option.isNone(DateTime.make(snapshot.exportedAt))) return false
 		const ids = snapshot.containers.map((container) => container.id)
 		if (new Set(ids).size !== ids.length) return false
+		if (
+			snapshot.containers.some(
+				(container) =>
+					(container.kind === 'workstation') !== !!container.workstation
+			)
+		)
+			return false
 		const total = snapshot.containers.reduce(
 			(sum, container) =>
 				container.items.reduce((count, item) => count + item.qty, sum),
@@ -51,6 +102,16 @@ export const InventorySnapshot = Schema.Struct({
 	})
 )
 export type InventorySnapshot = typeof InventorySnapshot.Type
+
+/** Selected live stock, split without changing the planner's total owned count. */
+export const InventoryAccess = Schema.Record(
+	Schema.String,
+	Schema.Struct({
+		accessible: Count,
+		stored: Schema.Array(Schema.Struct({ name: Schema.String, qty: Count })),
+	})
+)
+export type InventoryAccess = typeof InventoryAccess.Type
 
 export const readInventoryFile = Effect.fn('Inventory.readFile')(function* (
 	file: File,
@@ -96,6 +157,10 @@ export function inventoryPreview(
 				names.set(stack.item.toLowerCase(), stack.item)
 	}
 	const inventory = new Map<string, number>()
+	const access: Record<
+		string,
+		{ accessible: number; stored: Array<{ name: string; qty: number }> }
+	> = {}
 	const sources = new Map<
 		string,
 		{ id: string; name: string; qty: number; item: string | null }
@@ -118,11 +183,21 @@ export function inventoryPreview(
 				qty: (sources.get(stack.id)?.qty ?? 0) + stack.qty,
 				item: name ?? null,
 			})
-			if (name) inventory.set(name, (inventory.get(name) ?? 0) + stack.qty)
+			if (name) {
+				inventory.set(name, (inventory.get(name) ?? 0) + stack.qty)
+				const stock = (access[name] ??= { accessible: 0, stored: [] })
+				if (
+					container.kind === 'backpack' ||
+					(container.kind === 'chest' && container.craftingAccessible === true)
+				)
+					stock.accessible += stack.qty
+				else stock.stored.push({ name: container.name, qty: stack.qty })
+			}
 		}
 	}
 	return {
 		inventory: Object.fromEntries(inventory),
+		access,
 		unknown: [...sources.values()].filter((source) => source.item === null),
 		sources: [...sources.values()],
 	}

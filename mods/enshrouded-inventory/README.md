@@ -1,6 +1,6 @@
 # Export your hosted inventory to Craft Planner
 
-This experimental EMF Lua mod exports your backpack, your action bar, and nearby loaded storage chests to one JSON file. Install it only on the Windows PC that hosts the game. Friends do not need the mod.
+This experimental EMF Lua mod exports your backpack, your action bar, nearby loaded storage chests, and automated workstation storage to one JSON file. Install it only on the Windows PC that hosts the game. Friends do not need the mod.
 
 The exporter does not move items, change components, request a save, or write game saves. It writes only its own files in the export folder. It rejects chat commands, including commands from chat admins.
 
@@ -17,7 +17,7 @@ The exporter does not move items, change components, request a save, or write ga
 ## Create and import a snapshot
 
 1. Stand near the storage chests you want to count. Wait for their area to load.
-2. In EMF's Mods tab, set **Export chest radius**. The default is 25 metres, with a range of 1 to 100 metres.
+2. In EMF's Mods tab, set **Export storage radius (metres)**. The default is 25 metres, with a range of 1 to 100 metres.
 3. Ask friends to stop moving items while you export. Close inventory and crafting screens.
 4. Open the host's local EMF console, normally with the key under Esc.
 5. Run this command with no arguments:
@@ -26,7 +26,7 @@ The exporter does not move items, change components, request a save, or write ga
    planner_inventory.export
    ```
 
-6. Check the console's success message. It reports the chest count, radius, and exact output path.
+6. Check the console's success message. It reports the storage container count, radius, and exact output path.
 7. Open this file in Craft Planner's inventory importer:
 
    ```text
@@ -95,6 +95,32 @@ The mod also maintains `export\inventory-live-generation.txt` to distinguish rel
 
 Live failures appear in EMF's log as `Live inventory export failed`. Identical repeated failures are logged once until a successful heartbeat. Check folder permissions and disk space. A failed live write can leave partial JSON until the next successful attempt.
 
+## Sync workstation storage and production states
+
+Version 0.4.0 includes placed automated workstations with initialized storage, `Crafting`, and `FactoryStation`. The same radius, interval, transport, and selection rules apply as for chests. Ordinary workbenches without automated production are not included.
+
+To upgrade, disconnect live sync and close the companion before replacing the mod files. Keep `export/inventory-live-generation.txt`. Restart the companion if you use API mode, then reconnect and review the newly available workstation containers.
+
+Select each workstation whose stored items you want to count. Its input and output inventories contribute actual stored quantities, including completed output that you have not collected. Duplicate links within a container count once. The exporter does not reserve ingredients, add expected output, or move items. Ingredients already consumed by the game are no longer owned. A running batch contributes nothing until its output appears in storage.
+
+While connected, the Inventory panel lists each selected workstation as **Idle**, **Missing materials**, **Paused**, **Stopped**, **Crafting**, or **Output full**. The gather section also shows how many selected workstations are crafting. A paused sync labels the displayed states as last known, rather than claiming production is still active.
+
+Running and paused stations can include the game's numeric recipe ID. The browser resolves known IDs to English output names with a bundled game catalog. Inventory labels each named output as **In this plan** or **Not in this plan**. Matching Graph and Steps cards show a separate striped activity bar labeled **Crafting** or **Paused**. This bar indicates activity, not a measured completion percentage, and never changes the owned-quantity bar. Steps cards and open graph cards list the stations, including multiple stations crafting the same item. Plan edits update these matches without reconnecting. Matching uses the output item, not the exact wiki recipe or station variant. Unknown IDs stay visible in Inventory and do not match a plan item.
+
+When sync pauses, the plan labels activity as last known. Disconnecting clears workstation activity but retains stored item counts. EMF's inspected Lua API exposes no suitable elapsed game clock, so remaining time is unavailable. The exporter never infers the active recipe from leftover inputs, stored output, or `nextRecipe`.
+
+Version 0.4.1 distinguishes owned stock from crafting-accessible stock during live sync. Items in the host backpack or chests with the game's crafting-stock marker count as accessible. Normal chests and workstation storage still count as owned, but Graph and Steps cards show **Collect from storage** when you have enough in total and need to collect some first. Open a graph card or view Steps to see the quantities and source containers. The warning clears after you move enough stock into your backpack or a crafting-stock chest. It does not guarantee that a specific workstation can pull from those chests or check base boundaries.
+
+Upgrade the mod to 0.4.1 for magic-chest detection. Older exports lack the access marker, so their chests conservatively require collection. Manual inventory counts have no container-access information. A paused connection labels collection warnings as last known.
+
+Workstation detection and quantities have automated mock coverage but still need validation in your hosted game. Check the input and output counts, all production states you use, and unloading behavior before relying on them.
+
+## Check world flame-strength readings
+
+Version 0.4.2 adds raw world-progress readings to `diagnostics.serverProgress`. Automatic flame-strength sync is not enabled yet. Flame strength and an altar's build-area upgrade are different progressions, and the engine's raw level needs comparison with the displayed flame strength first.
+
+After upgrading the mod, run `planner_inventory.export` in the host's local EMF console. Attach the timestamped JSON file and state the flame strength shown in game. If possible, repeat after strengthening the flame. No gameplay action is required just to export. Keep existing `Flame Level N` and `Altar Level N` entries unchanged until the readings are verified.
+
 ## Troubleshoot missing chests or unmatched names
 
 Version 0.1.1 adds a `diagnostics` object to the same export file. It records entity scan counts and the first failed check for nearby inventory owners. Rejected candidates include their entity ID, distance, and placed-item name when available, but none of their inventory contents. The planner ignores this extra field. Attach the JSON when reporting missing chests so the scan can be investigated without guessing which filter rejected them.
@@ -114,7 +140,9 @@ Use only a disposable local character and local world for these checks.
 - Place two ordinary storage chests. Put 13 logs in one and 17 stones in the other. Confirm separate chest containers and counts.
 - Empty one chest. Confirm that it still appears with `"items": []`.
 - Test each chest tier you use, including magic chests and fully upgraded chests. A chest must have either the `UpgradeStorage` template or an internal item name matching the storage family described in API.md. Missing both causes a deliberate omission.
-- Put a workstation and an animal feeder beside the chests. Confirm that neither appears.
+- Put an automated workstation and an animal feeder beside the chests. Confirm that the workstation appears separately and that the feeder does not.
+- Put distinct quantities in the workstation's input and output slots. Compare each exported quantity, including uncollected finished output, with the game. Start a craft and confirm that consumed inputs disappear without counting unfinished output.
+- Pause, stop, and resume production. Exhaust ingredients and fill the output slots. Confirm the corresponding state in Inventory. A configured recipe without an active batch must not say Crafting.
 - Have a friend hold 31 logs beside you. Confirm that the friend's bag is absent.
 - Put distinct items in a villager inventory, an animal inventory, a tombstone, and a world loot chest. Confirm that none appears.
 - Test a chest just inside and another just outside the radius. Include chests above or below you, since distance is a 3D sphere.
@@ -136,7 +164,7 @@ Use only a disposable local character and local world for these checks.
 - Only currently loaded entities inside the host-centred radius can appear. This is not a full-world or save-file scan. A larger radius does not load distant chests.
 - Chest detection is intentionally narrower than EMF's Quick Stack mod. It requires an initialized inventory, a nonzero `UsedItem.itemId`, and either an `UpgradeStorage` template or an internal item name matching the storage family. It excludes players, NPCs, animals, stations, and temporary loot. See [the API evidence and detection rationale](API.md).
 - Coverage of every chest tier is not confirmed. Unknown storage types without `UpgradeStorage` are skipped. Do not broaden the predicate to all `InventorySetup` entities, since that includes stations and living inventories.
-- Chest names come from the placed item type, plus the entity ID and current distance. Player-written chest labels are not read.
+- Chest and workstation names come from the placed item type, plus the entity ID and current distance. Player-written labels are not read.
 - Item IDs are stringified numeric game IDs. Container IDs are unique within a snapshot but are session entity IDs, not persistent cross-session chest identities.
 - Gear held in the bag or a chest counts as an item. The file does not preserve gear level, perks, durability, or individual stack positions.
 - Manual exports remain snapshots. Optional live export polls loaded inventories at the configured interval, not after each item change. Do not add together overlapping snapshots as if they were independent inventories.

@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "main.lua").read_text()
 manifest = json.loads((ROOT / "mod.json").read_text())
 assert manifest["id"] == "planner_inventory"
-assert manifest["version"] == "0.3.1"
-assert 'VERSION = "0.3.1"' in (ROOT / "companion.py").read_text()
+assert manifest["version"] == "0.4.2"
+assert 'VERSION = "0.4.2"' in (ROOT / "companion.py").read_text()
 assert (ROOT / "start-companion.cmd").is_file()
 assert manifest["emf"] >= 29 and manifest["depends"]["lua"] == ">=1.21"
 assert (ROOT / manifest["main"]).is_file()
@@ -48,6 +48,22 @@ result = subprocess.run(
 )
 print(result.stderr, end="")
 snapshots = [json.loads(line) for line in result.stdout.splitlines()]
+progress = snapshots.pop()
+assert progress["diagnostics"]["serverProgress"] == {
+    "7": {"level": 0, "currentAltarCount": 3, "currentHighestAltarLevel": 2},
+    "22": {"level": 7, "currentAltarCount": 4, "currentHighestAltarLevel": 1},
+    "46": {"level": 5, "currentAltarCount": 2, "currentHighestAltarLevel": 3},
+}
+workstations = snapshots.pop()
+stations = [c for c in workstations["containers"] if c["kind"] == "workstation"]
+assert len(stations) == 6
+assert {c["id"] for c in workstations["containers"]} == {"backpack:7", "chest:20", "chest:21"} | {f"workstation:{500 + state}" for state in range(6)}
+for state, station in enumerate(stations):
+    assert station["craftingAccessible"] is False
+    assert station["workstation"]["state"] == ["idle", "missing-materials", "paused", "stopped", "running", "output-full"][state]
+    assert station["workstation"].get("recipeId") == ("12345" if state in {2, 4} else None)
+    assert {item["id"]: item["qty"] for item in station["items"]} == {"101": state + 1, "202": state + 11}
+print("Workstation JSON checks passed: real storage only, all six states, running vs configured recipes")
 assert len(snapshots) == 22
 for snapshot in snapshots:
     assert set(snapshot) == {"version", "game", "exportedAt", "language", "radius", "containers", "diagnostics"} | ({"live"} if "live" in snapshot else set())
@@ -68,7 +84,8 @@ for snapshot in snapshots:
     ids = [c["id"] for c in snapshot["containers"]]
     assert len(ids) == len(set(ids))
     for container in snapshot["containers"]:
-        assert set(container) == {"id", "name", "kind", "items"}
+        assert set(container) == {"id", "name", "kind", "items", "craftingAccessible"}
+        assert container["craftingAccessible"] is (container["kind"] == "backpack" or container["id"] == "chest:21")
         assert isinstance(container["id"], str) and isinstance(container["name"], str)
         assert container["kind"] in {"backpack", "chest"}
         assert isinstance(container["items"], list)
@@ -78,6 +95,9 @@ for snapshot in snapshots:
             assert type(item["qty"]) is int and item["qty"] > 0
 
 full, empty, known_storage = snapshots[:3]
+assert progress["containers"] == full["containers"], "diagnostics must never invent progression inventory"
+assert full["diagnostics"]["serverProgress"] == {}, "no component must not become flame strength zero"
+print("Independent world-progress JSON checks passed: unfiltered raw readings, no guessed flame level or inventory changes")
 diagnostics = full["diagnostics"]
 assert diagnostics["exporterVersion"] == manifest["version"]
 assert diagnostics["scanned"] == diagnostics["nearby"] + diagnostics["no_position"] + diagnostics["outside_radius"]
