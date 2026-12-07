@@ -57,7 +57,7 @@ export function DoneToggle<M>(
 		})
 		.on('click', onPress)
 		.class(
-			'flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium hover:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember',
+			'relative flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium hover:bg-hover active:bg-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember',
 			done ? 'text-moss' : 'text-muted-foreground'
 		)
 		.children(
