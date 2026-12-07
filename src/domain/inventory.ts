@@ -239,7 +239,7 @@ export function inventoryPreview(
 		game.id === 'enshrouded' && level !== undefined && level > 0
 			? Object.fromEntries(
 					game.recipes.flatMap((recipe) => {
-						const match = /^Flame Level (\d+)$/.exec(recipe.output.item)
+						const match = /^progress:flame:(\d+)$/.exec(recipe.output.item)
 						return match && Number(match[1]) <= level
 							? [[recipe.output.item, 1]]
 							: []
@@ -267,7 +267,7 @@ export function replaceInventory(
 			Object.entries(current).filter(
 				([item]) =>
 					isAltarProgress(gameId, item) &&
-					!(flame && /^Flame Level \d+$/.test(item))
+					!(flame && /^progress:flame:\d+$/.test(item))
 			)
 		),
 		...incoming,

@@ -109,7 +109,7 @@ it.effect(
 					...game.recipes,
 					...[2, 3, 8, 9, 10].map((level) => ({
 						id: `flame-${level}`,
-						output: { item: `Flame Level ${level}`, qty: 1 },
+						output: { item: `progress:flame:${level}`, qty: 1 },
 						inputs: [],
 						stations: [],
 					})),
@@ -117,9 +117,9 @@ it.effect(
 			}
 			const current = {
 				Ore: 91,
-				'Flame Level 3': 1,
-				'Flame Level 10': 1,
-				'Altar Level 2': 1,
+				'progress:flame:3': 1,
+				'progress:flame:10': 1,
+				'progress:altar:2': 1,
 			}
 			for (const [serverProgress, expected] of [
 				[
@@ -132,38 +132,38 @@ it.effect(
 					},
 					{
 						Ore: 7,
-						'Flame Level 2': 1,
-						'Flame Level 3': 1,
-						'Flame Level 8': 1,
-						'Flame Level 9': 1,
-						'Altar Level 2': 1,
+						'progress:flame:2': 1,
+						'progress:flame:3': 1,
+						'progress:flame:8': 1,
+						'progress:flame:9': 1,
+						'progress:altar:2': 1,
 					},
 				],
 				[
 					{},
 					{
 						Ore: 7,
-						'Flame Level 3': 1,
-						'Flame Level 10': 1,
-						'Altar Level 2': 1,
+						'progress:flame:3': 1,
+						'progress:flame:10': 1,
+						'progress:altar:2': 1,
 					},
 				],
 				[
 					{ '1024': { level: 0 } },
 					{
 						Ore: 7,
-						'Flame Level 3': 1,
-						'Flame Level 10': 1,
-						'Altar Level 2': 1,
+						'progress:flame:3': 1,
+						'progress:flame:10': 1,
+						'progress:altar:2': 1,
 					},
 				],
 				[
 					{ a: { level: 8 }, b: { level: 9 } },
 					{
 						Ore: 7,
-						'Flame Level 3': 1,
-						'Flame Level 10': 1,
-						'Altar Level 2': 1,
+						'progress:flame:3': 1,
+						'progress:flame:10': 1,
+						'progress:altar:2': 1,
 					},
 				],
 			] as const) {

@@ -156,7 +156,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				const registry = yield* AtomRegistry.AtomRegistry
 				registry.set(localPlans(game.id), {
 					...saved,
-					inventory: { ...saved.inventory, 'Altar Level 2': 1 },
+					inventory: { ...saved.inventory, 'progress:altar:2': 1 },
 				})
 				let current: InventorySnapshot = {
 					...snapshot,
@@ -189,7 +189,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 									...game.recipes,
 									...[3, 4, 9, 10].map((level) => ({
 										id: `flame-${level}`,
-										output: { item: `Flame Level ${level}`, qty: 1 },
+										output: { item: `progress:flame:${level}`, qty: 1 },
 										inputs: [],
 										stations: [],
 									})),
@@ -213,15 +213,15 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p.click(button('Match items'))
 				yield* p.click(button('Review replacement'))
 				expect(
-					registry.get(SavedPlans.family(game.id)).inventory['Flame Level 9']
+					registry.get(SavedPlans.family(game.id)).inventory['progress:flame:9']
 				).toBeUndefined()
 				yield* p.click(button('Start live sync'))
 				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
 					Ore: 109,
-					'Flame Level 3': 1,
-					'Flame Level 4': 1,
-					'Flame Level 9': 1,
-					'Altar Level 2': 1,
+					'progress:flame:3': 1,
+					'progress:flame:4': 1,
+					'progress:flame:9': 1,
+					'progress:altar:2': 1,
 				})
 				current = {
 					...current,
@@ -232,9 +232,9 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* TestClock.adjust('2 seconds')
 				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
 					Ore: 109,
-					'Flame Level 3': 1,
-					'Flame Level 4': 1,
-					'Altar Level 2': 1,
+					'progress:flame:3': 1,
+					'progress:flame:4': 1,
+					'progress:altar:2': 1,
 				})
 				current = {
 					...current,
@@ -244,7 +244,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				}
 				yield* TestClock.adjust('2 seconds')
 				expect(
-					registry.get(SavedPlans.family(game.id)).inventory['Flame Level 4']
+					registry.get(SavedPlans.family(game.id)).inventory['progress:flame:4']
 				).toBe(1)
 			})
 	)
