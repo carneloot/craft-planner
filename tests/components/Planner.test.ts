@@ -241,6 +241,74 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 	)
 
 	it.effect(
+		'confirms clearing all stock, preserves the plan and progression, and discards stale craft undo',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				registry.set(SavedPlans.family(game.id), {
+					...helmetPlan,
+					recipeChoice: { Bars: 'bars' },
+					gather: ['Wood'],
+					inventory: {
+						Ore: 31,
+						Wood: 8,
+						Coal: 0,
+						'Flame Level 3': 1,
+						'Altar Level 2': 1,
+					},
+				})
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+				yield* p.click(HtmlLocator.role('button', { name: 'Record Bars' }))
+				yield* p.click(HtmlLocator.role('button', { name: /^Record$/ }))
+				const before = registry.get(SavedPlans.family(game.id))
+				const open = HtmlLocator.role('button', { name: /^Inventory \(/ })
+				const clear = HtmlLocator.role('button', { name: 'Clear inventory' })
+				const confirm = HtmlLocator.role('button', { name: 'Clear all items' })
+				yield* p.click(open)
+				yield* p.click(clear)
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(before)
+				yield* p.click(HtmlLocator.role('button', { name: 'Keep inventory' }))
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(before)
+				yield* p.expect(confirm).toBeAbsent()
+				yield* p.click(clear)
+				yield* p.click(HtmlLocator.role('button', { name: 'Close inventory' }))
+				yield* p.expect(HtmlLocator.role('button', { name: 'Undo' })).toExist()
+				yield* p.click(open)
+				yield* p.expect(confirm).toBeAbsent()
+				yield* p.click(HtmlLocator.role('button', { name: /^In this plan$/ }))
+				yield* p.type(
+					HtmlLocator.role('searchbox', { name: 'Search inventory' }),
+					'Bars'
+				)
+				yield* p.click(clear)
+				yield* p.click(confirm)
+				expect(registry.get(SavedPlans.family(game.id))).toEqual({
+					...before,
+					inventory: { 'Flame Level 3': 1, 'Altar Level 2': 1 },
+				})
+				yield* p
+					.expect(HtmlLocator.role('heading', { name: /^Inventory$/ }))
+					.toBeFocused()
+				yield* p
+					.expect(HtmlLocator.role('searchbox', { name: 'Search inventory' }))
+					.toHaveValue('')
+				yield* p.expect(clear).toBeDisabled()
+				yield* p
+					.expect(
+						Locator.text(
+							'Inventory cleared. Your crafting targets are unchanged.'
+						)
+					)
+					.toExist()
+				yield* p.click(HtmlLocator.role('button', { name: 'Close inventory' }))
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Undo' }))
+					.toBeAbsent()
+			})
+	)
+
+	it.effect(
 		'keeps craft undo on import cancellation but clears it on replacement',
 		() =>
 			Effect.gen(function* () {

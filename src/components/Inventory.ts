@@ -1,9 +1,10 @@
+import { replaceInventory } from '#domain/inventory'
 import { GetGame } from '#queries/GetGame'
 import { SavedPlans } from '#state/SavedPlans'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Component, UiSchema } from 'effect/ui'
+import { Html, HtmlCommand } from 'effect/ui/html'
 import { Dialog } from 'effect/ui/kit'
 
 import { Button as FluidButton } from '../fluid/components/button'
@@ -14,6 +15,7 @@ import { indexFor, planFor } from './plans.ts'
 import { formatQty, parseQty, QtyInput } from './ui.ts'
 
 const PAGE_SIZE = 40
+const InventoryTitle = Html.ref('InventoryTitle', 'h2')
 const InventoryMessage = UiSchema.TaggedEnum({
 	Opened: {},
 	Closed: {},
@@ -22,6 +24,9 @@ const InventoryMessage = UiSchema.TaggedEnum({
 	Paged: { page: Schema.Number },
 	PickedItem: { item: Schema.String },
 	UpdatedOwned: { item: Schema.String, value: Schema.String },
+	RequestedClear: {},
+	CancelledClear: {},
+	ConfirmedClear: {},
 	StartedImport: {},
 	CancelledImport: {},
 	Replaced: {},
@@ -36,6 +41,7 @@ export const Inventory = Html.component({
 		onlyPlan: Schema.Boolean,
 		page: Schema.Number,
 		importing: Schema.Boolean,
+		confirmingClear: Schema.Boolean,
 		notice: Schema.String,
 	}),
 	message: InventoryMessage,
@@ -52,6 +58,7 @@ export const Inventory = Html.component({
 		onlyPlan: false,
 		page: 0,
 		importing: false,
+		confirmingClear: false,
 		notice: '',
 	}),
 	update: ($, message) => {
@@ -62,10 +69,13 @@ export const Inventory = Html.component({
 					onlyPlan: false,
 					page: 0,
 					importing: false,
+					confirmingClear: false,
 					notice: '',
 				}).emit({ _tag: 'Opened' })
 			case 'Closed':
-				return $.evolve({ importing: false }).emit({ _tag: 'Closed' })
+				return $.evolve({ importing: false, confirmingClear: false }).emit({
+					_tag: 'Closed',
+				})
 			case 'Searched':
 				return $.evolve({ search: message.value, page: 0 })
 			case 'Filtered':
@@ -93,7 +103,33 @@ export const Inventory = Html.component({
 					})
 				)
 			case 'StartedImport':
-				return $.evolve({ importing: true, notice: '' })
+				return $.evolve({ importing: true, confirmingClear: false, notice: '' })
+			case 'RequestedClear':
+				return $.evolve({ confirmingClear: true, notice: '' })
+			case 'CancelledClear':
+				return $.evolve({ confirmingClear: false }).run(
+					HtmlCommand.focus(InventoryTitle, () => Component.noop)
+				)
+			case 'ConfirmedClear':
+				if (!$.model.confirmingClear) return $.model
+				return $.evolve({
+					confirmingClear: false,
+					search: '',
+					page: 0,
+					notice: 'Inventory cleared. Your crafting targets are unchanged.',
+				})
+					.run(
+						SavedPlans.set($.props.gameId, {
+							...$.reads.saved,
+							inventory: replaceInventory(
+								$.reads.saved.inventory,
+								{},
+								$.props.gameId
+							),
+						})
+					)
+					.run(HtmlCommand.focus(InventoryTitle, () => Component.noop))
+					.emit({ _tag: 'Replaced' })
 			case 'CancelledImport':
 				return $.evolve({ importing: false })
 			case 'Replaced':
@@ -107,6 +143,9 @@ export const Inventory = Html.component({
 	},
 	view: (h, model) => {
 		const saved = h.reads.saved
+		const canClear =
+			Object.keys(saved.inventory).length >
+			Object.keys(replaceInventory(saved.inventory, {}, h.props.gameId)).length
 		const planItems = new Set(
 			AsyncResult.isSuccess(h.queries.game)
 				? planFor(indexFor(h.queries.game.value), saved).nodes.map(
@@ -167,7 +206,12 @@ export const Inventory = Html.component({
 											.children(
 												h.div.children(
 													dialog
-														.title(h.h2.class('text-lg font-semibold'))
+														.title(
+															h.h2
+																.ref(InventoryTitle)
+																.attr('tabindex', '-1')
+																.class('text-lg font-semibold')
+														)
 														.children('Inventory'),
 													dialog
 														.description(
@@ -265,13 +309,62 @@ export const Inventory = Html.component({
 																				)
 																			)
 																		),
-																	h.props.gameId === 'enshrouded' &&
+																	h.div.class('flex flex-wrap gap-2').children(
 																		FluidButton(h, {
-																			children: 'Import inventory',
-																			variant: 'tertiary',
-																			onPress: InventoryMessage.StartedImport(),
-																		})
-																)
+																			children: 'Clear inventory',
+																			variant: 'ghost',
+																			disabled: !canClear,
+																			onPress:
+																				InventoryMessage.RequestedClear(),
+																		}).attr(
+																			'aria-expanded',
+																			model.confirmingClear ? 'true' : 'false'
+																		),
+																		h.props.gameId === 'enshrouded' &&
+																			FluidButton(h, {
+																				children: 'Import inventory',
+																				variant: 'tertiary',
+																				onPress:
+																					InventoryMessage.StartedImport(),
+																			})
+																	)
+																),
+															model.confirmingClear &&
+																h.div
+																	.attrs({
+																		role: 'group',
+																		'aria-label':
+																			'Clear inventory confirmation',
+																	})
+																	.class(
+																		'flex flex-col gap-3 border-t border-border pt-3'
+																	)
+																	.children(
+																		h.p
+																			.attr('role', 'alert')
+																			.class('text-sm')
+																			.children(
+																				'Clear all saved item quantities for this game? Your crafting targets and progression will stay. This cannot be undone.'
+																			),
+																		h.div
+																			.class('flex flex-wrap gap-3')
+																			.children(
+																				FluidButton(h, {
+																					children: 'Keep inventory',
+																					variant: 'secondary',
+																					className: 'min-h-11',
+																					onPress:
+																						InventoryMessage.CancelledClear(),
+																				}),
+																				FluidButton(h, {
+																					children: 'Clear all items',
+																					variant: 'destructive',
+																					className: 'min-h-11',
+																					onPress:
+																						InventoryMessage.ConfirmedClear(),
+																				})
+																			)
+																	)
 														),
 													h.div
 														.key(`${page}:${model.onlyPlan}:${model.search}`)
