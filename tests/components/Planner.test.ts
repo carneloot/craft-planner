@@ -10,11 +10,66 @@ import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { Planner } from '../../src/components/Planner.ts'
+import { indexFor, planFor } from '../../src/components/plans.ts'
 import { TrackViewport } from '../../src/components/TrackViewport.ts'
 import { AppRoute } from '../../src/routes.ts'
 import { emptyPlan, game, helmetPlan, uiLayer } from '../fixtures.ts'
 
 afterEach(() => vi.restoreAllMocks())
+
+it('gathers completed flame intermediates without expanding their recipes', () => {
+	const index = indexFor({
+		...game,
+		recipes: [
+			{
+				id: 'flame-2',
+				output: { item: 'progress:flame:2', qty: 1 },
+				inputs: [{ item: 'Coal', qty: 5 }],
+				stations: [],
+			},
+			{
+				id: 'flame-3',
+				output: { item: 'progress:flame:3', qty: 1 },
+				inputs: [
+					{ item: 'progress:flame:2', qty: 1 },
+					{ item: 'Wood', qty: 3 },
+				],
+				stations: [],
+			},
+		],
+	})
+	const saved = {
+		...emptyPlan,
+		targets: [{ item: 'progress:flame:3', qty: 1 }],
+		inventory: { 'progress:flame:2': 1 },
+	}
+	const completed = planFor(index, saved)
+	expect(completed.nodes.map((node) => node.item).sort()).toEqual([
+		'Wood',
+		'progress:flame:2',
+		'progress:flame:3',
+	])
+	expect(
+		completed.nodes.find((node) => node.item === 'progress:flame:2')
+	).toMatchObject({ fromInventory: 1, crafts: 0, gather: 0 })
+	expect(
+		completed.nodes.find((node) => node.item === 'progress:flame:2')?.recipe
+	).toBeUndefined()
+	expect(completed.raw).toEqual([{ item: 'Wood', qty: 3 }])
+	expect(saved.gather).toEqual([])
+	const unfinished = planFor(index, { ...saved, inventory: {} })
+	expect(
+		unfinished.nodes.find((node) => node.item === 'progress:flame:2')?.recipe
+	).toBeDefined()
+	expect(unfinished.raw).toContainEqual({ item: 'Coal', qty: 5 })
+	const target = planFor(index, {
+		...saved,
+		targets: [{ item: 'progress:flame:2', qty: 1 }],
+	})
+	expect(
+		target.nodes.find((node) => node.item === 'progress:flame:2')?.recipe
+	).toBeDefined()
+})
 
 const groupedGame = {
 	...game,
@@ -339,6 +394,52 @@ layer(uiLayer(), { buildPerTest: true })('Planner targets', (it) => {
 })
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
+	it.effect(
+		'remembers nested collapsed branches across Graph and Steps switches',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				const saved = registry.get(SavedPlans.family(game.id))
+				const ore = HtmlLocator.role('button', { name: /^Ore, 6 needed/ })
+				const expandBars = HtmlLocator.role('button', {
+					name: 'Expand ingredients for Bars',
+				})
+				for (const item of ['Bars', 'Helmet'])
+					yield* p.click(
+						HtmlLocator.role('button', {
+							name: `Collapse ingredients for ${item}`,
+						})
+					)
+				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+				yield* p.expect(Locator.tag('ol')).toHaveText(/Craft 2× Bars/)
+				yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+				yield* p.expect(ore).toBeAbsent()
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Expand ingredients for Helmet' })
+				)
+				yield* p.expect(expandBars).toExist()
+				yield* p.expect(ore).toBeAbsent()
+				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+				yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+				yield* p.expect(expandBars).toExist()
+				yield* p.click(HtmlLocator.role('button', { name: 'Expand all' }))
+				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+				yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+				yield* p.expect(ore).toExist()
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Collapse ingredients for Bars' })
+				)
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Show Ore in graph' })
+				)
+				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+				yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+				yield* p.expect(ore).toExist()
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+			})
+	)
+
 	it.effect('edits shared modal stock and locks it on disconnect', () =>
 		Effect.gen(function* () {
 			const registry = yield* AtomRegistry.AtomRegistry
@@ -817,9 +918,30 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 
 	it.effect('shows a sidebar item in the graph or in steps', () =>
 		Effect.gen(function* () {
+			const registry = yield* AtomRegistry.AtomRegistry
 			const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+			const saved = registry.get(SavedPlans.family(game.id))
 			const focused = Locator.attr('aria-current', 'true')
+			yield* p.click(
+				HtmlLocator.role('button', { name: 'Collapse ingredients for Helmet' })
+			)
+			yield* p
+				.expect(HtmlLocator.role('button', { name: /^Ore, 6 needed/ }))
+				.toBeAbsent()
+			yield* p
+				.expect(HtmlLocator.role('spinbutton', { name: 'Ore owned' }))
+				.toExist()
+			yield* p.expect(HtmlLocator.role('tab', { name: 'Steps (2)' })).toExist()
+			yield* p
+				.expect(Locator.text('Total crafting time '))
+				.toHaveText(
+					'Total crafting time 2m, if every timed step runs one after another'
+				)
+			expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
 			yield* p.click(HtmlLocator.role('button', { name: 'Show Ore in graph' }))
+			yield* p
+				.expect(HtmlLocator.role('button', { name: /^Ore, 6 needed/ }))
+				.toExist()
 			yield* p.expect(HtmlLocator.role('dialog', { name: 'Ore' })).toExist()
 
 			// A gathered item points at the steps that use it.

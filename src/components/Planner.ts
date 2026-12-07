@@ -107,6 +107,7 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	RequestedUsesInGraph: { item: Schema.String },
 	MovedGraphNode: { item: Schema.String, position: NodePosition },
 	ResetGraphLayout: {},
+	ChangedGraphCollapsed: { items: Schema.Array(Schema.String) },
 	ClickedRecord: { item: Schema.String },
 	ClickedMore: { item: Schema.String },
 	ClosedStep: {},
@@ -162,6 +163,7 @@ type SavedPlanMessage = Exclude<
 			| 'ClickedUndo'
 			| 'ClickedShow'
 			| 'ChangedRoomInventory'
+			| 'ChangedGraphCollapsed'
 	}
 >
 
@@ -252,6 +254,8 @@ export const Planner = Html.component({
 	props: Schema.Struct({ gameId: Schema.String }),
 	model: Schema.Struct({
 		tab: Tab,
+		/** Session-only graph presentation, retained while another tab is open. */
+		graphCollapsed: Schema.Array(Schema.String),
 		/** The item whose uses the Uses tab shows. */
 		usesItem: Schema.NullOr(Schema.String),
 		copy: CopyState,
@@ -280,6 +284,7 @@ export const Planner = Html.component({
 }).make({
 	init: () => ({
 		tab: 'graph' as const,
+		graphCollapsed: [],
 		usesItem: null,
 		copy: 'idle' as const,
 		focus: null,
@@ -316,10 +321,13 @@ export const Planner = Html.component({
 				return $.evolve({ copy: 'idle' })
 			case 'ClickedTab':
 				return $.evolve({ tab: message.tab, focus: null })
+			case 'ChangedGraphCollapsed':
+				return $.evolve({ graphCollapsed: message.items })
 			case 'ClickedShow': {
 				const tab = $.model.tab === 'uses' ? 'graph' : $.model.tab
 				const next = $.evolve({
 					tab,
+					...($.model.tab === 'uses' ? { graphCollapsed: [] } : {}),
 					focus: { item: message.item, seq: ($.model.focus?.seq ?? 0) + 1 },
 				})
 				return tab === 'steps'
@@ -745,12 +753,15 @@ export const Planner = Html.component({
 											props: {
 												gameId: h.props.gameId,
 												targets: saved.targets.map((target) => target.item),
+												initialCollapsed: model.graphCollapsed,
 												inventoryReadOnly,
 												activities,
 												collections,
 												...(model.focus ? { focus: model.focus } : {}),
 											},
 											onEmit: {
+												ChangedCollapsed: ({ items }) =>
+													PlannerMessage.ChangedGraphCollapsed({ items }),
 												RequestedRecord: ({ item, qty, change }) =>
 													PlannerMessage.RecordedCraft({ item, qty, change }),
 												RequestedOwned: ({ item, value }) =>

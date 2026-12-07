@@ -22,6 +22,51 @@ const pointsOf = (path: string) => {
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 	it.effect(
+		'keeps nested collapse choices until Expand all restores the graph',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet'],
+				})
+				const ore = HtmlLocator.role('button', { name: /^Ore, 6 needed/ })
+				const expandAll = HtmlLocator.role('button', { name: 'Expand all' })
+				const original = p.root.all(connections).map((node) => node.attrs!.d)
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Collapse ingredients for Bars' })
+				)
+				yield* p.expect(ore).toBeAbsent()
+				yield* p.expect(bars).toHaveAccessibleName(/8 needed/)
+				expect(p.root.all(connections)).toHaveLength(1)
+				const expandBars = HtmlLocator.role('button', {
+					name: 'Expand ingredients for Bars',
+				})
+				yield* p.expect(expandBars).toHaveText('+1')
+				expect(p.root.get(expandBars).attrs!['aria-expanded']).toBe('false')
+				yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
+				yield* p.click(
+					HtmlLocator.role('button', {
+						name: 'Collapse ingredients for Helmet',
+					})
+				)
+				yield* p.expect(bars).toBeAbsent()
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Expand ingredients for Helmet' })
+				)
+				yield* p.expect(bars).toExist()
+				yield* p.expect(ore).toBeAbsent()
+				yield* p.click(expandAll)
+				yield* p.expect(ore).toExist()
+				expect(p.root.all(connections).map((node) => node.attrs!.d)).toEqual(
+					original
+				)
+				expect(
+					p.root.emitted.filter((event) => event._tag !== 'ChangedCollapsed')
+				).toEqual([])
+			})
+	)
+
+	it.effect(
 		'ignores stale routes and keeps connections on routing failure',
 		() =>
 			Effect.gen(function* () {
@@ -436,6 +481,45 @@ layer(
 	),
 	{ buildPerTest: true }
 )('PlanGraph shared ingredients', (it) => {
+	it.effect(
+		'keeps shared ingredients and targets while hiding only collapsed inputs',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['C', 'D', 'F', 'H'],
+				})
+				const item = (name: string) =>
+					HtmlLocator.role('button', { name: new RegExp(`^${name},`) })
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Collapse ingredients for C' })
+				)
+				yield* p.expect(item('B')).toBeAbsent()
+				yield* p.expect(item('A')).toHaveAccessibleName(/3 needed/)
+				yield* p.expect(item('D')).toExist()
+				expect(p.root.all(connections)).toHaveLength(4)
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Collapse ingredients for F' })
+				)
+				yield* p.expect(item('A')).toExist()
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Collapse ingredients for H' })
+				)
+				yield* p.expect(item('A')).toBeAbsent()
+				expect(p.root.all(connections)).toHaveLength(0)
+				for (const target of ['C', 'D', 'F', 'H'])
+					yield* p.expect(item(target)).toExist()
+				yield* p.click(HtmlLocator.role('button', { name: 'Expand all' }))
+				yield* p.expect(item('A')).toHaveAccessibleName(/3 needed/)
+				for (const ingredient of ['B', 'E', 'G'])
+					yield* p.expect(item(ingredient)).toExist()
+				expect(p.root.all(connections)).toHaveLength(6)
+				expect(
+					p.root.emitted.filter((event) => event._tag !== 'ChangedCollapsed')
+				).toEqual([])
+			})
+	)
+
 	it.effect('routes independent branches without crossing them', () =>
 		Effect.gen(function* () {
 			const p = yield* HtmlPlay.make(PlanGraph, {

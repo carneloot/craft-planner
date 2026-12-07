@@ -33,7 +33,17 @@ export function planFor(index: RecipeIndex, saved: SavedPlan) {
 	}
 	let plan = byPlan.get(saved)
 	if (!plan) {
-		plan = planCrafting(index, saved.targets, saved)
+		const targets = new Set(saved.targets.map((target) => target.item))
+		const completedFlames = Object.keys(saved.inventory).filter(
+			(item) =>
+				/^progress:flame:\d+$/.test(item) &&
+				saved.inventory[item]! >= 1 &&
+				!targets.has(item)
+		)
+		plan = planCrafting(index, saved.targets, {
+			...saved,
+			gather: [...saved.gather, ...completedFlames],
+		})
 		byPlan.set(saved, plan)
 	}
 	return plan
