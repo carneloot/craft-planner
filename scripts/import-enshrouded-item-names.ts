@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 
 import { GameData } from '../src/domain/Recipe.ts'
 
-// Join Kiln's internal-name catalog with its English game labels by numeric ID.
+// Join Kiln's item and recipe catalog with its English game labels by numeric ID.
 // Pinned sources make this reproducible. See README.md for attribution.
 const BUILD = '1287369'
 const REVISION = '0baad56e7a150d0adb8ce415fe1bfe9dafe8f7ea'
@@ -42,6 +42,12 @@ const catalog = Schema.decodeUnknownSync(
 			items: Schema.Array(
 				Schema.Struct({ name: Schema.NonEmptyString, id: Schema.String })
 			),
+			recipes: Schema.Array(
+				Schema.Struct({
+					id: Schema.String.check(Schema.isPattern(/^0x[0-9a-f]{8}$/i)),
+					outputs: Schema.Array(Schema.Struct({ item: Schema.NonEmptyString })),
+				})
+			),
 		}),
 	})
 )(JSON.parse(catalogText ?? ''))
@@ -64,8 +70,26 @@ for (const item of catalog.sections.items) {
 const game = Schema.decodeUnknownSync(GameData)(
 	JSON.parse(await readFile(OUTPUT, 'utf8'))
 )
+const plannerNames = new Map(
+	game.recipes.map((recipe) => [
+		recipe.output.item.toLowerCase(),
+		recipe.output.item,
+	])
+)
+const recipeOutputs: Record<string, string> = {}
+for (const recipe of catalog.sections.recipes) {
+	// Zero-output upgrades and multi-output recipes have no single output to name or match.
+	if (recipe.outputs.length !== 1) continue
+	const output = recipe.outputs[0]
+	const name = output && itemNames[output.item]
+	if (name)
+		recipeOutputs[String(Number(recipe.id))] =
+			plannerNames.get(name.toLowerCase()) ?? name
+}
 await writeFile(
 	OUTPUT,
-	`${JSON.stringify(Schema.encodeSync(GameData)({ ...game, itemNames }), null, '\t')}\n`
+	`${JSON.stringify(Schema.encodeSync(GameData)({ ...game, itemNames, recipeOutputs }), null, '\t')}\n`
 )
-console.log(`Wrote ${Object.keys(itemNames).length} item names, build ${BUILD}`)
+console.log(
+	`Wrote ${Object.keys(itemNames).length} item names and ${Object.keys(recipeOutputs).length} recipe outputs, build ${BUILD}`
+)

@@ -11,6 +11,8 @@ import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { Select } from '../fluid/components/select'
+import { CollectionNotice, CollectionWarning } from './CollectionNotice.ts'
+import { ActivityBar, CraftingActivity } from './CraftingActivity.ts'
 import {
 	NODE_HEIGHT,
 	NODE_WIDTH,
@@ -402,6 +404,12 @@ export const PlanGraph = Html.component({
 		gameId: Schema.String,
 		targets: Schema.Array(Schema.String),
 		inventoryReadOnly: Schema.optionalKey(Schema.Boolean),
+		activities: Schema.optionalKey(
+			Schema.Record(Schema.String, CraftingActivity)
+		),
+		collections: Schema.optionalKey(
+			Schema.Record(Schema.String, CollectionNotice)
+		),
 		/** An item to select and centre; a new `seq` asks again. */
 		focus: Schema.optional(Focus),
 	}),
@@ -828,6 +836,8 @@ export const PlanGraph = Html.component({
 									laid.nodes.map(({ node, x, y }) => {
 										const isSelected = node.item === model.selected
 										const owned = h.reads.saved.inventory[node.item] ?? 0
+										const activity = h.props.activities?.[node.item]
+										const collection = h.props.collections?.[node.item]
 										const done = isDone(owned, node.needed) || node.needed === 0
 										const count =
 											node.needed === 0
@@ -837,11 +847,13 @@ export const PlanGraph = Html.component({
 													: formatQty(node.needed)
 										const stroke = isSelected
 											? 'var(--foreground)'
-											: done
-												? 'var(--color-moss)'
-												: targets.has(node.item)
-													? 'var(--color-ember)'
-													: `color-mix(in oklch, ${kindColor(kindOf(node.item))} 45%, transparent)`
+											: collection
+												? 'var(--color-ember)'
+												: done
+													? 'var(--color-moss)'
+													: targets.has(node.item)
+														? 'var(--color-ember)'
+														: `color-mix(in oklch, ${kindColor(kindOf(node.item))} 45%, transparent)`
 										return (
 											h.g
 												.attrs({
@@ -849,10 +861,9 @@ export const PlanGraph = Html.component({
 													opacity: dimmed(node.item) ? '0.25' : '1',
 													role: 'button',
 													tabindex: '0',
-													'aria-label': `${node.item}, ${formatQty(node.needed)} needed. ${done ? 'Done. ' : ''}${subtitle(node)}`,
+													'aria-label': `${node.item}, ${formatQty(node.needed)} needed. ${done ? 'Done. ' : ''}${subtitle(node)}${activity ? `. ${activity.label}` : ''}${collection ? `. ${collection.label}` : ''}`,
 													'aria-pressed': isSelected ? 'true' : 'false',
-													'aria-description':
-														'Drag or use arrow keys to move. Press Enter to edit.',
+													'aria-description': `Drag or use arrow keys to move. Press Enter to edit.${activity ? ` ${activity.detail}` : ''}${collection ? ` ${collection.detail}` : ''}`,
 												})
 												.class(
 													'outline-none focus-visible:[&>rect]:stroke-foreground focus-visible:[&>rect]:stroke-2',
@@ -941,21 +952,51 @@ export const PlanGraph = Html.component({
 															rx: '1.5',
 															fill: 'var(--color-ember)',
 														}),
-													h.svgText
-														.attrs({
-															x: '12',
-															y: '46',
-															'font-size': '11',
-															fill: done
-																? 'var(--color-moss)'
-																: 'var(--muted-foreground)',
-														})
-														.children(
-															truncate(
-																`${done ? '✓ Done · ' : ''}${subtitle(node)}`,
-																34
-															)
-														)
+													activity || collection
+														? h.foreignObject
+																.attrs({
+																	x: '12',
+																	y: '34',
+																	width: String(WIDTH - 24),
+																	height: '18',
+																})
+																.class('pointer-events-none')
+																.children(
+																	activity
+																		? ActivityBar(
+																				h,
+																				node.item,
+																				collection
+																					? {
+																							...activity,
+																							label: `${activity.label} · ${collection.label}`,
+																							detail: `${activity.detail}. ${collection.detail}`,
+																						}
+																					: activity,
+																				true
+																			)
+																		: CollectionWarning(
+																				h,
+																				node.item,
+																				collection,
+																				true
+																			)
+																)
+														: h.svgText
+																.attrs({
+																	x: '12',
+																	y: '46',
+																	'font-size': '11',
+																	fill: done
+																		? 'var(--color-moss)'
+																		: 'var(--muted-foreground)',
+																})
+																.children(
+																	truncate(
+																		`${done ? '✓ Done · ' : ''}${subtitle(node)}`,
+																		34
+																	)
+																)
 												)
 										)
 									})
@@ -971,7 +1012,9 @@ export const PlanGraph = Html.component({
 						h.reads.settings.productionSpeed,
 						h.props.gameId,
 						kindOf,
-						h.props.inventoryReadOnly ?? false
+						h.props.inventoryReadOnly ?? false,
+						h.props.activities?.[selected.item],
+						h.props.collections?.[selected.item]
 					)
 			)
 		return h.div
@@ -1048,7 +1091,9 @@ function NodePanel<M extends PlanGraphMessage>(
 	speed: number,
 	gameId: string,
 	kindOf: (item: string) => ItemKind,
-	inventoryReadOnly: boolean
+	inventoryReadOnly: boolean,
+	activity: CraftingActivity | undefined,
+	collection: CollectionNotice | undefined
 ) {
 	const owned = saved.inventory[node.item] ?? 0
 	const duration = stepDuration(node, speed)
@@ -1085,6 +1130,8 @@ function NodePanel<M extends PlanGraphMessage>(
 						.children('✕')
 				),
 			Progress(h, owned, node.needed),
+			ActivityBar(h, node.item, activity),
+			CollectionWarning(h, node.item, collection),
 			node.recipe &&
 				RecordCraft(h, {
 					key: `record-${node.item}`,
