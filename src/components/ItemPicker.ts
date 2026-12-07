@@ -1,3 +1,4 @@
+import { groupMembers } from '#domain/ingredients'
 import { type GameData, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { Schema } from 'effect'
@@ -28,6 +29,9 @@ function matcherFor(game: GameData, scope: Scope) {
 		const all = new Set(craftable)
 		for (const recipe of game.recipes)
 			for (const input of recipe.inputs) all.add(input.item)
+		for (const item of all)
+			for (const member of groupMembers(game.ingredientGroups?.[item]))
+				all.add(member)
 		const options = {
 			keys: ['name'],
 			threshold: 0.4,

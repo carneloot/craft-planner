@@ -1,4 +1,9 @@
 import { craftChange } from '#domain/craft'
+import {
+	allocateIngredients,
+	ingredientOptions,
+	recipeIngredients,
+} from '#domain/ingredients'
 import { type GameData, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { Rooms } from '#state/Rooms'
@@ -106,7 +111,6 @@ export const RecordCraft = Html.component({
 			: undefined
 		const { recipe, qty } = form
 		const batched = recipe.output.qty > 1
-		const inventory = h.reads.saved.inventory
 		const kindOf = AsyncResult.isSuccess(h.queries.game)
 			? kindsFor(
 					indexFor(h.queries.game.value),
@@ -153,15 +157,34 @@ export const RecordCraft = Html.component({
 				' · Uses ',
 				recipe.inputs.flatMap((input, i) => {
 					const used = Math.ceil(qty / recipe.output.qty) * input.qty
-					const owned = inventory[input.item] ?? 0
+					const owned = form.allocated.get(input.item)?.qty ?? 0
 					return [
 						i > 0 ? ', ' : '',
 						`${formatQty(used)} `,
 						ItemName(h, itemName(game, input.item), kindOf(input.item)),
+						game?.ingredientGroups?.[input.item]?.mode === 'batches'
+							? ` (${ingredientOptions(input, game.ingredientGroups)
+									.map(
+										(alternative) =>
+											`${formatQty(alternative.qty)} ${itemName(game, alternative.item)}`
+									)
+									.join(' or ')} per craft)`
+							: '',
 						used > owned ? ` (you have ${formatQty(owned)})` : '',
 					]
 				})
 			),
+			recipe.inputs.some((input) => game?.ingredientGroups?.[input.item]) &&
+				h.p.class('text-xs text-muted-foreground').children(
+					'Takes from inventory: ',
+					Object.entries(form.change)
+						.filter(([, amount]) => amount < 0)
+						.map(
+							([item, amount]) =>
+								`${formatQty(-amount)} ${itemName(game, item)}`
+						)
+						.join(', ') || 'none'
+				),
 			h.div.class('flex gap-2').children(
 				FluidButton(h, {
 					children: 'Record',
@@ -193,9 +216,8 @@ function formFor(
 	model: { readonly amount: string | null; readonly unit: 'crafts' | 'items' }
 ) {
 	if (!AsyncResult.isSuccess(game)) return undefined
-	const node = planFor(indexFor(game.value), saved).nodes.find(
-		(node) => node.item === item
-	)
+	const plan = planFor(indexFor(game.value), saved)
+	const node = plan.nodes.find((node) => node.item === item)
 	const recipe = node?.recipe
 	if (!node || !recipe) return undefined
 	const perCraft = recipe.output.qty
@@ -205,10 +227,37 @@ function formFor(
 	const typed =
 		model.amount === null ? amount : Math.floor(Number(model.amount) || 0)
 	const qty = Math.max(0, inCrafts ? typed * perCraft : typed)
+	const inputs = recipeIngredients(recipe, Math.ceil(qty / perCraft))
+	const available = { ...saved.inventory }
+	// Reserve the plan's exact demand first, then other recipes' group needs.
+	// A shared group can have different costs in each consuming recipe.
+	for (const other of plan.nodes) {
+		if (!other.inventoryUsed) {
+			const ownDemand = inputs
+				.filter((input) => input.item === other.item)
+				.reduce((sum, input) => sum + input.qty, 0)
+			available[other.item] = Math.max(
+				0,
+				(available[other.item] ?? 0) -
+					Math.max(0, other.fromInventory - ownDemand)
+			)
+		}
+		if (other.item !== node.item)
+			for (const stock of other.groupInventory ?? [])
+				available[stock.item] = Math.max(
+					0,
+					(available[stock.item] ?? 0) - stock.qty
+				)
+	}
 	return {
 		recipe,
 		amount,
 		qty,
-		change: craftChange(recipe, qty, saved.inventory),
+		allocated: allocateIngredients(
+			inputs,
+			available,
+			game.value.ingredientGroups
+		),
+		change: craftChange(recipe, qty, available, game.value.ingredientGroups),
 	}
 }

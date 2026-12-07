@@ -1,5 +1,6 @@
 import { DateTime, Effect, Option, Schema } from 'effect'
 
+import { groupMembers } from './ingredients.ts'
 import { type GameData, itemName } from './Recipe.ts'
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
@@ -196,6 +197,9 @@ export function inventoryPreview(
 		for (const stack of [recipe.output, ...recipe.inputs])
 			if (!isAltarProgress(game.id, stack.item)) items.add(stack.item)
 	}
+	for (const item of items)
+		for (const member of groupMembers(game.ingredientGroups?.[item]))
+			items.add(member)
 	const inventory = new Map<string, number>()
 	const access: Record<
 		string,

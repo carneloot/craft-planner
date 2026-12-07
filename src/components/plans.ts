@@ -16,7 +16,7 @@ const indexes = new WeakMap<GameData, RecipeIndex>()
 export function indexFor(game: GameData) {
 	let index = indexes.get(game)
 	if (!index) {
-		index = indexRecipes(game.recipes)
+		index = indexRecipes(game.recipes, game.ingredientGroups)
 		indexes.set(game, index)
 	}
 	return index
@@ -67,7 +67,7 @@ const usesIndexes = new WeakMap<GameData, UsesIndex>()
 export function usesIndexFor(game: GameData) {
 	let index = usesIndexes.get(game)
 	if (!index) {
-		index = indexUses(game.recipes)
+		index = indexUses(game.recipes, game.ingredientGroups)
 		usesIndexes.set(game, index)
 	}
 	return index

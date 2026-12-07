@@ -1,0 +1,156 @@
+import solver from 'javascript-lp-solver'
+
+import type {
+	IngredientGroup,
+	IngredientGroups,
+	Recipe,
+	Stack,
+} from './Recipe.ts'
+
+export interface IngredientNeed extends Stack {
+	/** Number of recipe batches, before summing demand across consumers. */
+	readonly batches?: number
+	readonly consumer?: string
+}
+
+export interface IngredientAllocation {
+	/** Covered requirement units, which need not equal the native item count. */
+	qty: number
+	stocks: Stack[]
+	consumers: Map<string, Stack[]>
+}
+
+/** Batch groups derive membership from their costs instead of storing it twice. */
+export function groupMembers(
+	group: IngredientGroup | undefined
+): ReadonlyArray<string> {
+	if (!group) return []
+	return group.mode === 'units'
+		? group.members
+		: [
+				...new Set(
+					Object.values(group.costs).flatMap((costs) =>
+						costs.map((stock) => stock.item)
+					)
+				),
+			]
+}
+
+/** Native costs for one recipe input, before multiplying by recipe batches. */
+export function ingredientOptions(
+	input: Stack,
+	groups: IngredientGroups = {}
+): ReadonlyArray<Stack> {
+	const group = groups[input.item]
+	if (!group) return [input]
+	if (group.mode === 'units')
+		return group.members.map((item) => ({ item, qty: input.qty }))
+	const costs = group.costs[String(input.qty)]
+	if (!costs)
+		throw new Error(
+			`No verified costs for ${input.item} at required quantity ${input.qty}`
+		)
+	return costs
+}
+
+export function recipeIngredients(
+	recipe: Recipe,
+	batches: number
+): IngredientNeed[] {
+	return recipe.inputs.map((input) => ({
+		...input,
+		qty: input.qty * batches,
+		batches,
+	}))
+}
+
+/**
+ * Reserve exact requirements first, then allocate shared native stock to groups.
+ * Weighted alternatives pay for complete batches, while ordinary groups can mix
+ * individual items. Solving them together avoids false shortages when groups
+ * overlap or the same group has different costs in different recipes.
+ * Never mutates inventory.
+ */
+export function allocateIngredients(
+	inputs: ReadonlyArray<IngredientNeed>,
+	inventory: Readonly<Record<string, number>>,
+	groups: IngredientGroups = {}
+): Map<string, IngredientAllocation> {
+	const demand = new Map<string, number>()
+	for (const { item, qty } of inputs)
+		demand.set(item, (demand.get(item) ?? 0) + qty)
+	const remaining = new Map(Object.entries(inventory))
+	const result = new Map<string, IngredientAllocation>()
+	for (const [item, qty] of demand) {
+		const allocation: IngredientAllocation = {
+			qty: 0,
+			stocks: [],
+			consumers: new Map(),
+		}
+		result.set(item, allocation)
+		if (Object.hasOwn(groups, item)) continue
+		const used = Math.min(remaining.get(item) ?? 0, qty)
+		if (used > 0) {
+			allocation.qty = used
+			allocation.stocks.push({ item, qty: used })
+		}
+		remaining.set(item, (remaining.get(item) ?? 0) - used)
+	}
+
+	const model = new solver.Model().maximize()
+	const stockLimits = new Map<string, ReturnType<typeof model.smallerThan>>()
+	const choices = inputs.flatMap((input) => {
+		const group = groups[input.item]
+		if (!group || input.qty <= 0) return []
+		const wholeBatches = group.mode === 'batches'
+		const batches = wholeBatches ? (input.batches ?? 1) : input.qty
+		const units = input.qty / batches
+		const limit = model.smallerThan(batches)
+		// Legacy manually entered group stock stays usable without duplicating it.
+		const alternatives = [
+			{ item: input.item, qty: units },
+			...ingredientOptions({ item: input.item, qty: units }, groups),
+		]
+		return alternatives.flatMap((stock) => {
+			const available = remaining.get(stock.item) ?? 0
+			if (available < stock.qty) return []
+			let stockLimit = stockLimits.get(stock.item)
+			if (!stockLimit) {
+				stockLimit = model.smallerThan(available)
+				stockLimits.set(stock.item, stockLimit)
+			}
+			const variable = model.addVariable(
+				units,
+				`choice${model.variables.length}`,
+				wholeBatches
+			)
+			limit.addTerm(1, variable)
+			stockLimit.addTerm(stock.qty, variable)
+			return [{ input, stock, units, variable, wholeBatches }]
+		})
+	})
+	if (choices.length === 0) return result
+	model.solve()
+	for (const { input, stock, units, variable, wholeBatches } of choices) {
+		const batches = wholeBatches ? Math.round(variable.value) : variable.value
+		if (batches <= 0) continue
+		const allocation = result.get(input.item)!
+		const used = { item: stock.item, qty: batches * stock.qty }
+		const existing = allocation.stocks.findIndex(
+			(entry) => entry.item === used.item
+		)
+		if (existing >= 0)
+			allocation.stocks[existing] = {
+				item: used.item,
+				qty: allocation.stocks[existing]!.qty + used.qty,
+			}
+		else allocation.stocks.push(used)
+		allocation.qty += batches * units
+		if (input.consumer)
+			allocation.consumers.set(input.consumer, [
+				...(allocation.consumers.get(input.consumer) ?? []),
+				used,
+			])
+	}
+	return result
+}

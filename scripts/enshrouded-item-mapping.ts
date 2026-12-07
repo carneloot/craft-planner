@@ -343,3 +343,236 @@ export const wikiWeaponVariants: Record<
 		tiers: [3, 4, 5, 6, 7],
 	},
 }
+
+/** Memberships verified against the Official Enshrouded Wiki,
+ * https://enshrouded.wiki.gg/wiki/Alternative_Crafting_Ingredients?oldid=61766
+ * on 2026-12-07. Values are exact internal names from the pinned Kiln catalog.
+ * Sand deliberately excludes the obsolete Z_Material_Sand_DEPRECATED item.
+ * Batch costs are native-item amounts for one recipe batch at the keyed
+ * logical group quantity, not ratios or aggregate quantities across crafts.
+ * Wiki revisions: Chitin Powder 58481; Gold Bars 58597; Poisoned Celestium
+ * Arrow 60783; Goalpost 61994; Lever With Indicator 61990; Light 61993;
+ * Projectile Launcher (Lightning Trap output) 61999; Shootable Button 61992;
+ * Sparkworks Switchbox 61986; Sparkworks Tool 61985; Workbench 61997.
+ * https://enshrouded.wiki.gg/wiki/Sparkworks_Workbench?oldid=61997
+ * Switch Button's wiki revision 61988 omits tier costs; these are explicitly
+ * corroborated by https://enshrouded.th.gl/crafting/item_1197163938 and
+ * https://wikily.gg/enshrouded/building/switch-button on 2026-12-07.
+ */
+export const wikiIngredientGroups: Readonly<
+	Record<
+		string,
+		| { mode: 'units'; members: readonly string[] }
+		| {
+				mode: 'batches'
+				costs: Readonly<
+					Record<string, readonly { item: string; qty: number }[]>
+				>
+		  }
+	>
+> = {
+	'group:any-common-lockpick-material': {
+		mode: 'units',
+		members: ['Material_T5_Obsidian', 'Material_T1_Metal_Scraps'],
+	},
+	'group:any-dirt': {
+		mode: 'units',
+		members: [
+			'Build_TerrainMaterial_T1_Dirt_Grassland',
+			'Build_TerrainMaterial_T2_Dirt_DeepForest',
+			'Build_TerrainMaterial_T3_Dirt_Steppes',
+			'Build_TerrainMaterial_T5_Dirt_ColdHeights',
+			'Build_TerrainMaterial_T6_Dirt_Wetlands',
+			'Build_TerrainMaterial_T2_Dirt_Talltrees',
+			'Build_TerrainMaterial_T7_Dirt_AncientLand',
+		],
+	},
+	'group:any-ectoplasm': {
+		mode: 'units',
+		members: [
+			'Material_T1-T2_Green_Essence',
+			'Material_T3_Green_Essence',
+			'Material_T4_Green_Essence',
+			'Material_T5_Green_Essence',
+			'Material_T6_Green_Essence',
+		],
+	},
+	'group:any-fiber': {
+		mode: 'units',
+		members: ['Material_T1_Plant_Fibre', 'Material_T6_PaperReed'],
+	},
+	'group:any-common-fish': {
+		mode: 'units',
+		members: [
+			'_Food_raw_bad_T1_fish_common_01',
+			'_Food_raw_bad_T1_fish_common_02',
+			'_Food_raw_T3_fish_common_03',
+		],
+	},
+	'group:any-epic-fish': {
+		mode: 'units',
+		members: [
+			'_Food_raw_bad_T6_fish_epic_01',
+			'_Food_raw_T6_fish_epic_02',
+			'_Food_raw_bad_T6_fish_epic_03',
+			'_Food_raw_bad_T7_fish_epic_04',
+			'_Food_raw_bad_T7_fish_epic_05',
+		],
+	},
+	'group:any-fishing-junk': {
+		mode: 'units',
+		members: [
+			'_Material_TX_Damaged_FurBoot_Fishing',
+			'Material_T1_Animal_Fur_Patch',
+		],
+	},
+	'group:any-fish-parts': {
+		mode: 'units',
+		members: ['Material_T6_Fish_Teeth', 'Material_T6_Fish_Bones'],
+	},
+	'group:any-rare-fish': {
+		mode: 'units',
+		members: [
+			'_Food_raw_T5_fish_rare_03',
+			'_Food_raw_bad_T4_fish_rare_01',
+			'_Food_raw_bad_T4_fish_rare_02',
+			'_Food_raw_bad_T5_fish_rare_04',
+		],
+	},
+	'group:any-uncommon-fish': {
+		mode: 'units',
+		members: [
+			'_Food_raw_bad_T2_fish_uncommon_01',
+			'_Food_raw_bad_T2_fish_uncommon_02',
+			'_Food_raw_T3_fish_uncommon_03',
+		],
+	},
+	'group:any-milk': {
+		mode: 'units',
+		members: [
+			'Food_T1_raw_hydration_Milk',
+			'Food_T2_raw_bad_hydration_CatdeerMilk',
+			'Food_T5_raw_hydration_MountaingoatMilk',
+		],
+	},
+	'group:any-blue-palette': {
+		mode: 'units',
+		members: [
+			'ColorPalette_T2_ColorPalette_04',
+			'ColorPalette_T2_ColorPalette_Reward_01',
+			'ColorPalette_T2_ColorPalette_Reward_02',
+			'ColorPalette_T6_ColorPalette_Reward_02',
+			'ColorPalette_T2_ColorPalette_03',
+			'ColorPalette_T6_ColorPalette_03',
+			'ColorPalette_T6_ColorPalette_07',
+			'ColorPalette_T6_ColorPalette_night_01',
+		],
+	},
+	'group:any-red-palette': {
+		mode: 'units',
+		members: [
+			'ColorPalette_T1_ColorPalette_Reward_01',
+			'ColorPalette_T4_ColorPalette_02',
+			'ColorPalette_T4_ColorPalette_03',
+			'ColorPalette_T6_ColorPalette_04',
+			'ColorPalette_T6_ColorPalette_05',
+			'ColorPalette_T6_ColorPalette_06',
+			'ColorPalette_T6_ColorPalette_Reward_01',
+			'ColorPalette_T6_ColorPalette_night_02',
+		],
+	},
+	'group:any-paper': {
+		mode: 'units',
+		members: ['Material_T1_OldBooks', 'Material_T4_Paper'],
+	},
+	'group:any-sand': {
+		mode: 'units',
+		members: [
+			'Build_TerrainMaterial_T4_Dirt_Desert_sand',
+			'Build_TerrainMaterial_T4_Dirt_Desert_fine_sand',
+			'Build_TerrainMaterial_T6_Dirt_Wetlands_Sand',
+			'Build_TerrainMaterial_T7_Dirt_AncientLand_Sand',
+		],
+	},
+	'group:any-stone': {
+		mode: 'units',
+		members: [
+			'Build_TerrainMaterial_T1_Stone',
+			'Build_TerrainMaterial_T3_Stone_Steppes_Limestone',
+			'Build_TerrainMaterial_T4_Sandstone',
+			'Build_TerrainMaterial_T5_Granite',
+			'Build_TerrainMaterial_T6_Wetlands_Stone_Limestone_Shells',
+			'Build_TerrainMaterial_T2_Stone_DeepForest',
+			'Build_TerrainMaterial_T2_Stone_Talltree',
+			'Build_TerrainMaterial_T7_AncientLand_Stone',
+		],
+	},
+	'group:any-wood': {
+		mode: 'units',
+		members: [
+			'Material_T1_Wood_Logs',
+			'Material_T2_Wood_Hardwood',
+			'Material_T4_Wood_Logs_Palm',
+			'Material_T5_Wood_Logs_Pine',
+			'Material_T6_Wood_Logs_Tropical',
+			'Material_T6_Wood_Logs_Bamboo',
+		],
+	},
+	'group:any-critter-parts': {
+		mode: 'batches',
+		costs: {
+			'3': [
+				{ item: 'Material_T1_CritterParts', qty: 8 },
+				{ item: 'Material_T5_CritterParts_CritterCarapace', qty: 3 },
+			],
+		},
+	},
+	'group:any-gold-source': {
+		mode: 'batches',
+		costs: {
+			'20': [
+				{ item: 'Material_T6_Gold_Ore', qty: 20 },
+				{ item: 'Material_T7_Archaic_Shards', qty: 16 },
+			],
+		},
+	},
+	'group:any-venom': {
+		mode: 'batches',
+		costs: {
+			'2': [
+				{ item: 'Material_T6_Poison_Sting', qty: 4 },
+				{ item: 'Material_T7_Fish_Poison_Gland', qty: 2 },
+			],
+		},
+	},
+	'group:any-archaic-essence': {
+		mode: 'batches',
+		costs: {
+			'1': [
+				{ item: 'Material_T1_Fognest_Ressource', qty: 5 },
+				{ item: 'Material_T2_Fognest_Ressource', qty: 4 },
+				{ item: 'Material_T3_Fognest_Ressource', qty: 4 },
+				{ item: 'Material_T4_Fognest_Ressource', qty: 3 },
+				{ item: 'Material_T5_Fognest_Ressource', qty: 3 },
+				{ item: 'Material_T6_Fognest_Ressource', qty: 2 },
+				{ item: 'Material_T7_Fognest_Ressource', qty: 1 },
+			],
+			'2': [
+				{ item: 'Material_T1_Fognest_Ressource', qty: 9 },
+				{ item: 'Material_T2_Fognest_Ressource', qty: 8 },
+				{ item: 'Material_T3_Fognest_Ressource', qty: 7 },
+				{ item: 'Material_T4_Fognest_Ressource', qty: 6 },
+				{ item: 'Material_T5_Fognest_Ressource', qty: 5 },
+				{ item: 'Material_T6_Fognest_Ressource', qty: 4 },
+				{ item: 'Material_T7_Fognest_Ressource', qty: 2 },
+			],
+		},
+	},
+}
+
+/** Only groups without verified membership remain unresolved. */
+export const wikiIngredientGroupsUnresolved: Readonly<Record<string, string>> =
+	{
+		'group:any-trophy-fish':
+			'https://enshrouded.wiki.gg/wiki/Alternative_Crafting_Ingredients?oldid=61766: empty section; Sushi oldid=52781 requires this group but gives no members; older Fresh/Back Fish groups are not proof of Trophy Fish membership',
+	}

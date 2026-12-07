@@ -1,9 +1,14 @@
-import type { Recipe, Stack } from './Recipe.ts'
+import { allocateIngredients, type IngredientNeed } from './ingredients.ts'
+import type { IngredientGroups, Recipe, Stack } from './Recipe.ts'
 
 export type RecipeIndex = Map<string, ReadonlyArray<Recipe>>
 
-export function indexRecipes(recipes: ReadonlyArray<Recipe>): RecipeIndex {
+export function indexRecipes(
+	recipes: ReadonlyArray<Recipe>,
+	groups: IngredientGroups = {}
+): RecipeIndex {
 	const index: RecipeIndex = new Map()
+	indexGroups.set(index, groups)
 	for (const recipe of recipes) {
 		index.set(recipe.output.item, [
 			...(index.get(recipe.output.item) ?? []),
@@ -13,6 +18,8 @@ export function indexRecipes(recipes: ReadonlyArray<Recipe>): RecipeIndex {
 	return index
 }
 
+const indexGroups = new WeakMap<RecipeIndex, IngredientGroups>()
+
 export interface PlanOptions {
 	/** Recipe ID to use per item; the item's first recipe otherwise. */
 	readonly recipeChoice: { readonly [item: string]: string }
@@ -20,6 +27,7 @@ export interface PlanOptions {
 	readonly gather: ReadonlyArray<string>
 	/** Items already owned, used before crafting or gathering more. */
 	readonly inventory: { readonly [item: string]: number }
+	readonly ingredientGroups?: IngredientGroups
 }
 
 export interface PlanNode {
@@ -27,6 +35,12 @@ export interface PlanNode {
 	/** Total amount every consumer and target asks for. */
 	needed: number
 	fromInventory: number
+	/** Actual stock reserved for a group, rather than a duplicate group total. */
+	inventoryUsed?: ReadonlyArray<Stack>
+	/** Native group members reserved for this recipe's batches. */
+	groupInventory?: ReadonlyArray<Stack>
+	/** A group's reserved native stock, split by the recipe it was reserved for. */
+	inventoryByConsumer?: { readonly [consumer: string]: ReadonlyArray<Stack> }
 	/** Set when the plan crafts this item; absent for gathered items. */
 	recipe?: Recipe
 	crafts: number
@@ -62,8 +76,10 @@ export function planCrafting(
 	targets: ReadonlyArray<Stack>,
 	options: PlanOptions
 ): Plan {
+	const groups = options.ingredientGroups ?? indexGroups.get(index) ?? {}
 	const gather = new Set(options.gather)
 	const recipeFor = (item: string): Recipe | undefined => {
+		if (Object.hasOwn(groups, item)) return undefined
 		if (gather.has(item)) return undefined
 		const recipes = index.get(item)
 		const chosen = options.recipeChoice[item]
@@ -96,25 +112,34 @@ export function planCrafting(
 
 	const nodes: PlanNode[] = []
 	const edges: PlanEdge[] = []
+	const remaining: Record<string, number> = { ...options.inventory }
+	const groupNodes: PlanNode[] = []
+	const groupNeeds: IngredientNeed[] = []
 	for (const item of order.reverse()) {
 		const need = needed.get(item) ?? 0
-		const fromInventory = Math.min(options.inventory[item] ?? 0, need)
+		const isGroup = Object.hasOwn(groups, item)
+		const fromInventory = isGroup ? 0 : Math.min(remaining[item] ?? 0, need)
+		if (!isGroup) remaining[item] = (remaining[item] ?? 0) - fromInventory
 		const missing = need - fromInventory
 		const recipe = recipeFor(item)
 		if (!recipe) {
-			nodes.push({
+			const node: PlanNode = {
 				item,
 				needed: need,
 				fromInventory,
 				crafts: 0,
 				surplus: 0,
 				gather: missing,
-			})
+			}
+			nodes.push(node)
+			if (isGroup) groupNodes.push(node)
 			continue
 		}
 		const crafts = Math.ceil(missing / recipe.output.qty)
 		for (const input of recipe.inputs) {
 			const qty = crafts * input.qty
+			if (Object.hasOwn(groups, input.item))
+				groupNeeds.push({ ...input, qty, batches: crafts, consumer: item })
 			edges.push({ from: input.item, to: item, qty })
 			if (cyclic.has(`${item}\u0000${input.item}`))
 				add(extraGather, input.item, qty)
@@ -130,6 +155,28 @@ export function planCrafting(
 			gather: 0,
 		})
 	}
+
+	const allocated = allocateIngredients(
+		[
+			...groupNeeds,
+			...targets.filter((target) => Object.hasOwn(groups, target.item)),
+		],
+		remaining,
+		groups
+	)
+	for (const node of groupNodes) {
+		node.inventoryUsed = allocated.get(node.item)?.stocks ?? []
+		node.inventoryByConsumer = Object.fromEntries(
+			allocated.get(node.item)?.consumers ?? []
+		)
+		node.fromInventory = allocated.get(node.item)?.qty ?? 0
+		node.gather = node.needed - node.fromInventory
+	}
+	for (const node of nodes)
+		if (node.recipe)
+			node.groupInventory = [...allocated.values()].flatMap(
+				(allocation) => allocation.consumers.get(node.item) ?? []
+			)
 
 	const raw = new Map<string, number>()
 	for (const node of nodes)

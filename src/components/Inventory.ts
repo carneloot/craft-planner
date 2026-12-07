@@ -1,3 +1,4 @@
+import { groupMembers } from '#domain/ingredients'
 import {
 	emptyInventorySync,
 	InventorySnapshot,
@@ -537,6 +538,9 @@ const InventoryContent = Html.component({
 					)
 				: []
 		)
+		for (const item of planItems)
+			for (const member of groupMembers(game?.ingredientGroups?.[item]))
+				planItems.add(member)
 		const workstations = stations.map((station) => {
 			const output = AsyncResult.isSuccess(h.queries.game)
 				? workstationOutput(station, h.queries.game.value)
@@ -551,6 +555,8 @@ const InventoryContent = Html.component({
 		const items = [...new Set([...Object.keys(saved.inventory), ...planItems])]
 			.filter(
 				(item) =>
+					(!game?.ingredientGroups?.[item] ||
+						(saved.inventory[item] ?? 0) > 0) &&
 					(!model.onlyPlan || planItems.has(item)) &&
 					nameOf(item).toLowerCase().includes(model.search.trim().toLowerCase())
 			)

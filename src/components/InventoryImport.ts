@@ -1,3 +1,4 @@
+import { groupMembers } from '#domain/ingredients'
 import {
 	InventorySnapshot,
 	inventoryPreview,
@@ -455,6 +456,10 @@ export const InventoryImport = Html.component({
 					)
 				: []
 		)
+		if (AsyncResult.isSuccess(game))
+			for (const item of planItems)
+				for (const member of groupMembers(game.value.ingredientGroups?.[item]))
+					planItems.add(member)
 		const changes = [
 			...new Set([...Object.keys(current), ...Object.keys(next)]),
 		]

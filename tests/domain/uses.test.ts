@@ -46,4 +46,34 @@ describe('usesOf', () => {
 		expect(usesOf(index, 'Gem').further).toEqual([['Statue']])
 		expect(usesOf(index, 'Statue')).toEqual({ direct: [], further: [] })
 	})
+
+	it('includes recipes using a member through a group, without duplicate uses', () => {
+		const grouped = indexUses(
+			[
+				recipe('dust', 'Dust', ['Parts', 'Bones']),
+				recipe('potion', 'Potion', ['Dust']),
+			],
+			{ Parts: { mode: 'units', members: ['Bones', 'Teeth'] } }
+		)
+		expect(usesOf(grouped, 'Bones').direct.map((entry) => entry.id)).toEqual([
+			'dust',
+		])
+		expect(usesOf(grouped, 'Teeth').further).toEqual([['Potion']])
+	})
+
+	it('only lists members accepted at the recipe’s required group quantity', () => {
+		const grouped = indexUses([recipe('dust', 'Dust', ['Parts'])], {
+			Parts: {
+				mode: 'batches',
+				costs: {
+					'1': [{ item: 'Bones', qty: 5 }],
+					'2': [{ item: 'Teeth', qty: 3 }],
+				},
+			},
+		})
+		expect(usesOf(grouped, 'Bones').direct.map((entry) => entry.id)).toEqual([
+			'dust',
+		])
+		expect(usesOf(grouped, 'Teeth')).toEqual({ direct: [], further: [] })
+	})
 })

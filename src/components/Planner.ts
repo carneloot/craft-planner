@@ -459,7 +459,10 @@ export const Planner = Html.component({
 				const needed = (item: string) =>
 					plan.nodes.find((node) => node.item === item)?.needed ?? 0
 				const done = (item: string) =>
-					isDone(saved.inventory[item] ?? 0, needed(item)) || needed(item) === 0
+					isDone(
+						plan.nodes.find((node) => node.item === item)?.fromInventory ?? 0,
+						needed(item)
+					) || needed(item) === 0
 				// Keep all plan materials, even when owned crafts remove their
 				// demand. Unrelated stock belongs in the inventory modal only.
 				const materials = [
@@ -608,16 +611,28 @@ export const Planner = Html.component({
 														PlannerMessage.ClickedCraft({ item: stack.item }),
 														'ghost'
 													),
-												QtyInput(h, {
-													label: `${nameOf(stack.item)} owned`,
-													value: saved.inventory[stack.item] ?? 0,
-													disabled: inventoryReadOnly,
-													onInput: (value) =>
-														PlannerMessage.UpdatedOwned({
-															item: stack.item,
-															value,
-														}),
-												})
+												game.ingredientGroups?.[stack.item]
+													? h.span
+															.class(
+																'text-xs text-muted-foreground tabular-nums'
+															)
+															.attr(
+																'aria-label',
+																`${nameOf(stack.item)} covered by inventory`
+															)
+															.children(
+																`${formatQty(plan.nodes.find((node) => node.item === stack.item)?.fromInventory ?? 0)} owned`
+															)
+													: QtyInput(h, {
+															label: `${nameOf(stack.item)} owned`,
+															value: saved.inventory[stack.item] ?? 0,
+															disabled: inventoryReadOnly,
+															onInput: (value) =>
+																PlannerMessage.UpdatedOwned({
+																	item: stack.item,
+																	value,
+																}),
+														})
 											)
 									)
 								)
