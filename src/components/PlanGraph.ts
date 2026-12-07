@@ -1363,7 +1363,7 @@ export const PlanGraph = Html.component({
 										.filter(({ node }) => collapsible.has(node.item))
 										.map(({ node, x, y }) => {
 											const collapsed = model.collapsed.includes(node.item)
-											const label = `${collapsed ? 'Expand' : 'Collapse'} ingredients for ${nameOf(node.item)}${node.choice ? ` for ${nameOf(node.choice.consumer)}` : ''}`
+											const label = `${collapsed ? 'Expand' : 'Collapse'} ingredients for ${nameOf(node.item)}${node.choice ? ` for ${node.choice.consumers.map(nameOf).join(', ')}` : ''}`
 											const count = hidden.get(node.item) ?? 0
 											return h.foreignObject
 												.key(node.item)
