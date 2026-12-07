@@ -1,6 +1,7 @@
 import { craftChange } from '#domain/craft'
 import type { GameData } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
+import { Rooms } from '#state/Rooms'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -53,6 +54,7 @@ export const RecordCraft = Html.component({
 	events: RecordCraftEvents,
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
+		room: { provider: Rooms, select: (_model, props) => props.gameId },
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
@@ -66,7 +68,13 @@ export const RecordCraft = Html.component({
 			ClickedCancel: () =>
 				$.evolve({ amount: null }).emit(RecordCraftEvents.Cancelled()),
 			ClickedRecord: () => {
-				if ($.props.disabled) return $.model
+				if (
+					$.props.disabled ||
+					$.reads.room.liveSync ||
+					($.reads.room.id !== null &&
+						($.reads.room.status !== 'connected' || $.reads.room.pending))
+				)
+					return $.model
 				const form = formFor(
 					$.queries.game,
 					$.reads.saved,
@@ -85,7 +93,7 @@ export const RecordCraft = Html.component({
 			},
 		}),
 	view: (h, model) => {
-		if (h.props.disabled)
+		if (h.props.disabled || h.reads.room.liveSync)
 			return h.p
 				.class('text-xs text-muted-foreground')
 				.children(
@@ -156,7 +164,10 @@ export const RecordCraft = Html.component({
 					children: 'Record',
 					variant: 'primary',
 					size: 'compact',
-					disabled: qty <= 0,
+					disabled:
+						qty <= 0 ||
+						(h.reads.room.id !== null &&
+							(h.reads.room.status !== 'connected' || h.reads.room.pending)),
 					onPress: RecordCraftMessage.ClickedRecord(),
 				}),
 				h.props.cancellable &&

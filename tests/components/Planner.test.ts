@@ -1,5 +1,6 @@
 import { GameNotFound } from '#domain/Recipe'
-import { SavedPlans } from '#state/SavedPlans'
+import { emptyRoom, Rooms, roomState, roomWriter } from '#state/Rooms'
+import { localPlans, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { afterEach, expect, it, layer, vi } from '@effect/vitest'
 import { Effect } from 'effect'
@@ -19,6 +20,7 @@ it.effect('Planner shows loading and recipe failures', () =>
 	Effect.gen(function* () {
 		const s = yield* HtmlScene.make(Planner, { gameId: game.id })
 		s.shared(SavedPlans, emptyPlan)
+			.shared(Rooms, emptyRoom)
 			.shared(Settings, { productionSpeed: 100 })
 			.expect(Locator.text('Loading recipes…'))
 			.toExist()
@@ -75,6 +77,47 @@ layer(uiLayer(), { buildPerTest: true })('Planner targets', (it) => {
 })
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
+	it.effect('edits shared modal stock and locks it on disconnect', () =>
+		Effect.gen(function* () {
+			const registry = yield* AtomRegistry.AtomRegistry
+			const solo = registry.get(localPlans(game.id))
+			registry.set(roomState(game.id), {
+				...emptyRoom,
+				id: 'a'.repeat(32),
+				status: 'connected',
+				inventory: { Wood: 23 },
+			})
+			registry.set(roomWriter(game.id), (changes) => {
+				const room = registry.get(roomState(game.id))
+				registry.set(roomState(game.id), {
+					...room,
+					inventory: { ...room.inventory, ...changes },
+				})
+			})
+			const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+			yield* p.click(HtmlLocator.role('button', { name: /^Inventory \(/ }))
+			const wood = HtmlLocator.role('spinbutton', { name: 'Wood inventory' })
+			yield* p.type(wood, '47')
+			expect(registry.get(roomState(game.id)).inventory.Wood).toBe(47)
+			expect(registry.get(localPlans(game.id))).toEqual(solo)
+			registry.set(roomState(game.id), {
+				...registry.get(roomState(game.id)),
+				status: 'disconnected',
+			})
+			yield* p.expect(wood).toHaveAttribute('readonly', '')
+			yield* p.expect(wood).toHaveValue('47')
+			yield* p
+				.expect(HtmlLocator.role('button', { name: 'Clear inventory' }))
+				.toBeDisabled()
+			yield* p
+				.expect(HtmlLocator.role('button', { name: 'Import inventory' }))
+				.toBeDisabled()
+			yield* p
+				.expect(HtmlLocator.role('combobox', { name: 'Add an inventory item' }))
+				.toBeAbsent()
+		})
+	)
+
 	it.effect(
 		'saves arranged nodes across mounts and edits, then resets only their positions',
 		() =>

@@ -10,6 +10,7 @@ import {
 	InventorySource,
 	readLiveInventory,
 } from '#state/inventoryLive'
+import { Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
 import { DateTime, Effect, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -175,6 +176,7 @@ export const InventoryImport = Html.component({
 	events: InventoryImportEvents,
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
+		room: { provider: Rooms, select: (_model, props) => props.gameId },
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
@@ -344,6 +346,8 @@ export const InventoryImport = Html.component({
 					.emit(InventoryImportEvents.Cancelled())
 			case 'Applied': {
 				if (
+					$.reads.room.liveSync ||
+					($.reads.room.id !== null && $.reads.room.status !== 'connected') ||
 					$.model.stage !== 'review' ||
 					!$.model.snapshot ||
 					!AsyncResult.isSuccess($.queries.game) ||
@@ -408,6 +412,8 @@ export const InventoryImport = Html.component({
 				: null
 		const matched = preview ? Object.keys(preview.inventory).length : 0
 		const canReplace =
+			!h.reads.room.liveSync &&
+			(h.reads.room.id === null || h.reads.room.status === 'connected') &&
 			!!preview &&
 			model.selected.length > 0 &&
 			!(preview.unknown.length > 0 && matched === 0)
@@ -473,9 +479,15 @@ export const InventoryImport = Html.component({
 						.class('text-sm text-muted-foreground')
 						.children(
 							h.props.live
-								? 'Enable Live inventory export while hosting, then choose the connection method set in the mod. Review containers and item matches before syncing. Inventory stays on this PC.'
+								? 'Enable Live inventory export while hosting, then choose the connection method set in the mod. Review containers and item matches before syncing.'
 								: 'Export your backpack, nearby chests, and workstation storage with the host-only mod. Files stay in this browser.'
 						),
+					h.reads.room.id !== null &&
+						h.p
+							.class('text-sm text-muted-foreground')
+							.children(
+								'Replacing or live syncing inventory shares the counts with everyone in this room. Files and pairing tokens stay in this browser.'
+							),
 					h.a
 						.attrs({
 							href: '/downloads/enshrouded-inventory.zip',

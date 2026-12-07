@@ -1,0 +1,109 @@
+import { Schema } from 'effect'
+import * as HttpApi from 'effect/http-api/HttpApi'
+import * as HttpApiEndpoint from 'effect/http-api/HttpApiEndpoint'
+import * as HttpApiGroup from 'effect/http-api/HttpApiGroup'
+import * as HttpApiSchema from 'effect/http-api/HttpApiSchema'
+import * as Rpc from 'effect/rpc/Rpc'
+import * as RpcGroup from 'effect/rpc/RpcGroup'
+
+export const ROOM_LIMITS = {
+	messageBytes: 512 * 1024,
+	inventoryBytes: 256 * 1024,
+	entries: 2000,
+	itemNameLength: 128,
+	connections: 16,
+	updatesPerWindow: 60,
+	windowMs: 10_000,
+} as const
+
+export const RoomId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))
+export const RoomGameId = Schema.String.check(Schema.isBetweenLength(1, 128))
+export const RoomRevision = Schema.Number.check(
+	Schema.isInt(),
+	Schema.isGreaterThanOrEqualTo(0)
+)
+export const RoomRequestId = Schema.String.check(
+	Schema.isPattern(
+		/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i
+	)
+)
+export const RoomQuantity = Schema.Number.check(
+	Schema.isFinite(),
+	Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })
+)
+
+// Validate names without filtering record keys. Every own key, including
+// "__proto__" and "constructor", is an ordinary item name.
+export const RoomInventory = Schema.Record(Schema.String, RoomQuantity).check(
+	Schema.isMaxProperties(ROOM_LIMITS.entries),
+	Schema.makeFilter((inventory) =>
+		Object.keys(inventory).every(
+			(name) => name.length > 0 && name.length <= ROOM_LIMITS.itemNameLength
+		)
+	),
+	Schema.makeFilter(
+		(inventory) =>
+			new TextEncoder().encode(JSON.stringify(inventory)).byteLength <=
+			ROOM_LIMITS.inventoryBytes
+	)
+)
+export type RoomInventory = typeof RoomInventory.Type
+
+export const CreateRoom = Schema.Struct({
+	gameId: RoomGameId,
+	inventory: RoomInventory,
+})
+export type CreateRoom = typeof CreateRoom.Type
+
+export const RoomSnapshot = Schema.Struct({
+	id: RoomId,
+	gameId: RoomGameId,
+	inventory: RoomInventory,
+	revision: RoomRevision,
+	liveSync: Schema.optionalKey(Schema.Boolean),
+})
+export type RoomSnapshot = typeof RoomSnapshot.Type
+
+export const RoomPatch = Schema.Struct({
+	type: Schema.Literal('patch'),
+	requestId: RoomRequestId,
+	revision: RoomRevision,
+	changes: RoomInventory,
+	source: Schema.optionalKey(Schema.Literal('live')),
+})
+export type RoomPatch = typeof RoomPatch.Type
+
+export const RoomServerMessage = Schema.Union([
+	Schema.Struct({
+		type: Schema.Literal('state'),
+		...RoomSnapshot.fields,
+		requestId: Schema.optionalKey(RoomRequestId),
+	}),
+	Schema.Struct({
+		type: Schema.Literal('conflict'),
+		...RoomSnapshot.fields,
+		requestId: RoomRequestId,
+	}),
+	Schema.Struct({ type: Schema.Literal('error'), message: Schema.String }),
+])
+export type RoomServerMessage = typeof RoomServerMessage.Type
+
+export const RoomsApi = HttpApi.make('RoomsApi').add(
+	HttpApiGroup.make('rooms').add(
+		HttpApiEndpoint.post('create', '/api/rooms', {
+			payload: CreateRoom,
+			success: RoomSnapshot.pipe(HttpApiSchema.status(201)),
+		})
+	)
+)
+
+export const RoomRpcs = RpcGroup.make(
+	Rpc.make('watch', {
+		payload: { gameId: RoomGameId },
+		success: RoomSnapshot,
+		stream: true,
+	}),
+	Rpc.make('patch', { payload: RoomPatch, success: RoomServerMessage }),
+	Rpc.make('claimLiveSync', { success: RoomServerMessage }),
+	Rpc.make('releaseLiveSync', { success: RoomServerMessage })
+)

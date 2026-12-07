@@ -88,6 +88,39 @@ Disconnecting retains the last good inventory and restores manual controls. Relo
 1. Write an import script that produces `GameData` JSON in `public/games/<id>.json`.
 2. Add the game to `games` in `src/App.ts`.
 
+## Shared inventory rooms
+
+A room shares inventory counts for one game. Targets and recipe choices stay local. Anyone with the invite can edit the inventory while live sync is inactive. There are no accounts, read-only invites, or public room listings. Treat an invite like a password. Rooms do not expire automatically, and losing an invite means losing access.
+
+One member can host live sync at a time. While a host is active, the server blocks manual inventory edits for everyone, including the host. Imports, clearing stock, and craft recording are also locked. The host controls the selected containers and **Include backpack** toggle. Stopping sync or disconnecting the host releases the lock and retains the last good counts. Another member can then start live sync. A disconnected host must reconnect to the room and set up live sync again. Joining or leaving a room also stops an existing solo live-sync session, so counts cannot spill into another inventory.
+
+`src/domain/room.ts` defines the shared `RoomSnapshot`, `RoomPatch`, and `RoomServerMessage` schemas and types. Quantities are finite numbers from zero through `Number.MAX_SAFE_INTEGER`, including fractions. Revisions are nonnegative safe integers. Item names are ordinary data keys, including `__proto__` and `constructor`.
+
+The client and server share an Effect HttpApi and an Effect RPC group:
+
+- `RoomsApi` exposes `rooms.create({payload: {gameId, inventory}})` through `HttpApiClient`. It uses `POST /api/rooms` and returns HTTP 201 with `RoomSnapshot`. IDs are 32 lowercase hexadecimal characters from a cryptographically random UUIDv4.
+- `RoomRpcs` uses Effect RPC with NDJSON over a WebSocket at `/api/rooms/:id?gameId=...`. Missing rooms and mismatched games return HTTP 404 before upgrade.
+- `watch({gameId})` streams the current `RoomSnapshot` immediately and sends snapshots after accepted patches or live-sync ownership changes. Its `liveSync` flag indicates whether manual stock edits are locked. Slow subscribers can skip intermediate revisions but receive the latest inventory.
+- `patch({type: 'patch', requestId, revision, changes})` sends absolute counts for changed items, not deltas or a replacement inventory. `requestId` is a UUID. A matching revision persists the patch, increments the revision, and publishes the new snapshot before returning `{type: 'state', ...snapshot, requestId}`.
+- `claimLiveSync()` and `releaseLiveSync()` acquire or release ownership for the calling WebSocket. Only the host can send patches with `source: 'live'`. Manual patches omit `source`. Ownership transitions also advance the persisted revision, so queued edits cannot replay across a lock cycle. Ownership does not survive a server restart.
+- A stale revision returns `{type: 'conflict', ...snapshot, requestId}` only to the caller. Room limits return `{type: 'error', message}`. Effect RPC rejects malformed requests through its typed protocol without changing inventory or revision.
+
+RPC correlates replies with calls. The `watch` stream contains snapshots, not patch acknowledgments. Connection resources belong to an Effect scope and close when that scope closes. Build the protocol layer in that scope with `Layer.build` before constructing the RPC client.
+
+Each room has a SQLite-backed Alchemy Durable Object. Its Effect semaphore serializes revision checks, persistence, and publication. WebSockets use the standard Effect Socket adapter, not Durable Object hibernation. Disconnects and restarts require a new connection and `watch` subscription; the latest inventory and revision remain persisted.
+
+Limits are defined in `ROOM_LIMITS`: 2,000 inventory entries, item names of 1–128 UTF-16 code units, 256 KiB of serialized UTF-8 inventory, and 512 KiB per request body or socket frame. A room allows 16 simultaneous connections and 60 authorized, schema-valid patch calls per 10-second window, including stale patches. Game IDs contain 1–128 UTF-16 code units. Cross-origin browser writes and upgrades are rejected. Non-browser clients can omit `Origin`. These limits are not a substitute for Cloudflare edge abuse controls on public room creation.
+
+### Run rooms locally
+
+Run `bun run dev:rooms` in one terminal and `bun run dev` in another. The backend listens on port 8787; Vite proxies `/api` HTTP requests and WebSockets to that port. The backend bundles the same Effect-native Worker and Durable Object with Alchemy's runtime bridges, then runs them in Miniflare's workerd runtime. It needs no Cloudflare credentials.
+
+Local room data lives in the ignored `.amp/rooms-state/` directory and survives backend restarts. Restart `dev:rooms` after backend changes. `bun run test:rooms` runs contract tests with real HttpApi and RPC clients, two-client conflicts, invalid input, resource limits, and a full runtime restart using persisted storage.
+
+In an Amp orb, start the backend with `amp orb service start rooms --command 'bun run dev:rooms' --port 8787` and run `amp orb services ensure` for the Vite service.
+
+Production keeps the `craft-planner` site and its domain. A separate Effect-native `craft-planner-api` Worker owns the `craft.carneloot.com/api/*` route, which takes precedence over the site's custom domain. No cross-origin API URL is needed.
+
 ## Deployment
 
 Pushes to `main` deploy through Alchemy in GitHub Actions after lint, tests, and the build pass. The `production` environment needs the `OP_SERVICE_ACCOUNT_TOKEN` secret for a 1Password service account with access to:

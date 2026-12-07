@@ -11,7 +11,10 @@ export const AppRoute = Route.union({
 	 */
 	Planner: Route.make('/:gameId', {
 		params: { gameId: Schema.String },
-		search: { plan: Schema.optional(PlanCode) },
+		search: {
+			plan: Schema.optional(PlanCode),
+			room: Schema.optional(Schema.String),
+		},
 	}),
 	NotFound: Route.make('/*'),
 })

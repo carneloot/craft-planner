@@ -5,6 +5,7 @@ import type { Recipe } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
 import { isEmptyPlan } from '#state/planLink'
+import { Rooms } from '#state/Rooms'
 import { NodePosition, type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { Duration, Effect, Schema } from 'effect'
@@ -125,6 +126,7 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	},
 	ClickedUndo: {},
 	ClickedShow: { item: Schema.String },
+	ChangedRoomInventory: {},
 })
 
 /** A recorded craft, kept so Undo can reverse exactly what it changed. */
@@ -163,6 +165,7 @@ type SavedPlanMessage = Exclude<
 			| 'RecordedCraft'
 			| 'ClickedUndo'
 			| 'ClickedShow'
+			| 'ChangedRoomInventory'
 	}
 >
 
@@ -273,6 +276,11 @@ export const Planner = Html.component({
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
 		settings: { provider: Settings, select: (_model, props) => props.gameId },
+		room: {
+			provider: Rooms,
+			select: (_model, props) => props.gameId,
+			onChange: () => PlannerMessage.ChangedRoomInventory(),
+		},
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
@@ -293,6 +301,8 @@ export const Planner = Html.component({
 	}),
 	update: ($, message) => {
 		switch (message._tag) {
+			case 'ChangedRoomInventory':
+				return $.evolve({ recorded: [] })
 			case 'ClickedCopyLink':
 				// Built from the plan, not read off the address bar, which the
 				// router may not have rewritten yet after the last edit.
@@ -361,11 +371,19 @@ export const Planner = Html.component({
 					workstationSyncPaused: message.paused,
 				})
 			case 'RecordedCraft': {
-				if ($.model.liveInventory) return $.model
+				if (
+					$.model.liveInventory ||
+					$.reads.room.liveSync ||
+					($.reads.room.id !== null &&
+						($.reads.room.status !== 'connected' || $.reads.room.pending))
+				)
+					return $.model
 				const { item, qty, change } = message
 				return $.evolve({
 					open: null,
-					recorded: [...$.model.recorded, { item, qty, change }],
+					recorded: $.reads.room.id
+						? []
+						: [...$.model.recorded, { item, qty, change }],
 				}).run(
 					SavedPlans.set($.props.gameId, {
 						...$.reads.saved,
@@ -374,7 +392,7 @@ export const Planner = Html.component({
 				)
 			}
 			case 'ClickedUndo': {
-				if ($.model.liveInventory) return $.model
+				if ($.reads.room.id || $.model.liveInventory) return $.model
 				const last = $.model.recorded.at(-1)
 				if (!last) return $.model
 				return $.evolve({ recorded: $.model.recorded.slice(0, -1) }).run(
@@ -396,7 +414,10 @@ export const Planner = Html.component({
 					)
 				)
 			default:
-				if (message._tag === 'UpdatedOwned' && $.model.liveInventory)
+				if (
+					message._tag === 'UpdatedOwned' &&
+					($.model.liveInventory || $.reads.room.liveSync)
+				)
 					return $.model
 				return $.run(
 					SavedPlans.set($.props.gameId, change($.reads.saved, message))
@@ -416,6 +437,10 @@ export const Planner = Html.component({
 					.children(`Could not load the ${h.props.gameId} recipes.`),
 			onSuccess: ({ value: game }) => {
 				const saved = h.reads.saved
+				const inventoryReadOnly =
+					model.liveInventory ||
+					h.reads.room.liveSync ||
+					(h.reads.room.id !== null && h.reads.room.status !== 'connected')
 				const index = indexFor(game)
 				const plan = planFor(index, saved)
 				const collections = collectionNotices(
@@ -599,7 +624,7 @@ export const Planner = Html.component({
 												QtyInput(h, {
 													label: `${stack.item} owned`,
 													value: saved.inventory[stack.item] ?? 0,
-													disabled: model.liveInventory,
+													disabled: inventoryReadOnly,
 													onInput: (value) =>
 														PlannerMessage.UpdatedOwned({
 															item: stack.item,
@@ -635,6 +660,7 @@ export const Planner = Html.component({
 									})
 								),
 								!isEmptyPlan(saved) &&
+									!h.reads.room.id &&
 									Button(
 										h,
 										model.copy === 'copied'
@@ -704,7 +730,7 @@ export const Planner = Html.component({
 											props: {
 												gameId: h.props.gameId,
 												targets: saved.targets.map((target) => target.item),
-												inventoryReadOnly: model.liveInventory,
+												inventoryReadOnly,
 												activities,
 												collections,
 												...(model.focus ? { focus: model.focus } : {}),
@@ -738,7 +764,7 @@ export const Planner = Html.component({
 											saved,
 											h.reads.settings.productionSpeed,
 											model.open,
-											model.liveInventory,
+											inventoryReadOnly,
 											activities,
 											collections
 										),

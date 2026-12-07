@@ -9,10 +9,11 @@ import {
 } from '#domain/inventory'
 import { GetGame } from '#queries/GetGame'
 import { InventoryLiveSelection, readLiveInventory } from '#state/inventoryLive'
-import { SavedPlans } from '#state/SavedPlans'
+import { Rooms, roomState, SetRoomLiveSync } from '#state/Rooms'
+import { SavedPlans, SetLiveInventory } from '#state/SavedPlans'
 import { DateTime, Duration, Effect, Schedule, Schema, Stream } from 'effect'
-import { AsyncResult } from 'effect/reactivity'
-import { Component, Subscription, UiSchema } from 'effect/ui'
+import { AsyncResult, Atom } from 'effect/reactivity'
+import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
 import { Dialog } from 'effect/ui/kit'
 
@@ -39,6 +40,12 @@ const InventoryMessage = UiSchema.TaggedEnum({
 	StartedImport: {},
 	StartedLiveSetup: {},
 	StartedLive: { connection: InventoryLiveSelection },
+	ClaimedLive: {
+		connection: InventoryLiveSelection,
+		roomId: Schema.NullOr(Schema.String),
+		error: Schema.NullOr(Schema.String),
+	},
+	RoomChanged: {},
 	StoppedLive: {},
 	ToggledBackpack: { included: Schema.Boolean },
 	Polled: {
@@ -51,7 +58,7 @@ const InventoryMessage = UiSchema.TaggedEnum({
 })
 
 /** Full stock-taking is separate from the plan's short gather list. */
-export const Inventory = Html.component({
+const InventoryContent = Html.component({
 	name: 'Inventory',
 	restore: false,
 	props: Schema.Struct({ gameId: Schema.String, open: Schema.Boolean }),
@@ -62,6 +69,8 @@ export const Inventory = Html.component({
 		importing: Schema.Boolean,
 		liveSetup: Schema.Boolean,
 		live: Schema.NullOr(InventoryLiveSelection),
+		liveRoomId: Schema.NullOr(Schema.String),
+		claiming: Schema.Boolean,
 		generation: Schema.Number,
 		sequence: Schema.Number,
 		selectionChanged: Schema.Boolean,
@@ -88,6 +97,7 @@ export const Inventory = Html.component({
 	}),
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
+		room: { provider: Rooms, select: (_model, props) => props.gameId },
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
@@ -100,6 +110,8 @@ export const Inventory = Html.component({
 		importing: false,
 		liveSetup: false,
 		live: null,
+		liveRoomId: null,
+		claiming: false,
 		generation: 0,
 		sequence: -1,
 		selectionChanged: false,
@@ -115,6 +127,18 @@ export const Inventory = Html.component({
 	subscriptions: ({ model, props }) => {
 		const live = model.live
 		return [
+			live &&
+				Subscription.make('inventory-live-owner', props.gameId, (gameId) =>
+					Atom.toStream(roomState(gameId)).pipe(
+						Stream.changesWith(
+							(a, b) =>
+								a.id === b.id &&
+								a.status === b.status &&
+								a.hosting === b.hosting
+						),
+						Stream.as(InventoryMessage.RoomChanged())
+					)
+				),
 			live &&
 				!model.blocked &&
 				Subscription.make('inventory-live', model.generation, () =>
@@ -152,6 +176,22 @@ export const Inventory = Html.component({
 		]
 	},
 	update: ($, message) => {
+		const room = $.reads.room
+		if (
+			((room.id !== null && room.status !== 'connected') ||
+				room.liveSync ||
+				$.model.claiming) &&
+			[
+				'PickedItem',
+				'UpdatedOwned',
+				'StartedImport',
+				'StartedLiveSetup',
+				'StartedLive',
+				'RequestedClear',
+				'ConfirmedClear',
+			].includes(message._tag)
+		)
+			return $.model
 		switch (message._tag) {
 			case 'Opened':
 				return $.evolve({
@@ -174,7 +214,11 @@ export const Inventory = Html.component({
 				return $.evolve({ page: message.page })
 			case 'PickedItem':
 				if ($.model.live) return $.model
-				return $.evolve({ search: message.item, onlyPlan: false, page: 0 }).run(
+				return $.evolve({
+					search: message.item,
+					onlyPlan: false,
+					page: 0,
+				}).run(
 					SavedPlans.set($.props.gameId, {
 						...$.reads.saved,
 						inventory: {
@@ -210,8 +254,37 @@ export const Inventory = Html.component({
 					notice: '',
 				})
 			case 'StartedLive':
+				if ($.model.live) return $.model
+				return $.evolve({
+					claiming: true,
+					importing: false,
+					notice: 'Starting live sync…',
+				}).run(
+					SetRoomLiveSync.make({
+						gameId: $.props.gameId,
+						id: room.id,
+						active: true,
+					}).pipe(
+						Command.map((error) =>
+							InventoryMessage.ClaimedLive({
+								connection: message.connection,
+								roomId: room.id,
+								error,
+							})
+						)
+					)
+				)
+			case 'ClaimedLive':
+				if (message.error || message.roomId !== room.id)
+					return $.evolve({
+						claiming: false,
+						notice:
+							message.error ?? 'The room changed. Set up live sync again.',
+					})
 				return $.evolve({
 					live: message.connection,
+					liveRoomId: message.roomId,
+					claiming: false,
 					importing: false,
 					confirmingClear: false,
 					generation: $.model.generation + 1,
@@ -225,6 +298,22 @@ export const Inventory = Html.component({
 					workstations: [],
 					notice: '',
 				}).emit({ _tag: 'SyncChanged', active: true })
+			case 'RoomChanged':
+				if (
+					!$.model.live ||
+					(room.id === $.model.liveRoomId &&
+						(room.id === null || (room.status === 'connected' && room.hosting)))
+				)
+					return $.model
+				return $.evolve({
+					live: null,
+					generation: $.model.generation + 1,
+					liveError: '',
+					access: {},
+					workstations: [],
+					notice:
+						'Live sync stopped because the room connection changed. Set it up again to become the host.',
+				}).emit({ _tag: 'SyncChanged', active: false })
 			case 'StoppedLive':
 				return $.evolve({
 					live: null,
@@ -233,10 +322,23 @@ export const Inventory = Html.component({
 					access: {},
 					workstations: [],
 					notice: 'Live sync disconnected. Last good inventory retained.',
-				}).emit({ _tag: 'SyncChanged', active: false })
+				})
+					.emit({ _tag: 'SyncChanged', active: false })
+					.run(
+						SetRoomLiveSync.make({
+							gameId: $.props.gameId,
+							id: $.model.liveRoomId,
+							active: false,
+						}).pipe(Command.asNoop)
+					)
 			case 'ToggledBackpack': {
 				const live = $.model.live
-				if (!live || $.model.blocked) return $.model
+				if (
+					!live ||
+					$.model.blocked ||
+					(room.id !== null && (room.status !== 'connected' || !room.hosting))
+				)
+					return $.model
 				const chests = live.selected.filter(
 					(id) => !live.backpacks.includes(id)
 				)
@@ -255,6 +357,9 @@ export const Inventory = Html.component({
 				const live = $.model.live
 				if (
 					!live ||
+					room.id !== $.model.liveRoomId ||
+					(room.id !== null &&
+						(room.status !== 'connected' || !room.hosting)) ||
 					$.model.blocked ||
 					message.generation !== $.model.generation
 				)
@@ -333,8 +438,9 @@ export const Inventory = Html.component({
 						paused: false,
 					})
 					.run(
-						SavedPlans.set($.props.gameId, {
-							...$.reads.saved,
+						SetLiveInventory.make({
+							gameId: $.props.gameId,
+							roomId: $.model.liveRoomId,
 							inventory: replaceInventory(
 								$.reads.saved.inventory,
 								preview.inventory,
@@ -383,6 +489,10 @@ export const Inventory = Html.component({
 	},
 	view: (h, model) => {
 		const saved = h.reads.saved
+		const room = h.reads.room
+		const disconnected = room.id !== null && room.status !== 'connected'
+		const readOnly = disconnected || room.liveSync || model.claiming
+		const retained = replaceInventory(saved.inventory, {}, h.props.gameId)
 		const running = model.workstations.filter(
 			(station) => station.state === 'running'
 		).length
@@ -392,8 +502,10 @@ export const Inventory = Html.component({
 				? `Live sync · ${model.live?.source.kind === 'api' ? 'Companion API' : 'Export folder'} · Updated ${DateTime.formatLocal(DateTime.makeUnsafe(model.updatedAt), { timeStyle: 'medium' })} · ${model.live?.selected.length} selected container${model.live?.selected.length === 1 ? '' : 's'} · ${model.unknown} unmapped item types skipped`
 				: 'Live sync · Waiting for a fresh game update…')
 		const canClear =
-			Object.keys(saved.inventory).length >
-			Object.keys(replaceInventory(saved.inventory, {}, h.props.gameId)).length
+			!readOnly &&
+			Object.entries(saved.inventory).some(
+				([item, qty]) => qty > 0 && !Object.hasOwn(retained, item)
+			)
 		const planItems = new Set(
 			AsyncResult.isSuccess(h.queries.game)
 				? planFor(indexFor(h.queries.game.value), saved).nodes.map(
@@ -428,7 +540,11 @@ export const Inventory = Html.component({
 			Math.max(0, Math.ceil(items.length / PAGE_SIZE) - 1)
 		)
 		return Dialog(h, {
-			props: { open: h.props.open, modal: true, disablePointerDismissal: true },
+			props: {
+				open: h.props.open,
+				modal: true,
+				disablePointerDismissal: true,
+			},
 			onEmit: {
 				RequestedOpen: () => InventoryMessage.Opened(),
 				RequestedClose: () => InventoryMessage.Closed(),
@@ -495,9 +611,17 @@ export const Inventory = Html.component({
 															h.p.class('mt-1 text-sm text-muted-foreground')
 														)
 														.children(
-															model.live
-																? 'Game counts control your stock. Disconnect live sync to edit quantities or record crafts.'
-																: 'Your stock for this game. Quantity edits save immediately.'
+															disconnected
+																? 'Room disconnected. Reconnect before editing shared inventory.'
+																: room.liveSync || model.live
+																	? room.hosting
+																		? 'You are hosting live sync. Manual edits are locked for everyone in this room.'
+																		: model.live
+																			? 'Game counts control your stock. Disconnect live sync to edit quantities or record crafts.'
+																			: 'A room member is hosting live sync. Manual edits are locked until they disconnect.'
+																	: h.reads.room.id !== null
+																		? 'Shared stock for this room. Quantity edits update everyone.'
+																		: 'Your stock for this game. Quantity edits save immediately.'
 														)
 												),
 												dialog
@@ -567,7 +691,8 @@ export const Inventory = Html.component({
 																	type: 'checkbox',
 																})
 																.disabled(
-																	model.blocked ||
+																	disconnected ||
+																		model.blocked ||
 																		model.live.backpacks.length === 0
 																)
 																.checked(
@@ -602,7 +727,9 @@ export const Inventory = Html.component({
 															},
 															onEmit: {
 																StartedLive: ({ connection }) =>
-																	InventoryMessage.StartedLive({ connection }),
+																	InventoryMessage.StartedLive({
+																		connection,
+																	}),
 																Cancelled: () =>
 																	InventoryMessage.CancelledImport(),
 																Replaced: () => InventoryMessage.Replaced(),
@@ -684,7 +811,7 @@ export const Inventory = Html.component({
 																			FluidButton(h, {
 																				children: 'Import inventory',
 																				variant: 'tertiary',
-																				disabled: !!model.live,
+																				disabled: readOnly || !!model.live,
 																				onPress:
 																					InventoryMessage.StartedImport(),
 																			}),
@@ -693,6 +820,7 @@ export const Inventory = Html.component({
 																			FluidButton(h, {
 																				children: 'Set up live sync',
 																				variant: 'tertiary',
+																				disabled: readOnly,
 																				onPress:
 																					InventoryMessage.StartedLiveSetup(),
 																			})
@@ -729,6 +857,7 @@ export const Inventory = Html.component({
 																					children: 'Clear all items',
 																					variant: 'destructive',
 																					className: 'min-h-11',
+																					disabled: readOnly,
 																					onPress:
 																						InventoryMessage.ConfirmedClear(),
 																				})
@@ -792,7 +921,9 @@ export const Inventory = Html.component({
 																					QtyInput(h, {
 																						label: `${item} inventory`,
 																						value: saved.inventory[item] ?? 0,
-																						disabled: !!model.live,
+																						readOnly,
+																						disabled:
+																							!!model.live || room.liveSync,
 																						onInput: (value) =>
 																							InventoryMessage.UpdatedOwned({
 																								item,
@@ -843,7 +974,8 @@ export const Inventory = Html.component({
 																			})
 																		)
 																),
-															!model.live &&
+															!readOnly &&
+																!model.live &&
 																ItemPicker(h, {
 																	key: 'add-inventory',
 																	props: {
@@ -866,3 +998,9 @@ export const Inventory = Html.component({
 		})
 	},
 })
+
+export const Inventory = InventoryContent.pipe(
+	Component.provide([SetRoomLiveSync.layer, SetLiveInventory.layer], {
+		local: true,
+	})
+)

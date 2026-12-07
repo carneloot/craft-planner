@@ -1,5 +1,6 @@
 import { GetGame } from '#queries/GetGame'
 import { isEmptyPlan, PlanCode } from '#state/planLink'
+import { Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { Effect, Schema } from 'effect'
@@ -9,6 +10,7 @@ import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../routes.ts'
 import { Planner } from './Planner.ts'
+import { RoomPanel } from './RoomPanel.ts'
 import { SettingsDialog } from './SettingsDialog.ts'
 import { formatQty } from './ui.ts'
 
@@ -16,6 +18,7 @@ const GamePageMessage = UiSchema.TaggedEnum({
 	ChangedRoute: {},
 	ChangedPlan: {},
 	Started: {},
+	ChangedRoom: { id: Schema.NullOr(Schema.String) },
 })
 
 const Start = Command.make('StartGame', {}, () =>
@@ -47,6 +50,11 @@ export const GamePage = Html.component({
 	model: Schema.Struct({}),
 	message: GamePageMessage,
 	reads: {
+		room: {
+			provider: Rooms,
+			select: (_model, props) => props.gameId,
+			onChange: () => GamePageMessage.ChangedPlan(),
+		},
 		saved: {
 			provider: SavedPlans,
 			select: (_model, props) => props.gameId,
@@ -66,7 +74,20 @@ export const GamePage = Html.component({
 	onPropsChange: () => GamePageMessage.ChangedRoute(),
 	update: ($, message) => {
 		const route = $.props.route
+		if (message._tag === 'ChangedRoom') {
+			return $.run(
+				Router.replace(
+					AppRoute,
+					AppRoute.Planner({
+						params: { gameId: $.props.gameId },
+						search: message.id ? { room: message.id } : {},
+					})
+				).pipe(Command.asNoop)
+			)
+		}
 		if (route._tag !== 'Planner') return $.model
+		// A room invite never imports a plan or publishes shared stock in a plan URL.
+		if (route.search.room || $.reads.room.id !== null) return $.model
 		const linked = route.search.plan
 		const current = isEmptyPlan($.reads.saved)
 			? undefined
@@ -96,6 +117,9 @@ export const GamePage = Html.component({
 		const props = h.props
 		const game = h.queries.game
 		const params = { gameId: props.gameId }
+		const roomId =
+			props.route._tag === 'Planner' ? (props.route.search.room ?? null) : null
+		const search = roomId ? { room: roomId } : {}
 		return h.div.class('flex min-h-0 flex-1 flex-col').children(
 			h.header
 				.class(
@@ -123,7 +147,7 @@ export const GamePage = Html.component({
 								NavLink(h, AppRoute.Home.href(), 'Games', false),
 								NavLink(
 									h,
-									AppRoute.Planner.href({ params }),
+									AppRoute.Planner.href({ params, search }),
 									'Planner',
 									props.route._tag === 'Planner'
 								),
@@ -144,6 +168,13 @@ export const GamePage = Html.component({
 							` (${game.value.source.license}), ${game.value.importedAt}`
 						)
 				),
+			RoomPanel(h, {
+				key: props.gameId,
+				props: { gameId: props.gameId, roomId },
+				onEmit: {
+					ChangedRoom: ({ id }) => GamePageMessage.ChangedRoom({ id }),
+				},
+			}),
 			Planner(h, { key: props.gameId, props: { gameId: props.gameId } })
 		)
 	},

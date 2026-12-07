@@ -2,6 +2,7 @@ import type { Plan, PlanNode, RecipeIndex } from '#domain/plan'
 import type { GameData, Recipe } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
+import { Rooms } from '#state/Rooms'
 import { NodePosition, type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { Graph, layout } from '@dagrejs/dagre'
@@ -436,6 +437,7 @@ export const PlanGraph = Html.component({
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
 		settings: { provider: Settings, select: (_model, props) => props.gameId },
+		room: { provider: Rooms, select: (_model, props) => props.gameId },
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
@@ -1012,7 +1014,9 @@ export const PlanGraph = Html.component({
 						h.reads.settings.productionSpeed,
 						h.props.gameId,
 						kindOf,
-						h.props.inventoryReadOnly ?? false,
+						(h.props.inventoryReadOnly ?? false) ||
+							h.reads.room.liveSync ||
+							(h.reads.room.id !== null && h.reads.room.status !== 'connected'),
 						h.props.activities?.[selected.item],
 						h.props.collections?.[selected.item]
 					)
