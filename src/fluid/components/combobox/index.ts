@@ -22,6 +22,7 @@ export type ComboboxItem = typeof ComboboxItem.Type;
 
 export const FluidComboboxProps = Schema.Struct({
   items: Schema.Array(ComboboxItem),
+  open: Schema.optional(Schema.Boolean),
   /** The single value; '' for none. */
   value: Schema.optional(Schema.String),
   defaultValue: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
@@ -174,7 +175,7 @@ export const FluidCombobox = Html.component({
     ];
     return p.child(KitCombobox, {
       props: {
-        open: model.open,
+        open: props.open ?? model.open,
         inputValue: text ?? rows.selected?.label ?? '',
         items: [
           ...props.items,
@@ -235,6 +236,7 @@ export interface ComboboxOptions<Msg> {
   readonly itemIcon?: (item: ComboboxItem) => View.Content<Msg> | undefined;
   readonly createLabel?: (query: string) => string;
   readonly createIcon?: View.Content<Msg>;
+  readonly footer?: View.Content<Msg>;
 }
 
 const chevron = <Msg>() =>
@@ -475,6 +477,7 @@ function layout<Msg>(h: Html.H<Msg>, combobox: ComboboxParts, options: ComboboxO
                         ? (props.allSelectedLabel ?? props.emptyLabel ?? 'No results found.')
                         : (props.emptyLabel ?? 'No results found.'),
                     ),
+              options.footer,
             ),
         ),
       props.error

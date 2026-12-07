@@ -41,9 +41,21 @@ layer(uiLayer(), { buildPerTest: true })('Planner targets', (it) => {
 				for (let i = 0; i < 2; i++) {
 					yield* p.type(search, 'helmet')
 					yield* p.click(HtmlLocator.role('option', { name: 'Helmet' }))
+					yield* p.type(search, 'barstool')
+					yield* p.click(HtmlLocator.role('option', { name: 'Barstool' }))
+					expect(registry.get(SavedPlans.family(game.id)).targets).toEqual(
+						i === 0
+							? []
+							: [
+									{ item: 'Helmet', qty: 1 },
+									{ item: 'Barstool', qty: 1 },
+								]
+					)
+					yield* p.click(HtmlLocator.role('button', { name: 'Add' }))
 				}
 				expect(registry.get(SavedPlans.family(game.id)).targets).toEqual([
 					{ item: 'Helmet', qty: 2 },
+					{ item: 'Barstool', qty: 2 },
 				])
 				yield* p.type(
 					HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }),
@@ -51,8 +63,10 @@ layer(uiLayer(), { buildPerTest: true })('Planner targets', (it) => {
 				)
 				expect(registry.get(SavedPlans.family(game.id)).targets).toEqual([
 					{ item: 'Helmet', qty: 3 },
+					{ item: 'Barstool', qty: 2 },
 				])
 				yield* p.click(HtmlLocator.role('button', { name: 'Remove Helmet' }))
+				yield* p.click(HtmlLocator.role('button', { name: 'Remove Barstool' }))
 				yield* p.expect(Locator.text('Nothing planned yet.')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).targets).toEqual([])
 			})

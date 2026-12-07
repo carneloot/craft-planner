@@ -56,7 +56,7 @@ const SettleCopy = Command.make('SettleCopy', {}, () =>
 )
 
 const PlannerMessage = UiSchema.TaggedEnum({
-	PickedCraftItem: { item: Schema.String, qty: Schema.Number },
+	AddedCraftItems: { items: Schema.Array(Schema.String), qty: Schema.Number },
 	UpdatedTargetQty: { item: Schema.String, value: Schema.String },
 	ClickedRemoveTarget: { item: Schema.String },
 	UpdatedOwned: { item: Schema.String, value: Schema.String },
@@ -127,8 +127,11 @@ const addTarget = (saved: SavedPlan, item: string, qty: number): SavedPlan => ({
 /** Applies a change to the saved plan and returns the new value. */
 function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 	switch (message._tag) {
-		case 'PickedCraftItem':
-			return addTarget(saved, message.item, message.qty)
+		case 'AddedCraftItems':
+			return message.items.reduce(
+				(plan, item) => addTarget(plan, item, message.qty),
+				saved
+			)
 		case 'UpdatedTargetQty':
 			return {
 				...saved,
@@ -331,8 +334,9 @@ export const Planner = Html.component({
 										label: 'Search an item to craft',
 									},
 									onEmit: {
-										Picked: ({ item, qty }) =>
-											PlannerMessage.PickedCraftItem({ item, qty }),
+										Picked: () => undefined,
+										Added: ({ items, qty }) =>
+											PlannerMessage.AddedCraftItems({ items, qty }),
 									},
 								}),
 								saved.targets.length === 0
@@ -491,6 +495,7 @@ export const Planner = Html.component({
 												label: 'Search any item to see what it makes',
 											},
 											onEmit: {
+												Added: () => undefined,
 												Picked: ({ item }) =>
 													PlannerMessage.PickedUsesItem({ item }),
 											},

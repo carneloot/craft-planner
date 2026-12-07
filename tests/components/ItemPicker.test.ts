@@ -8,7 +8,7 @@ import { game, uiLayer } from '../fixtures.ts'
 
 layer(uiLayer(), { buildPerTest: true })('ItemPicker', (it) => {
 	it.effect(
-		'ranks craftable matches, emits the quantity, and clears the search',
+		'stages multiple matches across searches and adds them at the chosen quantity',
 		() =>
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(ItemPicker, {
@@ -23,9 +23,15 @@ layer(uiLayer(), { buildPerTest: true })('ItemPicker', (it) => {
 					p.root.all(HtmlLocator.role('option')).map(Locator.textOf)
 				).toEqual(['Bars', 'Barstool', 'A Bar'])
 				yield* p.click(HtmlLocator.role('option', { name: 'Bars' }))
+				yield* p.click(HtmlLocator.role('option', { name: 'Barstool' }))
+				yield* p.click(HtmlLocator.role('option', { name: 'Bars' }))
+				yield* p.type(search, 'helmet')
+				yield* p.keydown(search, 'Enter')
+				expect(p.root.emitted).toEqual([])
+				yield* p.click(HtmlLocator.role('button', { name: 'Add' }))
 				expect(p.root.emitted).toContainEqual({
-					_tag: 'Picked',
-					item: 'Bars',
+					_tag: 'Added',
+					items: ['Barstool', 'Helmet'],
 					qty: 3,
 				})
 				yield* p.expect(search).toHaveValue('')
@@ -33,6 +39,35 @@ layer(uiLayer(), { buildPerTest: true })('ItemPicker', (it) => {
 					.expect(HtmlLocator.role('spinbutton', { name: 'Quantity' }))
 					.toHaveValue('3')
 			})
+	)
+
+	it.effect('discards pending picks on Cancel and Escape', () =>
+		Effect.gen(function* () {
+			const p = yield* HtmlPlay.make(ItemPicker, {
+				gameId: game.id,
+				scope: 'craftable',
+				label: 'Craft item',
+			})
+			const search = HtmlLocator.role('combobox', { name: 'Craft item' })
+			for (const cancel of ['button', 'escape']) {
+				yield* p.type(search, 'bar')
+				yield* p.click(HtmlLocator.role('option', { name: 'Bars' }))
+				if (cancel === 'button')
+					yield* p.click(HtmlLocator.role('button', { name: 'Cancel' }))
+				else yield* p.keydown(search, 'Escape')
+				yield* p.expect(search).toHaveValue('')
+				yield* p.type(search, 'helmet')
+				yield* p.expect(Locator.text('0 selected')).toExist()
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Add' }))
+					.toBeDisabled()
+			}
+			yield* p.keydown(search, 'Enter')
+			yield* p.click(HtmlLocator.role('button', { name: 'Add' }))
+			expect(p.root.emitted).toEqual([
+				{ _tag: 'Added', items: ['Helmet'], qty: 1 },
+			])
+		})
 	)
 
 	it.effect('matches words in any order and requires every word', () =>
@@ -48,7 +83,7 @@ layer(uiLayer(), { buildPerTest: true })('ItemPicker', (it) => {
 			yield* p.type(search, 'bar helmet')
 			yield* p.expect(HtmlLocator.role('option')).toBeAbsent()
 			yield* p
-				.expect(HtmlLocator.role('status'))
+				.expect(Locator.text('No matching items'))
 				.toHaveText('No matching items')
 		})
 	)
@@ -99,9 +134,10 @@ layer(uiLayer(), { buildPerTest: true })('ItemPicker', (it) => {
 					p.root.all(HtmlLocator.role('option')).map(Locator.textOf)
 				).toEqual(['Helmet'])
 				yield* p.keydown(search, 'Enter')
+				yield* p.click(HtmlLocator.role('button', { name: 'Add' }))
 				expect(p.root.emitted).toContainEqual({
-					_tag: 'Picked',
-					item: 'Helmet',
+					_tag: 'Added',
+					items: ['Helmet'],
 					qty: 1,
 				})
 			})

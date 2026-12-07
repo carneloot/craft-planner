@@ -101,6 +101,7 @@ layer(uiLayer(undefined, '/enshrouded'), { buildPerTest: true })(
 				})
 				yield* p.type(search, 'helmet')
 				yield* p.click(HtmlLocator.role('option', { name: 'Helmet' }))
+				yield* p.click(HtmlLocator.role('button', { name: 'Add' }))
 				expect(router.location().url).toBe(
 					AppRoute.Planner.href({
 						params: { gameId: game.id },
