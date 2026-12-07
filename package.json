@@ -11,7 +11,8 @@
 	"scripts": {
 		"dev": "bun run package:mod && vite",
 		"dev:rooms": "bun src/server/dev.ts",
-		"build": "bun run package:mod && tsc -b && vite build",
+		"build": "bun run package:mod && bun run generate:cn && tsc -b && vite build",
+		"generate:cn": "cn build --content 'src/**/*.ts' --content index.html --config src/fluid/lib/cn.config.ts --no-css -o src/fluid/lib/cn-tables.ts",
 		"package:mod": "bun scripts/package-inventory-mod.ts",
 		"preview": "vite preview",
 		"test": "vitest run",

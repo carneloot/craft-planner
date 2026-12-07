@@ -1,28 +1,4 @@
-import { createCn } from 'cn/config';
+import { createCn } from 'cn/engine';
+import tables from './cn-tables';
 
-// The type-scale role utilities (see /docs/typography) are font sizes, but
-// cn can't know that for custom classes — by default anything
-// text-<word> it doesn't recognize is treated as a text *color*, so
-// cn("text-body", "text-muted-foreground") would silently drop the size.
-export const cn = createCn({
-  extend: {
-    classGroups: {
-      'font-size': [
-        // <generated:type-scale>
-        'text-display',
-        'text-title',
-        'text-subtitle',
-        'text-body',
-        'text-caption',
-        'text-micro',
-        'text-site-display',
-        'text-site-title',
-        'text-site-subtitle',
-        'text-site-body',
-        'text-site-caption',
-        'text-site-micro',
-        // </generated:type-scale>
-      ],
-    },
-  },
-});
+export const cn = createCn(tables);

@@ -5,3 +5,4 @@ public/downloads/enshrouded-inventory.zip
 !.amp/services.yaml
 .alchemy
 *.tsbuildinfo
+src/fluid/lib/cn-tables.ts

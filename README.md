@@ -12,10 +12,13 @@ Built with [Effect UI](https://effect.website) (`effect/ui`) and deployed to Clo
 - `bun run dev` starts the app.
 - `bun run test` runs the planner tests.
 - `bun run build` type-checks and builds `dist/`.
+- `bun run generate:cn` regenerates class-merging tables before standalone type-checks.
 - `bun run check` runs Oxlint and checks Oxfmt formatting.
 - `bun run import:enshrouded` downloads the latest recipes and Flame Altar upgrades from the wiki, then resolves item references against the pinned game catalog in `public/games/enshrouded.json`.
 - `bun run import:enshrouded-names` refreshes the item catalog's display names without changing assigned item IDs. The script pins the source build, revision, and checksums.
 - `bun run deploy` deploys the stack in `alchemy.run.ts`. It needs Cloudflare credentials in an Alchemy profile or in `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
+
+The `cn` merge tables are generated from source classes and the typography rules in `src/fluid/lib/cn.config.ts`. Vite generates them for development and tests, and watches for newly used class groups. The build generates them before TypeScript runs. Do not edit or commit `src/fluid/lib/cn-tables.ts`. Keep class names as complete strings so the scanner can find them.
 
 ## How it works
 
