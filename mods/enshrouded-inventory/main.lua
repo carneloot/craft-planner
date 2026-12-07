@@ -41,19 +41,23 @@ local function items_of(world, owner, setup, backpack)
   return items
 end
 
-local function chest_setup(world, id)
+local function container_setup(world, id)
   local setup = world:get("InventorySetup", id)
   if not setup then return nil, "no_inventory_setup" end
   if not setup.isInitialized then return nil, "uninitialized" end
-  -- Quick Stack's exclusions alone also admit stations/feeders. Require a storage-upgrade
-  -- template or the storage item family, plus UsedItem to exclude unplaced world loot.
-  for _, component in ipairs({"PlayerState", "AnimalSaved", "DestroyOnLoot", "LifeTime", "CreateItemLoot", "Crafting"}) do
+  -- Keep living inventories and temporary loot out of both storage branches.
+  for _, component in ipairs({"PlayerState", "AnimalSaved", "DestroyOnLoot", "LifeTime", "CreateItemLoot"}) do
     if world:get(component, id) then return nil, "excluded_" .. component end
   end
   if world:template("ActiveNpcState", id) then return nil, "excluded_ActiveNpcState" end
   if world:template("AnimalTarget", id) then return nil, "excluded_AnimalTarget" end
+  local crafting = world:get("Crafting", id)
+  local factory = crafting and world:get("FactoryStation", id)
+  if crafting and not factory then return nil, "excluded_Crafting" end
   local used = world:get("UsedItem", id)
   if not used or used.itemId == 0 then return nil, "missing_UsedItem" end
+  if factory then return setup, used.itemId, factory end
+  -- Chests still need a positive storage marker; never admit arbitrary inventory owners.
   if not world:template("UpgradeStorage", id) then
     local info = emf.item_info(used.itemId)
     -- Capacity, tier, and variant can change on upgrade. This matches their family,
@@ -63,6 +67,15 @@ local function chest_setup(world, id)
     end
   end
   return setup, used.itemId
+end
+
+local STATION_STATES = {[0] = "idle", "missing-materials", "paused", "stopped", "running", "output-full"}
+local function workstation_of(factory)
+  local state = STATION_STATES[factory.state]
+  if not state then error("Unknown workstation state; export aborted") end
+  -- A configured nextRecipe is not an active craft. Only running/paused uses runningRecipe.
+  local recipe = (factory.state == 4 or factory.state == 2) and factory.runningRecipe or 0
+  return {state = state, recipeId = recipe ~= 0 and tostring(recipe) or nil}
 end
 
 -- EMF encodes an empty table as {}, and ignores metatables. Compose the two schema array
@@ -82,7 +95,9 @@ local function encode_snapshot(snapshot)
   local containers = encode_array(snapshot.containers, function(container)
     return '{"id":' .. encode(container.id) .. ',"name":' .. encode(container.name)
       .. ',"kind":' .. encode(container.kind) .. ',"items":'
-      .. encode_array(container.items, encode) .. '}'
+      .. encode_array(container.items, encode)
+      .. ',"craftingAccessible":' .. encode(container.craftingAccessible)
+      .. (container.workstation and ',"workstation":' .. encode(container.workstation) or '') .. '}'
   end)
   return '{"version":1,"game":"enshrouded","exportedAt":' .. encode(snapshot.exportedAt)
     .. ',"language":' .. encode(snapshot.language) .. ',"radius":' .. encode(snapshot.radius)
@@ -105,11 +120,20 @@ local function snapshot_of(world)
   local setup = world:get("InventorySetup", host)
   if not setup or not setup.isInitialized then error("Host inventory is not initialized") end
   local containers = {{id = "backpack:" .. tostring(host), name = "Host backpack and action bar",
-    kind = "backpack", items = items_of(world, host, setup, true)}}
-  local diagnostics = {exporterVersion = "0.3.1", scanned = 0, no_position = 0,
-    outside_radius = 0, nearby = 0, accepted = 0, rejected = {}, candidates = {}}
+    kind = "backpack", craftingAccessible = true, items = items_of(world, host, setup, true)}}
+  local diagnostics = {exporterVersion = "0.4.2", scanned = 0, no_position = 0,
+    outside_radius = 0, nearby = 0, accepted = 0, rejected = {}, candidates = {}, serverProgress = {}}
   local seen = {[host] = true}
   for _, id in ipairs(world:entities()) do
+    -- World progression is not storage: it can be on the host, outside the storage
+    -- radius, or on an entity without a position. Keep raw readings diagnostic
+    -- until their relationship to the displayed flame strength is verified in game.
+    local progress = world:get("NetworkServerProgress", id)
+    if progress then
+      diagnostics.serverProgress[tostring(id)] = {level = progress.level,
+        currentAltarCount = progress.currentAltarCount,
+        currentHighestAltarLevel = progress.currentHighestAltarLevel}
+    end
     if not seen[id] then
       seen[id] = true
       diagnostics.scanned = diagnostics.scanned + 1
@@ -118,12 +142,16 @@ local function snapshot_of(world)
         local distance = math.sqrt((cx - x)^2 + (cy - y)^2 + (cz - z)^2)
         if distance <= radius then
           diagnostics.nearby = diagnostics.nearby + 1
-          local chest, placed_item = chest_setup(world, id)
-          if chest then
+          local storage, placed_item, factory = container_setup(world, id)
+          if storage then
             diagnostics.accepted = diagnostics.accepted + 1
-            containers[#containers + 1] = {id = "chest:" .. tostring(id),
+            local kind = factory and "workstation" or "chest"
+            containers[#containers + 1] = {id = kind .. ":" .. tostring(id),
               name = item_name(placed_item) .. " #" .. tostring(id) .. string.format(" (%.1f m)", distance),
-              kind = "chest", items = items_of(world, id, chest, false)}
+              kind = kind, items = items_of(world, id, storage, false),
+              -- The template marks base crafting stock; area-deposit overrides are unrelated.
+              craftingAccessible = not factory and world:template("InventoryCraftingStock", id) ~= nil,
+              workstation = factory and workstation_of(factory) or nil}
           else
             local reason = placed_item
             diagnostics.rejected[reason] = (diagnostics.rejected[reason] or 0) + 1
@@ -180,7 +208,7 @@ local function export(world, args)
     path = stem .. "-" .. tostring(suffix) .. ".json"
   end
   write_file(path, json)
-  emf.reply(string.format("Exported host bag and %d loaded placed storage chests within %.1f m to %s. Scanned %d entities; %d nearby. Scan diagnostics included.%s",
+  emf.reply(string.format("Exported host bag and %d loaded placed storage containers (chests/workstations) within %.1f m to %s. Scanned %d entities; %d nearby. Scan diagnostics included.%s",
     #snapshot.containers - 1, snapshot.radius, path, snapshot.diagnostics.scanned, snapshot.diagnostics.nearby,
     snapshot.language == "unknown" and " Game language unavailable; item names may be internal debug names requiring manual matches." or ""))
 end

@@ -1,7 +1,11 @@
 import {
+	InventoryAccess,
 	InventorySnapshot,
 	inventoryPreview,
+	LiveWorkstation,
 	replaceInventory,
+	workstationLabels,
+	workstationOutput,
 } from '#domain/inventory'
 import { GetGame } from '#queries/GetGame'
 import { InventoryLiveSelection, readLiveInventory } from '#state/inventoryLive'
@@ -74,6 +78,8 @@ const InventoryContent = Html.component({
 		liveError: Schema.String,
 		blocked: Schema.Boolean,
 		unknown: Schema.Number,
+		access: InventoryAccess,
+		workstations: Schema.Array(LiveWorkstation),
 		confirmingClear: Schema.Boolean,
 		notice: Schema.String,
 	}),
@@ -83,6 +89,11 @@ const InventoryContent = Html.component({
 		Closed: {},
 		Replaced: {},
 		SyncChanged: { active: Schema.Boolean },
+		WorkstationsChanged: {
+			stations: Schema.Array(LiveWorkstation),
+			access: InventoryAccess,
+			paused: Schema.Boolean,
+		},
 	}),
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
@@ -108,6 +119,8 @@ const InventoryContent = Html.component({
 		liveError: '',
 		blocked: false,
 		unknown: 0,
+		access: {},
+		workstations: [],
 		confirmingClear: false,
 		notice: '',
 	}),
@@ -281,6 +294,8 @@ const InventoryContent = Html.component({
 					liveError: '',
 					blocked: false,
 					unknown: 0,
+					access: {},
+					workstations: [],
 					notice: '',
 				}).emit({ _tag: 'SyncChanged', active: true })
 			case 'RoomChanged':
@@ -294,6 +309,8 @@ const InventoryContent = Html.component({
 					live: null,
 					generation: $.model.generation + 1,
 					liveError: '',
+					access: {},
+					workstations: [],
 					notice:
 						'Live sync stopped because the room connection changed. Set it up again to become the host.',
 				}).emit({ _tag: 'SyncChanged', active: false })
@@ -302,6 +319,8 @@ const InventoryContent = Html.component({
 					live: null,
 					generation: $.model.generation + 1,
 					liveError: '',
+					access: {},
+					workstations: [],
 					notice: 'Live sync disconnected. Last good inventory retained.',
 				})
 					.emit({ _tag: 'SyncChanged', active: false })
@@ -345,30 +364,34 @@ const InventoryContent = Html.component({
 					message.generation !== $.model.generation
 				)
 					return $.model
-				if (!message.snapshot) return $.evolve({ liveError: message.error })
+				const pause = (liveError: string, blocked = false) =>
+					$.evolve({ liveError, blocked }).emit({
+						_tag: 'WorkstationsChanged',
+						stations: $.model.workstations,
+						access: $.model.access,
+						paused: true,
+					})
+				if (!message.snapshot) return pause(message.error)
 				const snapshot = message.snapshot
 				if (!snapshot.live || snapshot.live.session !== live.session)
-					return $.evolve({
-						blocked: true,
-						liveError:
-							'The game session changed. Disconnect and reconnect to review its containers. Last good counts are retained.',
-					})
+					return pause(
+						'The game session changed. Disconnect and reconnect to review its containers. Last good counts are retained.',
+						true
+					)
 				if (
 					live.selected.some(
 						(id) =>
 							!snapshot.containers.some((container) => container.id === id)
 					)
 				)
-					return $.evolve({
-						liveError:
-							'A selected container is no longer loaded or in range. Return to it to resume, or disconnect and review containers. Last good counts are retained.',
-					})
+					return pause(
+						'A selected container is no longer loaded or in range. Return to it to resume, or disconnect and review containers. Last good counts are retained.'
+					)
 				if (snapshot.live.sequence < $.model.sequence)
-					return $.evolve({
-						blocked: true,
-						liveError:
-							'The live export moved backwards. Disconnect and reconnect to review it. Last good counts are retained.',
-					})
+					return pause(
+						'The live export moved backwards. Disconnect and reconnect to review it. Last good counts are retained.',
+						true
+					)
 				if (
 					snapshot.live.sequence === $.model.sequence &&
 					!$.model.selectionChanged
@@ -385,27 +408,46 @@ const InventoryContent = Html.component({
 					preview.unknown.length > 0 &&
 					Object.keys(preview.inventory).length === 0
 				)
-					return $.evolve({
-						liveError:
-							'No live items match the planner. Disconnect and review item matches. Last good counts are retained.',
-					})
+					return pause(
+						'No live items match the planner. Disconnect and review item matches. Last good counts are retained.'
+					)
+				const workstations = snapshot.containers.flatMap((container) =>
+					live.selected.includes(container.id) && container.workstation
+						? [
+								{
+									id: container.id,
+									name: container.name,
+									...container.workstation,
+								},
+							]
+						: []
+				)
 				return $.evolve({
 					sequence: snapshot.live.sequence,
 					selectionChanged: false,
 					updatedAt: snapshot.exportedAt,
 					liveError: '',
 					unknown: preview.unknown.length,
-				}).run(
-					SetLiveInventory.make({
-						gameId: $.props.gameId,
-						roomId: $.model.liveRoomId,
-						inventory: replaceInventory(
-							$.reads.saved.inventory,
-							preview.inventory,
-							$.props.gameId
-						),
+					access: preview.access,
+					workstations,
+				})
+					.emit({
+						_tag: 'WorkstationsChanged',
+						stations: workstations,
+						access: preview.access,
+						paused: false,
 					})
-				)
+					.run(
+						SetLiveInventory.make({
+							gameId: $.props.gameId,
+							roomId: $.model.liveRoomId,
+							inventory: replaceInventory(
+								$.reads.saved.inventory,
+								preview.inventory,
+								$.props.gameId
+							),
+						})
+					)
 			}
 			case 'RequestedClear':
 				if ($.model.live) return $.model
@@ -451,6 +493,9 @@ const InventoryContent = Html.component({
 		const disconnected = room.id !== null && room.status !== 'connected'
 		const readOnly = disconnected || room.liveSync || model.claiming
 		const retained = replaceInventory(saved.inventory, {}, h.props.gameId)
+		const running = model.workstations.filter(
+			(station) => station.state === 'running'
+		).length
 		const liveStatus =
 			model.liveError ||
 			(model.updatedAt
@@ -468,6 +513,16 @@ const InventoryContent = Html.component({
 					)
 				: []
 		)
+		const workstations = model.workstations.map((station) => {
+			const output = AsyncResult.isSuccess(h.queries.game)
+				? workstationOutput(station, h.queries.game.value)
+				: undefined
+			return {
+				...station,
+				output,
+				inPlan: output !== undefined && planItems.has(output),
+			}
+		})
 		const count = Object.values(saved.inventory).filter((qty) => qty > 0).length
 		const items = [...new Set([...Object.keys(saved.inventory), ...planItems])]
 			.filter(
@@ -513,6 +568,15 @@ const InventoryContent = Html.component({
 								model.liveError
 									? 'Live sync paused. Open Inventory for details.'
 									: 'Live inventory connected'
+							),
+					model.live &&
+						!h.props.open &&
+						model.updatedAt &&
+						!model.liveError &&
+						h.p
+							.class('max-w-48 text-xs text-muted-foreground')
+							.children(
+								`${running} workstation${running === 1 ? '' : 's'} crafting`
 							),
 					dialog.portal(h.div)?.children(
 						dialog.backdrop(h.div.class('fixed inset-0 bg-black/50')),
@@ -587,6 +651,36 @@ const InventoryContent = Html.component({
 																: 'text-muted-foreground'
 														)
 														.children(liveStatus),
+													model.workstations.length > 0 &&
+														h.div.class('max-h-36 overflow-y-auto').children(
+															h.h3
+																.class('text-sm font-medium')
+																.children('Selected workstations'),
+															h.p
+																.class('text-xs text-muted-foreground')
+																.children(
+																	model.liveError
+																		? 'Last known states. Live sync is paused.'
+																		: 'Unfinished crafts do not count as owned. Plan matches use the output item, not the chosen recipe. Remaining time is unavailable.'
+																),
+															h.ul.class('mt-2 flex flex-col gap-2').children(
+																workstations.map((station) =>
+																	h.li
+																		.key(station.id)
+																		.class(
+																			'flex flex-wrap justify-between gap-x-3 text-sm'
+																		)
+																		.children(
+																			h.span.children(station.name),
+																			h.span
+																				.class('text-muted-foreground')
+																				.children(
+																					`${workstationLabels[station.state]}${station.output ? ` ${station.output} · ${station.inPlan ? 'In this plan' : 'Not in this plan'}` : station.recipeId ? ` · Unknown recipe ${station.recipeId}` : ''}`
+																				)
+																		)
+																)
+															)
+														),
 													h.label
 														.class(
 															'flex min-h-11 cursor-pointer items-center gap-2 rounded px-2 text-sm hover:bg-hover'

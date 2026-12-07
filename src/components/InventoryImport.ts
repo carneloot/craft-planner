@@ -2,6 +2,7 @@ import {
 	InventorySnapshot,
 	inventoryPreview,
 	replaceInventory,
+	workstationLabels,
 } from '#domain/inventory'
 import { GetGame } from '#queries/GetGame'
 import {
@@ -479,7 +480,7 @@ export const InventoryImport = Html.component({
 						.children(
 							h.props.live
 								? 'Enable Live inventory export while hosting, then choose the connection method set in the mod. Review containers and item matches before syncing.'
-								: 'Export your backpack and nearby chests with the host-only mod. Files stay in this browser.'
+								: 'Export your backpack, nearby chests, and workstation storage with the host-only mod. Files stay in this browser.'
 						),
 					h.reads.room.id !== null &&
 						h.p
@@ -499,7 +500,7 @@ export const InventoryImport = Html.component({
 					h.p
 						.class('text-xs text-muted-foreground')
 						.children(
-							'Experimental mod. Back up your saves before installing. Only loaded chests within the export radius are included.'
+							'Experimental mod. Back up your saves before installing. Only loaded chests and automated workstations within the export radius are included. Unfinished crafts do not count as owned.'
 						),
 					h.props.live &&
 						h.fieldset.class('flex flex-wrap gap-x-5 gap-y-2').children(
@@ -677,7 +678,11 @@ export const InventoryImport = Html.component({
 											h.span
 												.class('text-xs text-muted-foreground')
 												.children(
-													container.kind === 'backpack' ? 'Backpack' : 'Chest'
+													container.workstation
+														? `Workstation · ${workstationLabels[container.workstation.state]}`
+														: container.kind === 'backpack'
+															? 'Backpack'
+															: 'Chest'
 												)
 										)
 								)

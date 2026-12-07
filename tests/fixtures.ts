@@ -20,6 +20,7 @@ export const game: GameData = {
 		license: 'CC BY-SA',
 	},
 	importedAt: '2026-12-01',
+	recipeOutputs: { '12345': 'Bars', '98765': 'Barstool' },
 	recipes: [
 		{
 			id: 'bars',

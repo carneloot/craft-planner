@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Craft Planner 0.3.1: manually launched, loopback-only inventory reader."""
+"""Craft Planner 0.4.2: manually launched, loopback-only inventory reader."""
 
 import argparse
 import datetime
@@ -14,7 +14,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-VERSION = "0.3.1"
+VERSION = "0.4.2"
 MAX_BODY = 5 * 1024 * 1024
 MAX_INTEGER = 2**53 - 1
 EXPORT_PATH = Path(__file__).resolve().parent / "export" / "inventory-api.json"
@@ -88,11 +88,22 @@ def validate_snapshot(value):
             not isinstance(container, dict)
             or not nonempty(container.get("id")) or container["id"] in ids
             or not nonempty(container.get("name"))
-            or container.get("kind") not in {"backpack", "chest"}
+            or container.get("kind") not in {"backpack", "chest", "workstation"}
+            or ("craftingAccessible" in container and type(container["craftingAccessible"]) is not bool)
             or not isinstance(container.get("items"), list)
         ):
             raise ValueError()
         ids.add(container["id"])
+        if container["kind"] == "workstation":
+            station = container.get("workstation")
+            if (
+                not isinstance(station, dict)
+                or station.get("state") not in {"idle", "missing-materials", "paused", "stopped", "running", "output-full"}
+                or ("recipeId" in station and not nonempty(station["recipeId"]))
+            ):
+                raise ValueError()
+        elif "workstation" in container:
+            raise ValueError()
         for item in container["items"]:
             if (
                 not isinstance(item, dict)

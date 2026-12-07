@@ -124,6 +124,38 @@ class CompanionHTTPTests(unittest.TestCase):
                 self.assertEqual(self.request(headers={"Authorization": authorization})[0], 401)
         self.assertEqual(self.request(path="/v1/inventory?token=" + self.token, headers={"Authorization": None})[0], 404)
 
+    def test_workstation_storage_and_states(self):
+        value = self.snapshot()
+        station = {"id": "workstation:20", "name": "Kiln", "kind": "workstation",
+                   "items": [{"id": "202", "name": "Charcoal", "qty": 13}],
+                   "workstation": {"state": "running", "recipeId": "12345"}}
+        value["containers"].append(station)
+        for accessible in [True, False]:
+            station["craftingAccessible"] = accessible
+            expected = self.write(value)
+            self.assertEqual(self.request()[::2], (200, expected))
+        for accessible in [1, "true", None]:
+            station["craftingAccessible"] = accessible
+            self.write(value)
+            self.assertEqual(self.request()[0], 503)
+        del station["craftingAccessible"]
+        for state in ["idle", "missing-materials", "paused", "stopped", "running", "output-full"]:
+            station["workstation"]["state"] = state
+            expected = self.write(value)
+            status, _, received = self.request()
+            self.assertEqual((status, received), (200, expected))
+        for metadata in [None, {}, {"state": "unknown"}, {"state": "running", "recipeId": 12345}]:
+            station["workstation"] = metadata
+            self.write(value)
+            self.assertEqual(self.request()[0], 503)
+        del station["workstation"]
+        self.write(value)
+        self.assertEqual(self.request()[0], 503)
+        station["kind"] = "chest"
+        station["workstation"] = {"state": "running"}
+        self.write(value)
+        self.assertEqual(self.request()[0], 503)
+
     def test_origin_and_host_rebinding_rejected(self):
         self.write()
         for origin in [None, "null", "https://evil.example", ORIGIN + ".evil.example", ORIGIN + "/", DEV_ORIGIN + "0"]:

@@ -455,6 +455,35 @@ it.effect(
 		Effect.gen(function* () {
 			for (const invalid of [
 				{ ...snapshot, game: 'another-game' },
+				...[
+					undefined,
+					{},
+					{ state: 'unknown' },
+					{ state: 'running', recipeId: 12345 },
+				].map((workstation) => ({
+					...snapshot,
+					containers: [
+						{
+							id: 'station',
+							name: 'Kiln',
+							kind: 'workstation',
+							items: [],
+							workstation,
+						},
+					],
+				})),
+				{
+					...snapshot,
+					containers: [
+						{
+							id: 'chest',
+							name: 'Chest',
+							kind: 'chest',
+							items: [],
+							workstation: { state: 'running' },
+						},
+					],
+				},
 				{
 					...snapshot,
 					containers: [snapshot.containers[0], snapshot.containers[0]],

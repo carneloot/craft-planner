@@ -11,7 +11,7 @@ import { Html } from 'effect/ui/html'
 import { AppRoute } from '../routes.ts'
 import { Planner } from './Planner.ts'
 import { RoomPanel } from './RoomPanel.ts'
-import { SettingsPage } from './SettingsPage.ts'
+import { SettingsDialog } from './SettingsDialog.ts'
 import { formatQty } from './ui.ts'
 
 const GamePageMessage = UiSchema.TaggedEnum({
@@ -118,9 +118,7 @@ export const GamePage = Html.component({
 		const game = h.queries.game
 		const params = { gameId: props.gameId }
 		const roomId =
-			props.route._tag === 'Planner' || props.route._tag === 'Settings'
-				? (props.route.search.room ?? null)
-				: null
+			props.route._tag === 'Planner' ? (props.route.search.room ?? null) : null
 		const search = roomId ? { room: roomId } : {}
 		return h.div.class('flex min-h-0 flex-1 flex-col').children(
 			h.header
@@ -153,12 +151,7 @@ export const GamePage = Html.component({
 									'Planner',
 									props.route._tag === 'Planner'
 								),
-								NavLink(
-									h,
-									AppRoute.Settings.href({ params, search }),
-									'Settings',
-									props.route._tag === 'Settings'
-								)
+								SettingsDialog(h, { props: { gameId: props.gameId } })
 							)
 					),
 					AsyncResult.isSuccess(game) &&
@@ -182,12 +175,7 @@ export const GamePage = Html.component({
 					ChangedRoom: ({ id }) => GamePageMessage.ChangedRoom({ id }),
 				},
 			}),
-			props.route._tag === 'Settings'
-				? SettingsPage(h, {
-						key: props.gameId,
-						props: { gameId: props.gameId },
-					})
-				: Planner(h, { key: props.gameId, props: { gameId: props.gameId } })
+			Planner(h, { key: props.gameId, props: { gameId: props.gameId } })
 		)
 	},
 })

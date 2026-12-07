@@ -59,7 +59,7 @@ layer(uiLayer(undefined, '/enshrouded'), { buildPerTest: true })(
 	'App',
 	(it) => {
 		it.effect(
-			'shows attribution and navigates between planner and settings',
+			'shows attribution and opens settings without leaving the planner',
 			() =>
 				Effect.gen(function* () {
 					const router = yield* Router.Router
@@ -75,19 +75,18 @@ layer(uiLayer(undefined, '/enshrouded'), { buildPerTest: true })(
 						.expect(HtmlLocator.role('link', { name: 'Test wiki' }))
 						.toHaveAttributes({ href: game.source.url, target: '_blank' })
 					yield* p
-						.expect(HtmlLocator.role('link', { name: 'Settings' }))
-						.toHaveAttributes({ href: '/enshrouded/settings' })
-					yield* router.navigate('/enshrouded/settings')
+						.expect(HtmlLocator.role('button', { name: 'Settings' }))
+						.toHaveAttributes({ 'aria-haspopup': 'dialog' })
+					yield* p.click(HtmlLocator.role('button', { name: 'Settings' }))
 					yield* p
-						.expect(HtmlLocator.role('link', { name: 'Settings' }))
-						.toHaveAttributes({ 'aria-current': 'page' })
-					yield* p
-						.expect(HtmlLocator.role('heading', { name: 'Settings' }))
+						.expect(HtmlLocator.role('dialog', { name: 'Settings' }))
 						.toExist()
+					expect(router.location().url).toBe('/enshrouded')
 					yield* p
 						.expect(HtmlLocator.role('link', { name: 'Planner' }))
 						.toHaveAttributes({ href: '/enshrouded' })
-					yield* router.navigate('/enshrouded')
+					yield* p.click(HtmlLocator.role('button', { name: 'Close settings' }))
+					yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
 					yield* p.expect(Locator.text('Nothing planned yet.')).toExist()
 				})
 		)
@@ -153,11 +152,15 @@ layer(
 				yield* p
 					.expect(HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }))
 					.toHaveValue('2')
-				yield* router.navigate('/enshrouded/settings')
+				const linkedUrl = router.location().url
+				yield* p.click(HtmlLocator.role('button', { name: 'Settings' }))
+				expect(router.location().url).toBe(linkedUrl)
 				yield* p.click(
 					HtmlLocator.role('combobox', { name: 'Workshop Production Speed' })
 				)
 				yield* p.click(HtmlLocator.role('option', { name: '150%' }))
+				yield* p.click(HtmlLocator.role('button', { name: 'Close settings' }))
+				yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
 				yield* router.navigate('/')
 				yield* p
 					.expect(
@@ -178,8 +181,8 @@ layer(
 				)
 				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
 				yield* p
-					.expect(HtmlLocator.role('link', { name: 'Settings' }))
-					.toHaveAttributes({ href: '/enshrouded/settings' })
+					.expect(HtmlLocator.role('button', { name: 'Settings' }))
+					.toHaveAttributes({ 'aria-expanded': 'false' })
 			})
 	)
 })
