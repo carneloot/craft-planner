@@ -125,6 +125,49 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				)
 				expect(p.root.get(camera).attrs!.transform).toBe(beforeCamera)
 				expect(paths()).not.toEqual(originalPaths)
+				// The chain started on one row. Moving Bars down must aim both
+				// connections at the new centres, not stretch their old bends.
+				const centres = p.root
+					.all(Locator.attr('role', 'button'))
+					.filter((node) => node.attrs?.transform)
+					.map((node) => {
+						const [x, y] = node
+							.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+							.map(Number)
+						return { x: x! + 110, y: y! + 32 }
+					})
+				for (const path of paths()) {
+					const points = path!
+						.split(' ')
+						.map((point) => point.split(',').map(Number))
+					const start = points[0]!
+					const end = points.at(-1)!
+					expect(
+						centres.filter(
+							(centre) =>
+								Math.abs(
+									(centre.x - start[0]!) * (end[1]! - start[1]!) -
+										(centre.y - start[1]!) * (end[0]! - start[0]!)
+								) < 0.001
+						)
+					).toHaveLength(2)
+					for (const point of points)
+						expect(
+							(point[0]! - start[0]!) * (end[1]! - start[1]!) -
+								(point[1]! - start[1]!) * (end[0]! - start[0]!)
+						).toBeCloseTo(0)
+					for (const endpoint of [start, end])
+						expect(
+							centres.some((centre) => {
+								const dx = Math.abs(endpoint[0]! - centre.x)
+								const dy = Math.abs(endpoint[1]! - centre.y)
+								return (
+									(Math.abs(dx - 110) < 0.001 && dy <= 32) ||
+									(Math.abs(dy - 32) < 0.001 && dx <= 110)
+								)
+							})
+						).toBe(true)
+				}
 				expect(p.root.emitted).toEqual([])
 				yield* p.fire(graph, 'pointerup', { pointerId: 1 })
 				expect(p.root.emitted).toEqual([

@@ -108,37 +108,46 @@ function layoutPlan(plan: Plan): Laid {
 	return laid
 }
 
-/** Keep automatic bends, blending each moved endpoint's offset along its route. */
+/** Reconnect moved cards from their current boundaries, without stale bends. */
 function positionLayout(
 	laid: Laid,
 	positions: NonNullable<SavedPlan['nodePositions']>
 ): Laid {
-	const offsets = new Map(
-		laid.nodes.map(({ node, x, y }) => {
-			const position = positions[node.item]
-			return [
-				node.item,
-				{ x: position ? position.x - x : 0, y: position ? position.y - y : 0 },
-			]
-		})
-	)
+	const nodes = laid.nodes.map((entry) => ({
+		...entry,
+		...positions[entry.node.item],
+	}))
+	const byItem = new Map(nodes.map((entry) => [entry.node.item, entry]))
 	return {
-		nodes: laid.nodes.map((entry) => ({
-			...entry,
-			...positions[entry.node.item],
-		})),
+		nodes,
 		edges: laid.edges.map((edge) => {
-			const from = offsets.get(edge.from)!
-			const to = offsets.get(edge.to)!
+			if (!positions[edge.from] && !positions[edge.to]) return edge
+			const from = byItem.get(edge.from)!
+			const to = byItem.get(edge.to)!
+			const dx = to.x - from.x
+			const dy = to.y - from.y
+			// Intersect the centre-to-centre line with each card's rectangle.
+			const distance = Math.max(
+				Math.abs(dx) / (WIDTH / 2),
+				Math.abs(dy) / (HEIGHT / 2)
+			)
+			const insetX = distance ? dx / distance : WIDTH / 2
+			const insetY = distance ? dy / distance : 0
+			const start = {
+				x: from.x + WIDTH / 2 + insetX,
+				y: from.y + HEIGHT / 2 + insetY,
+			}
+			const end = {
+				x: to.x + WIDTH / 2 - insetX,
+				y: to.y + HEIGHT / 2 - insetY,
+			}
 			return {
 				...edge,
-				points: edge.points.map((point, i) => {
-					const t = i / (edge.points.length - 1)
-					return {
-						x: point.x + from.x * (1 - t) + to.x * t,
-						y: point.y + from.y * (1 - t) + to.y * t,
-					}
-				}),
+				points: [
+					start,
+					{ x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 },
+					end,
+				],
 			}
 		}),
 	}
