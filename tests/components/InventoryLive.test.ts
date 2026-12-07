@@ -132,16 +132,28 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				}
 				let hanging = false
 				vi.stubGlobal('showDirectoryPicker', undefined)
-				vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
-					expect(url).toBe('http://127.0.0.1:43189/v1/inventory')
-					expect(new Headers(options.headers).get('Authorization')).toBe(
-						'Bearer test-pairing-token'
-					)
-					expect(options.credentials).toBe('omit')
-					expect(options.redirect).toBe('error')
-					if (hanging) return new Promise<Response>(() => {})
-					return new Response(JSON.stringify(current), { status })
-				})
+				vi.stubGlobal(
+					'fetch',
+					async (url: string | URL, options: RequestInit) => {
+						expect(String(url)).toBe('http://127.0.0.1:43189/v1/inventory')
+						expect(new Headers(options.headers).get('Authorization')).toBe(
+							'Bearer test-pairing-token'
+						)
+						expect([...new Headers(options.headers).keys()]).toEqual([
+							'authorization',
+						])
+						expect(options.credentials).toBe('omit')
+						expect(options.redirect).toBe('error')
+						if (hanging) return new Promise<Response>(() => {})
+						return new Response(
+							status === 200 ? JSON.stringify(current) : null,
+							{
+								status,
+								headers: { 'Content-Type': 'application/json; charset=utf-8' },
+							}
+						)
+					}
+				)
 				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
 				yield* p.click(button('Inventory (2)'))
 				yield* p.click(button('Set up live sync'))

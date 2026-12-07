@@ -1,5 +1,33 @@
-import { readInventorySnapshot } from '#domain/inventory'
+import { InventorySnapshot, readInventorySnapshot } from '#domain/inventory'
 import { DateTime, Effect, Predicate, Schema } from 'effect'
+import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
+import {
+	HttpApi,
+	HttpApiClient,
+	HttpApiEndpoint,
+	HttpApiError,
+	HttpApiGroup,
+} from 'effect/http-api'
+
+const InventoryApi = HttpApi.make('inventory-companion').add(
+	HttpApiGroup.make('inventory').add(
+		HttpApiEndpoint.get('read', '/v1/inventory', {
+			success: InventorySnapshot,
+			error: [
+				HttpApiError.UnauthorizedNoContent,
+				HttpApiError.ForbiddenNoContent,
+				HttpApiError.ServiceUnavailableNoContent,
+			],
+		})
+	)
+)
+
+const companionFetchOptions = {
+	credentials: 'omit',
+	cache: 'no-store',
+	redirect: 'error',
+	targetAddressSpace: 'loopback',
+} satisfies RequestInit & { targetAddressSpace: 'loopback' }
 
 declare global {
 	interface Window {
@@ -45,7 +73,7 @@ export const readLiveInventory = Effect.fn('readLiveInventory')(function* (
 	source: typeof InventorySource.Type,
 	gameId: string
 ) {
-	const text = yield* source.kind === 'folder'
+	const snapshot = yield* source.kind === 'folder'
 		? Effect.tryPromise({
 				try: async () => {
 					const handle = await source.folder.getFileHandle(
@@ -58,48 +86,59 @@ export const readLiveInventory = Effect.fn('readLiveInventory')(function* (
 				},
 				catch: () =>
 					'Cannot read inventory-live.json. Enable Live inventory export with Folder mode in the mod, choose its export folder, and allow read access. Last good counts are retained.',
-			})
+			}).pipe(Effect.flatMap((text) => readInventorySnapshot(text, gameId)))
 		: Effect.gen(function* () {
-				// Local-network permission and mixed-content handling belong to the browser fetch boundary.
-				const options = {
-					headers: { Authorization: `Bearer ${source.token}` },
-					credentials: 'omit' as const,
-					cache: 'no-store' as const,
-					redirect: 'error' as const,
-					targetAddressSpace: 'loopback' as const,
-				}
-				const result = yield* Effect.tryPromise({
-					try: async (signal) => {
-						const response = await fetch(
-							`http://127.0.0.1:${source.port}/v1/inventory`,
-							{
-								...options,
-								signal,
-							}
+				const unavailable =
+					'The companion has no fresh API export. Enable Live inventory export and Companion API mode in the mod while hosting. Last good counts are retained.'
+				const cannotReach =
+					'Cannot reach the companion. Start it on this PC, check its port, and allow local-network access in your browser. Last good counts are retained.'
+				const httpClient = (yield* HttpClient.HttpClient).pipe(
+					HttpClient.mapRequest(HttpClientRequest.bearerToken(source.token)),
+					HttpClient.transformResponse(
+						Effect.tap((response) =>
+							Effect.gen(function* () {
+								if (response.status !== 200) return
+								const body = yield* response.arrayBuffer
+								if (body.byteLength > 5 * 1024 * 1024)
+									return yield* Effect.fail(cannotReach)
+							})
 						)
-						if (!response.ok) return { status: response.status, text: '' }
-						const body = await response.blob()
-						if (body.size > 5 * 1024 * 1024)
-							throw new Error('Export exceeds 5 MB')
-						return { status: response.status, text: await body.text() }
-					},
-					catch: () =>
-						'Cannot reach the companion. Start it on this PC, check its port, and allow local-network access in your browser. Last good counts are retained.',
+					),
+					HttpClient.withScope
+				)
+				const client = yield* HttpApiClient.makeWith(InventoryApi, {
+					httpClient,
+					baseUrl: `http://127.0.0.1:${source.port}`,
 				})
-				if (result.status === 401)
-					return yield* Effect.fail(
-						'Pairing token rejected. Restarting the companion creates a new token. Disconnect and reconnect with the token shown in its window.'
-					)
-				if (result.status === 403)
-					return yield* Effect.fail(
-						'The companion does not allow this website. Use the official planner, or explicitly allow this development origin when starting the companion.'
-					)
-				if (result.status < 200 || result.status >= 300)
-					return yield* Effect.fail(
-						'The companion has no fresh API export. Enable Live inventory export and Companion API mode in the mod while hosting. Last good counts are retained.'
-					)
-				return result.text
+				return yield* client.inventory.read().pipe(
+					Effect.mapError((error) => {
+						if (typeof error === 'string') return error
+						switch (error._tag) {
+							case 'Unauthorized':
+								return 'Pairing token rejected. Restarting the companion creates a new token. Disconnect and reconnect with the token shown in its window.'
+							case 'Forbidden':
+								return 'The companion does not allow this website. Use the official planner, or explicitly allow this development origin when starting the companion.'
+							case 'ServiceUnavailable':
+								return unavailable
+							case 'SchemaError':
+								return 'Not a valid version 1 inventory export. Export again with the Craft Planner mod.'
+							case 'HttpClientError':
+								return error.response && error.response.status !== 200
+									? unavailable
+									: cannotReach
+						}
+					})
+				)
 			}).pipe(
+				Effect.provide(FetchHttpClient.layer),
+				// The companion only permits Authorization in its CORS preflight.
+				Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+				// Fetch remains the browser transport, with its local-network permission handling.
+				Effect.provideService(
+					FetchHttpClient.RequestInit,
+					companionFetchOptions
+				),
+				Effect.scoped,
 				Effect.timeout('5 seconds'),
 				Effect.catchTag('TimeoutError', () =>
 					Effect.fail(
@@ -107,7 +146,10 @@ export const readLiveInventory = Effect.fn('readLiveInventory')(function* (
 					)
 				)
 			)
-	const snapshot = yield* readInventorySnapshot(text, gameId)
+	if (snapshot.game !== gameId)
+		return yield* Effect.fail(
+			`This export is for ${snapshot.game}, not ${gameId}.`
+		)
 	if (!snapshot.live)
 		return yield* Effect.fail(
 			'This file has no live session. Install the latest inventory mod and enable Live inventory export.'
