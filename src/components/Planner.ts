@@ -16,7 +16,14 @@ import { AppRoute } from '../routes.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { PlanGraph } from './PlanGraph.ts'
 import { indexFor, planFor } from './plans.ts'
-import { Button, formatQty, parseQty, QtyInput, SectionTitle } from './ui.ts'
+import {
+	Button,
+	formatCraftTime,
+	formatQty,
+	parseQty,
+	QtyInput,
+	SectionTitle,
+} from './ui.ts'
 import { UsesView } from './UsesView.ts'
 
 const Tab = Schema.Literals(['graph', 'steps', 'uses'])
@@ -217,6 +224,11 @@ export const Planner = Html.component({
 				const steps = plan.nodes.filter(
 					(node) => node.recipe && node.needed > 0
 				)
+				const speed = h.reads.settings.productionSpeed
+				const total = steps.reduce(
+					(sum, step) => Duration.sum(sum, stepDuration(step, speed)),
+					Duration.zero
+				)
 				return h.div.class('flex min-h-0 flex-1 flex-col lg:flex-row').children(
 					h.aside
 						.class(
@@ -361,6 +373,17 @@ export const Planner = Html.component({
 										PlannerMessage.ClickedCopyLink()
 									)
 							),
+						model.tab !== 'uses' &&
+							saved.targets.length > 0 &&
+							h.p
+								.class(
+									'shrink-0 border-b border-border px-4 py-2 text-sm text-muted-foreground'
+								)
+								.children(
+									'Total crafting time ',
+									h.b.class('text-foreground').children(formatCraftTime(total)),
+									', if every timed step runs one after another'
+								),
 						model.tab === 'uses'
 							? h.div.class('flex min-h-0 flex-1 flex-col').children(
 									h.div.class('border-b border-border p-4').children(
@@ -415,7 +438,7 @@ export const Planner = Html.component({
 													PlannerMessage.RequestedUsesInGraph({ item }),
 											},
 										})
-									: StepList(
+									: StepItems(
 											h,
 											steps.toReversed(),
 											index,
@@ -429,36 +452,6 @@ export const Planner = Html.component({
 })
 
 /** Crafts in an order where every ingredient is made before it is used. */
-function StepList<M extends PlannerMessage>(
-	h: Html.H<M>,
-	steps: ReadonlyArray<PlanNode>,
-	index: RecipeIndex,
-	saved: SavedPlan,
-	speed: number
-) {
-	const total = steps.reduce(
-		(sum, step) => Duration.sum(sum, stepDuration(step, speed)),
-		Duration.zero
-	)
-	return h.div
-		.class('flex min-h-0 flex-1 flex-col')
-		.children(
-			h.p
-				.class('border-b border-border px-4 py-2 text-sm text-muted-foreground')
-				.children(
-					'Workshop time ',
-					h.b.class('text-foreground').children(Duration.format(total)),
-					' at ',
-					h.a
-						.attr('href', AppRoute.Settings.href())
-						.class('underline hover:text-foreground')
-						.children(`${speed}% Workshop Production Speed`),
-					', if every timed step runs one after another'
-				),
-			StepItems(h, steps, index, saved, speed)
-		)
-}
-
 function StepItems<M extends PlannerMessage>(
 	h: Html.H<M>,
 	steps: ReadonlyArray<PlanNode>,
@@ -516,12 +509,8 @@ function StepItems<M extends PlannerMessage>(
 						),
 					Duration.isPositive(duration) &&
 						h.span
-							.attr(
-								'title',
-								`${formatQty(step.crafts)} × ${Duration.format(recipe.time ?? Duration.zero)} at ${speed}% speed`
-							)
 							.class('text-sm text-ember')
-							.children(`⏱ ${Duration.format(duration)}`),
+							.children(`⏱ ${formatCraftTime(duration)}`),
 					options.length > 1
 						? Select(h, {
 								key: `recipe-${step.item}`,

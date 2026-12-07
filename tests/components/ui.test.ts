@@ -1,10 +1,27 @@
-import { expect, layer } from '@effect/vitest'
-import { Effect } from 'effect'
+import { expect, it, layer } from '@effect/vitest'
+import { Duration, Effect } from 'effect'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { TestHost } from 'effect/ui/testing'
 
-import { Button, QtyInput, SectionTitle } from '../../src/components/ui.ts'
+import {
+	Button,
+	formatCraftTime,
+	QtyInput,
+	SectionTitle,
+} from '../../src/components/ui.ts'
 import { viewComponent } from '../view.ts'
+
+it.each([
+	[0, '0s'],
+	[0.25, '<1s'],
+	[1.49, '1s'],
+	[1.5, '2s'],
+	[59.6, '1m'],
+	[137.142857143, '2m 17s'],
+	[3599.6, '1h'],
+])('formats %s seconds as %s', (seconds, expected) => {
+	expect(formatCraftTime(Duration.seconds(seconds))).toBe(expected)
+})
 
 const Controls = viewComponent('UIControls', (h, value) =>
 	h.div.children(

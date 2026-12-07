@@ -60,6 +60,50 @@ layer(uiLayer(), { buildPerTest: true })('Planner targets', (it) => {
 })
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
+	it.effect(
+		'shows the rounded total on graph and steps and updates it with the plan',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				const total = Locator.text('Total crafting time ')
+				yield* p
+					.expect(total)
+					.toHaveText(
+						'Total crafting time 2m, if every timed step runs one after another'
+					)
+				registry.set(Settings.family(game.id), { productionSpeed: 175 })
+				yield* p
+					.expect(total)
+					.toHaveText(
+						'Total crafting time 1m 9s, if every timed step runs one after another'
+					)
+				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+				yield* p
+					.expect(total)
+					.toHaveText(
+						'Total crafting time 1m 9s, if every timed step runs one after another'
+					)
+				yield* p.type(
+					HtmlLocator.role('spinbutton', { name: 'Bars owned' }),
+					'5'
+				)
+				yield* p
+					.expect(total)
+					.toHaveText(
+						'Total crafting time 34s, if every timed step runs one after another'
+					)
+				yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+				yield* p
+					.expect(total)
+					.toHaveText(
+						'Total crafting time 34s, if every timed step runs one after another'
+					)
+				yield* p.click(HtmlLocator.role('tab', { name: 'Uses' }))
+				yield* p.expect(total).toBeAbsent()
+			})
+	)
+
 	it.effect.each([true, false])(
 		'reports clipboard success %s and resets its label after two seconds',
 		(ok) =>

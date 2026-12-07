@@ -1,3 +1,4 @@
+import { Duration } from 'effect'
 import type { Html } from 'effect/ui/html'
 
 import { Button as FluidButton } from '../fluid/components/button'
@@ -7,6 +8,14 @@ import { Input } from '../fluid/components/input'
 const numbers = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 
 export const formatQty = (qty: number) => numbers.format(qty)
+
+/** Display whole seconds without rounding the underlying craft calculations. */
+export const formatCraftTime = (time: Duration.Duration) =>
+	Duration.isZero(time)
+		? '0s'
+		: Duration.toSeconds(time) < 1
+			? '<1s'
+			: Duration.format(Duration.seconds(Math.round(Duration.toSeconds(time))))
 
 /** Parses a quantity field; an empty or invalid entry counts as 0. */
 export const parseQty = (value: string) => Math.max(0, Number(value) || 0)

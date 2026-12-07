@@ -13,7 +13,7 @@ import { Html } from 'effect/ui/html'
 import { Select } from '../fluid/components/select'
 import { indexFor, planFor } from './plans.ts'
 import { TrackViewport } from './TrackViewport.ts'
-import { Button, formatQty, QtyInput } from './ui.ts'
+import { Button, formatCraftTime, formatQty, QtyInput } from './ui.ts'
 
 const WIDTH = 220
 const HEIGHT = 64
@@ -684,9 +684,7 @@ function NodePanel<M extends PlanGraphMessage>(
 			Duration.isPositive(duration) &&
 				h.p
 					.class('text-xs text-ember')
-					.children(
-						`⏱ ${Duration.format(duration)} at ${speed}% workshop speed`
-					),
+					.children(`⏱ ${formatCraftTime(duration)}`),
 			node.recipe &&
 				h.p
 					.class('text-xs text-muted-foreground')
