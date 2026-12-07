@@ -26,12 +26,13 @@ export function createGraphRouter() {
 			if (!router || topology !== nextTopology) {
 				router?.delete()
 				router = new A.Router(A.RouterFlag.OrthogonalRouting)
-				// Higher crossing penalties caused multi-second rerouting on Alpine.
+				// Crossing reduction can take tens of seconds on shared-ingredient
+				// graphs. Keep obstacle avoidance and nudging, without that search.
 				for (const [name, value] of [
 					['shapeBufferDistance', 4],
 					['idealNudgingDistance', 4],
 					['segmentPenalty', 10],
-					['crossingPenalty', 300],
+					['crossingPenalty', 0],
 					['reverseDirectionPenalty', 10],
 				] as const)
 					router.setRoutingParameter(A.RoutingParameter[name], value)
