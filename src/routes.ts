@@ -13,9 +13,6 @@ export const AppRoute = Route.union({
 		params: { gameId: Schema.String },
 		search: { plan: Schema.optional(PlanCode) },
 	}),
-	Settings: Route.make('/:gameId/settings', {
-		params: { gameId: Schema.String },
-	}),
 	NotFound: Route.make('/*'),
 })
 export type AppRoute = typeof AppRoute.Type

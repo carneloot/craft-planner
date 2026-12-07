@@ -45,7 +45,7 @@ export const App = Html.component({
 	],
 	view: (h, { route }) => {
 		const game =
-			route._tag === 'Planner' || route._tag === 'Settings'
+			route._tag === 'Planner'
 				? games.find((game) => game.id === route.params.gameId)
 				: undefined
 		return h.div

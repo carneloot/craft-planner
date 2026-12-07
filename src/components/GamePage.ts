@@ -9,7 +9,7 @@ import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../routes.ts'
 import { Planner } from './Planner.ts'
-import { SettingsPage } from './SettingsPage.ts'
+import { SettingsDialog } from './SettingsDialog.ts'
 import { formatQty } from './ui.ts'
 
 const GamePageMessage = UiSchema.TaggedEnum({
@@ -127,12 +127,7 @@ export const GamePage = Html.component({
 									'Planner',
 									props.route._tag === 'Planner'
 								),
-								NavLink(
-									h,
-									AppRoute.Settings.href({ params }),
-									'Settings',
-									props.route._tag === 'Settings'
-								)
+								SettingsDialog(h, { props: { gameId: props.gameId } })
 							)
 					),
 					AsyncResult.isSuccess(game) &&
@@ -149,12 +144,7 @@ export const GamePage = Html.component({
 							` (${game.value.source.license}), ${game.value.importedAt}`
 						)
 				),
-			props.route._tag === 'Settings'
-				? SettingsPage(h, {
-						key: props.gameId,
-						props: { gameId: props.gameId },
-					})
-				: Planner(h, { key: props.gameId, props: { gameId: props.gameId } })
+			Planner(h, { key: props.gameId, props: { gameId: props.gameId } })
 		)
 	},
 })

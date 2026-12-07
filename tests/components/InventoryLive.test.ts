@@ -5,10 +5,13 @@ import { afterEach, expect, layer, vi } from '@effect/vitest'
 import { DateTime, Deferred, Effect } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { TestClock } from 'effect/testing'
+import { Router } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { App } from '../../src/App.ts'
 import { Planner } from '../../src/components/Planner.ts'
+import { AppRoute } from '../../src/routes.ts'
 import { game, helmetPlan, uiLayer } from '../fixtures.ts'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -43,6 +46,67 @@ const snapshot: InventorySnapshot = {
 		},
 	],
 }
+
+layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
+	'Live inventory with settings',
+	(it) => {
+		it.effect('keeps polling while settings are open and after closing', () =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				let current: InventorySnapshot = {
+					...snapshot,
+					containers: snapshot.containers.slice(0, 1),
+				}
+				vi.stubGlobal(
+					'showDirectoryPicker',
+					async (): Promise<InventoryFolder> => ({
+						name: 'export',
+						getFileHandle: async () => ({
+							getFile: async () =>
+								new File([JSON.stringify(current)], 'inventory-live.json'),
+						}),
+					})
+				)
+				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+				yield* p.click(button('Inventory (2)'))
+				yield* p.click(button('Set up live sync'))
+				yield* p.click(button('Choose export folder'))
+				yield* p.click(button('Match items'))
+				yield* p.click(button('Review replacement'))
+				yield* p.click(button('Start live sync'))
+				yield* p.click(button('Close inventory'))
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(2)
+				yield* p.click(button('Settings'))
+				yield* p.click(
+					HtmlLocator.role('combobox', { name: 'Workshop Production Speed' })
+				)
+				yield* p.click(HtmlLocator.role('option', { name: '150%' }))
+				current = {
+					...current,
+					live: { session: 'world-a:load-1', sequence: 2 },
+					containers: current.containers.map((c) => ({
+						...c,
+						items: [{ id: 'ore', name: 'Ore', qty: 4 }],
+					})),
+				}
+				yield* TestClock.adjust('2 seconds')
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(4)
+				yield* p.click(button('Close settings'))
+				current = {
+					...current,
+					live: { session: 'world-a:load-1', sequence: 3 },
+					containers: current.containers.map((c) => ({
+						...c,
+						items: [{ id: 'ore', name: 'Ore', qty: 1 }],
+					})),
+				}
+				yield* TestClock.adjust('2 seconds')
+				yield* p.expect(Locator.text('Live inventory connected')).toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(1)
+			})
+		)
+	}
+)
 
 layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 	it.effect(
