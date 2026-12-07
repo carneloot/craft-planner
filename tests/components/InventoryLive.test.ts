@@ -1,4 +1,5 @@
 import { emptyInventorySync, type InventorySnapshot } from '#domain/inventory'
+import { GetGame } from '#queries/GetGame'
 import type { InventoryFolder } from '#state/inventoryLive'
 import { emptyRoom, roomLiveSync, roomState, roomWriter } from '#state/Rooms'
 import { localPlans, SavedPlans } from '#state/SavedPlans'
@@ -148,6 +149,106 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 )
 
 layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
+	it.effect.each(['folder', 'api'] as const)(
+		'syncs %s flame progress at connection and on later polls without changing altar progress',
+		(transport) =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				registry.set(localPlans(game.id), {
+					...saved,
+					inventory: { ...saved.inventory, 'Altar Level 2': 1 },
+				})
+				let current: InventorySnapshot = {
+					...snapshot,
+					live: { session: 'world-a:load-1', sequence: 1, transport },
+					diagnostics: { serverProgress: { '1024': { level: 9 } } },
+				}
+				vi.stubGlobal(
+					'fetch',
+					async () =>
+						new Response(JSON.stringify(current), {
+							headers: { 'Content-Type': 'application/json' },
+						})
+				)
+				vi.stubGlobal(
+					'showDirectoryPicker',
+					async (): Promise<InventoryFolder> => ({
+						name: 'export',
+						getFileHandle: async () => ({
+							getFile: async () =>
+								new File([JSON.stringify(current)], 'inventory-live.json'),
+						}),
+					})
+				)
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id }).pipe(
+					Effect.provide(
+						GetGame.toLayer(() =>
+							Effect.succeed({
+								...game,
+								recipes: [
+									...game.recipes,
+									...[3, 4, 9, 10].map((level) => ({
+										id: `flame-${level}`,
+										output: { item: `Flame Level ${level}`, qty: 1 },
+										inputs: [],
+										stations: [],
+									})),
+								],
+							})
+						)
+					)
+				)
+				yield* p.click(button('Inventory (3)'))
+				yield* p.click(button('Set up live sync'))
+				if (transport === 'folder')
+					yield* p.click(button('Choose export folder'))
+				else {
+					yield* p.click(HtmlLocator.role('radio', { name: 'Companion API' }))
+					yield* p.type(
+						HtmlLocator.label('Pairing token'),
+						'test-pairing-token'
+					)
+					yield* p.click(button('Connect to companion'))
+				}
+				yield* p.click(button('Match items'))
+				yield* p.click(button('Review replacement'))
+				expect(
+					registry.get(SavedPlans.family(game.id)).inventory['Flame Level 9']
+				).toBeUndefined()
+				yield* p.click(button('Start live sync'))
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+					Ore: 109,
+					'Flame Level 3': 1,
+					'Flame Level 4': 1,
+					'Flame Level 9': 1,
+					'Altar Level 2': 1,
+				})
+				current = {
+					...current,
+					exportedAt: '1970-01-01T00:00:02Z',
+					live: { session: 'world-a:load-1', sequence: 2, transport },
+					diagnostics: { serverProgress: { '1024': { level: 4 } } },
+				}
+				yield* TestClock.adjust('2 seconds')
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+					Ore: 109,
+					'Flame Level 3': 1,
+					'Flame Level 4': 1,
+					'Altar Level 2': 1,
+				})
+				current = {
+					...current,
+					exportedAt: '1970-01-01T00:00:04Z',
+					live: { session: 'world-a:load-1', sequence: 3, transport },
+					diagnostics: { serverProgress: {} },
+				}
+				yield* TestClock.adjust('2 seconds')
+				expect(
+					registry.get(SavedPlans.family(game.id)).inventory['Flame Level 4']
+				).toBe(1)
+			})
+	)
+
 	it.effect(
 		'distinguishes owned storage from accessible stock on graph and steps, then clears on collection',
 		() =>

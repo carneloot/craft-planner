@@ -115,15 +115,15 @@ Upgrade the mod to 0.4.1 for magic-chest detection. Older exports lack the acces
 
 Workstation detection and quantities have automated mock coverage but still need validation in your hosted game. Check the input and output counts, all production states you use, and unloading behavior before relying on them.
 
-## Check world flame-strength readings
+## Sync world flame strength
 
-Version 0.4.2 adds raw world-progress readings to `diagnostics.serverProgress`. Automatic flame-strength sync is not enabled yet. Flame strength and an altar's build-area upgrade are different progressions, and the engine's raw level needs comparison with the displayed flame strength first.
+Version 0.4.2 exports world flame strength in `diagnostics.serverProgress`. Live sync uses this reading to mark all catalogued Flame levels through your current strength as achieved. No mod update beyond 0.4.2 is needed. The reading does not depend on your selected containers or the **Include backpack** toggle.
 
-After upgrading the mod, run `planner_inventory.export` in the host's local EMF console. Attach the timestamped JSON file and state the flame strength shown in game. If possible, repeat after strengthening the flame. No gameplay action is required just to export. Keep existing `Flame Level N` and `Altar Level N` entries unchanged until the readings are verified.
+Missing, zero, or conflicting readings preserve the last known Flame progress. Flame strength and an altar's build-area upgrade are different progressions, so `Altar Level N` entries remain manual. Manual snapshot imports leave both progressions unchanged.
 
 ## Troubleshoot missing chests or unmatched names
 
-Version 0.1.1 adds a `diagnostics` object to the same export file. It records entity scan counts and the first failed check for nearby inventory owners. Rejected candidates include their entity ID, distance, and placed-item name when available, but none of their inventory contents. The planner ignores this extra field. Attach the JSON when reporting missing chests so the scan can be investigated without guessing which filter rejected them.
+Version 0.1.1 adds a `diagnostics` object to the same export file. It records entity scan counts and the first failed check for nearby inventory owners. Rejected candidates include their entity ID, distance, and placed-item name when available, but none of their inventory contents. The planner ignores storage-scan diagnostics. Attach the JSON when reporting missing chests so the scan can be investigated without guessing which filter rejected them.
 
 Version 0.1.2 addressed a confirmed rejection of 25 placed chests in an EMF 0.6.23 diagnostic export. Those chests had no `UpgradeStorage` template. It added a list of six exact internal storage-item names, superseded by the family check below.
 

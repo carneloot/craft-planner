@@ -437,7 +437,8 @@ const InventoryContent = Html.component({
 							inventory: replaceInventory(
 								$.reads.saved.inventory,
 								preview.inventory,
-								$.props.gameId
+								$.props.gameId,
+								preview.flame
 							),
 						})
 					)
