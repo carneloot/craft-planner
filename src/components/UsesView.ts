@@ -1,4 +1,4 @@
-import type { GameData, Recipe } from '#domain/Recipe'
+import { type GameData, type Recipe, itemName } from '#domain/Recipe'
 import { usesOf } from '#domain/uses'
 import type { Html } from 'effect/ui/html'
 
@@ -20,6 +20,7 @@ export function UsesView<M>(
 		readonly onPlan: (item: string) => M
 	}
 ) {
+	const nameOf = (item: string) => itemName(options.game, item)
 	const { direct, further } = usesOf(usesIndexFor(options.game), options.item)
 	const total =
 		new Set(direct.map((recipe) => recipe.output.item)).size +
@@ -27,13 +28,13 @@ export function UsesView<M>(
 	const kindOf = kindsFor(indexFor(options.game))
 	const ItemLink = (item: string) =>
 		h.button
-			.attrs({ type: 'button', title: `Show what ${item} is used for` })
+			.attrs({ type: 'button', title: `Show what ${nameOf(item)} is used for` })
 			.on('click', options.onShowUses(item))
 			.class(
 				'cursor-pointer text-left hover:underline',
 				kindClass(kindOf(item))
 			)
-			.children(item)
+			.children(nameOf(item))
 
 	return h.div
 		.class('flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4')
@@ -41,7 +42,7 @@ export function UsesView<M>(
 			h.div.children(
 				h.h2
 					.class('text-lg font-semibold', kindClass(kindOf(options.item)))
-					.children(options.item),
+					.children(nameOf(options.item)),
 				h.p
 					.class('text-sm text-muted-foreground')
 					.children(
@@ -72,7 +73,7 @@ export function UsesView<M>(
 													h.span
 														.class('font-semibold text-ember')
 														.children(formatQty(uses)),
-													` ${options.item} → ${formatQty(recipe.output.qty)} `,
+													` ${nameOf(options.item)} → ${formatQty(recipe.output.qty)} `,
 													ItemLink(recipe.output.item)
 												),
 											h.p
@@ -81,7 +82,8 @@ export function UsesView<M>(
 													`${stations(recipe)} · `,
 													recipe.inputs
 														.map(
-															(input) => `${formatQty(input.qty)} ${input.item}`
+															(input) =>
+																`${formatQty(input.qty)} ${nameOf(input.item)}`
 														)
 														.join(' · ')
 												)
@@ -104,13 +106,15 @@ export function UsesView<M>(
 								h.ul
 									.class('flex flex-wrap gap-1.5 text-sm')
 									.children(
-										items.map((item) =>
-											h.li.children(
-												ItemLink(item).class(
-													'rounded-md border border-border bg-surface-3 px-2 py-0.5 hover:border-ember hover:no-underline'
+										items
+											.toSorted((a, b) => nameOf(a).localeCompare(nameOf(b)))
+											.map((item) =>
+												h.li.children(
+													ItemLink(item).class(
+														'rounded-md border border-border bg-surface-3 px-2 py-0.5 hover:border-ember hover:no-underline'
+													)
 												)
 											)
-										)
 									)
 							)
 					)

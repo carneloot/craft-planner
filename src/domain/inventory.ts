@@ -1,10 +1,10 @@
 import { DateTime, Effect, Option, Schema } from 'effect'
 
-import type { GameData } from './Recipe.ts'
+import { type GameData, itemName } from './Recipe.ts'
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const isAltarProgress = (gameId: string, item: string) =>
-	gameId === 'enshrouded' && /^(Flame|Altar) Level \d+$/.test(item)
+	gameId === 'enshrouded' && /^progress:(flame|altar):\d+$/.test(item)
 
 export const Workstation = Schema.Struct({
 	state: Schema.Literals([
@@ -178,18 +178,17 @@ export const readInventorySnapshot = (text: string, gameId: string) =>
 		)
 	)
 
-/** Exact names only: fuzzy matching could silently count the wrong resource. */
+/** Native IDs match independently of the export's language or display labels. */
 export function inventoryPreview(
 	snapshot: InventorySnapshot,
 	selected: ReadonlyArray<string>,
 	aliases: Readonly<Record<string, string>>,
 	game: GameData
 ) {
-	const names = new Map<string, string>()
+	const items = new Set<string>()
 	for (const recipe of game.recipes) {
 		for (const stack of [recipe.output, ...recipe.inputs])
-			if (!isAltarProgress(game.id, stack.item))
-				names.set(stack.item.toLowerCase(), stack.item)
+			if (!isAltarProgress(game.id, stack.item)) items.add(stack.item)
 	}
 	const inventory = new Map<string, number>()
 	const access: Record<
@@ -207,20 +206,19 @@ export function inventoryPreview(
 			const alias = Object.hasOwn(aliases, stack.id)
 				? aliases[stack.id]
 				: undefined
-			const displayName =
-				game.itemNames && Object.hasOwn(game.itemNames, stack.name)
-					? (game.itemNames[stack.name] ?? stack.name)
-					: stack.name
-			const name = names.get((alias ?? displayName).trim().toLowerCase())
+			const item = alias ?? stack.id
+			const matched = items.has(item) ? item : null
 			sources.set(stack.id, {
 				...stack,
-				name: displayName,
+				name: Object.hasOwn(game.items, stack.id)
+					? itemName(game, stack.id)
+					: stack.name,
 				qty: (sources.get(stack.id)?.qty ?? 0) + stack.qty,
-				item: name ?? null,
+				item: matched,
 			})
-			if (name) {
-				inventory.set(name, (inventory.get(name) ?? 0) + stack.qty)
-				const stock = (access[name] ??= { accessible: 0, stored: [] })
+			if (matched) {
+				inventory.set(matched, (inventory.get(matched) ?? 0) + stack.qty)
+				const stock = (access[matched] ??= { accessible: 0, stored: [] })
 				if (
 					container.kind === 'backpack' ||
 					(container.kind === 'chest' && container.craftingAccessible === true)
@@ -241,7 +239,7 @@ export function inventoryPreview(
 		game.id === 'enshrouded' && level !== undefined && level > 0
 			? Object.fromEntries(
 					game.recipes.flatMap((recipe) => {
-						const match = /^Flame Level (\d+)$/.exec(recipe.output.item)
+						const match = /^progress:flame:(\d+)$/.exec(recipe.output.item)
 						return match && Number(match[1]) <= level
 							? [[recipe.output.item, 1]]
 							: []
@@ -269,7 +267,7 @@ export function replaceInventory(
 			Object.entries(current).filter(
 				([item]) =>
 					isAltarProgress(gameId, item) &&
-					!(flame && /^Flame Level \d+$/.test(item))
+					!(flame && /^progress:flame:\d+$/.test(item))
 			)
 		),
 		...incoming,

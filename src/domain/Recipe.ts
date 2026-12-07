@@ -28,15 +28,19 @@ export const GameData = Schema.Struct({
 		license: Schema.String,
 	}),
 	importedAt: Schema.String,
+	/** Stable item IDs mapped to display labels, independent of recipe references. */
+	items: Schema.Record(Schema.String, Schema.Struct({ name: Schema.String })),
 	recipes: Schema.Array(Recipe),
-	/** Internal game names mapped to English display names for inventory imports. */
-	itemNames: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-	/** Numeric engine recipe IDs mapped to output names for live workstation status. */
+	/** Numeric engine recipe IDs mapped to output item IDs for live workstation status. */
 	recipeOutputs: Schema.optionalKey(
 		Schema.Record(Schema.String, Schema.String)
 	),
 })
 export type GameData = Schema.Schema.Type<typeof GameData>
+
+/** Labels are presentation only; recipes and saved plans keep the item ID. */
+export const itemName = (game: GameData | undefined, item: string) =>
+	game?.items[item]?.name ?? item
 
 export class GameNotFound extends Schema.TaggedError<GameNotFound>()(
 	'GameNotFound',

@@ -4,6 +4,7 @@ import {
 	replaceInventory,
 	workstationLabels,
 } from '#domain/inventory'
+import { itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import {
 	InventoryLiveSelection,
@@ -406,6 +407,8 @@ export const InventoryImport = Html.component({
 	view: (h, model) => {
 		const snapshot = model.snapshot
 		const game = h.queries.game
+		const nameOf = (item: string) =>
+			itemName(AsyncResult.isSuccess(game) ? game.value : undefined, item)
 		const preview =
 			snapshot && AsyncResult.isSuccess(game)
 				? inventoryPreview(snapshot, model.selected, model.aliases, game.value)
@@ -443,7 +446,7 @@ export const InventoryImport = Html.component({
 		const changes = [
 			...new Set([...Object.keys(current), ...Object.keys(next)]),
 		]
-			.sort((a, b) => a.localeCompare(b))
+			.sort((a, b) => nameOf(a).localeCompare(nameOf(b)))
 			.map((item) => ({ item, old: current[item] ?? 0, next: next[item] ?? 0 }))
 			.filter((change) => change.old !== change.next)
 		const affected = changes.filter((change) => planItems.has(change.item))
@@ -457,7 +460,7 @@ export const InventoryImport = Html.component({
 						.key(change.item)
 						.class('flex justify-between gap-3 border-b border-border py-2')
 						.children(
-							h.span.children(change.item),
+							h.span.children(nameOf(change.item)),
 							h.span
 								.class('shrink-0 tabular-nums')
 								.children(
@@ -746,7 +749,7 @@ export const InventoryImport = Html.component({
 											h.p
 												.class('text-sm')
 												.children(
-													`${stack.name} × ${formatQty(stack.qty)}${stack.item ? ` → ${stack.item}` : ''}`
+													`${stack.name} × ${formatQty(stack.qty)}${stack.item ? ` → ${nameOf(stack.item)}` : ''}`
 												),
 											ItemPicker(h, {
 												key: `map-${stack.id}`,

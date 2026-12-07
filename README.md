@@ -13,16 +13,18 @@ Built with [Effect UI](https://effect.website) (`effect/ui`) and deployed to Clo
 - `bun run test` runs the planner tests.
 - `bun run build` type-checks and builds `dist/`.
 - `bun run check` runs Oxlint and checks Oxfmt formatting.
-- `bun run import:enshrouded` downloads the latest recipes and Flame Altar upgrades from the wiki, then adds the pinned English inventory-name lookup to `public/games/enshrouded.json`.
-- `bun run import:enshrouded-names` regenerates only the inventory-name lookup without changing recipes. The script pins the source build, revision, and checksums.
+- `bun run import:enshrouded` downloads the latest recipes and Flame Altar upgrades from the wiki, then resolves item references against the pinned game catalog in `public/games/enshrouded.json`.
+- `bun run import:enshrouded-names` refreshes the item catalog's display names without changing assigned item IDs. The script pins the source build, revision, and checksums.
 - `bun run deploy` deploys the stack in `alchemy.run.ts`. It needs Cloudflare credentials in an Alchemy profile or in `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
 
 ## How it works
 
-- `src/domain/Recipe.ts` defines the game-agnostic `GameData` Schema: recipes with one output stack, input stacks, and stations.
+- `src/domain/Recipe.ts` defines the game-agnostic `GameData` Schema. Its `items` catalog maps stable IDs to display names. Recipe stacks reference those IDs, separately from recipe IDs and station labels.
 - `src/domain/plan.ts` turns targets into a plan. It walks recipes in dependency order, sums each item's demand across all its consumers, takes owned items into account, and rounds up to whole batches. When an item has several recipes, it uses your choice, or the first recipe otherwise. Items you mark "gather instead" become base resources. If a recipe loops back to an ingredient, that ingredient is gathered.
 - `src/queries/GetGame.ts` loads a game's recipe file. `src/state/SavedPlans.ts` keeps targets, recipe choices, gather overrides, and owned counts per game in `localStorage`, as an Atom that components read.
 - `src/components/Planner.ts` is the main screen; `PlanGraph.ts` lays the plan out with dagre and draws it as SVG.
+
+Saved plans and share links use item IDs. Version 2 starts with empty saved plans and rejects old name-based links. There is no migration from version 1.
 
 Graph connections use libavoid-js in a Web Worker. See the [third-party notices](public/third-party-notices.txt) for its license and source.
 
@@ -34,7 +36,7 @@ Open **Inventory** beside **Gather** to manage your stock, then choose **Import 
 2. Host your world and stand near your storage chests.
 3. Run `planner_inventory.export` in your local EMF console.
 4. In **Inventory → Import inventory**, choose the timestamped JSON file named in the success message, in `<Enshrouded>\emf\mods\planner_inventory\export\`. Files use UTC names such as `inventory-20261207T034215Z.json`; earlier snapshots are kept.
-5. Select the containers to include, then click **Match items** to match any unrecognized names.
+5. Select the containers to include, then click **Match items** to review ID matches and assign any unrecognized items.
 6. Click **Review replacement** to compare old and new quantities, with affected plan items first. Nothing changes until you click **Replace inventory**. Cancel returns to your inventory without applying the snapshot.
 
 The importer replaces item counts instead of adding them. Crafting targets, recipe choices, and Flame and Altar progress stay unchanged. Replacing inventory clears recorded-craft undo history, since those undo actions belong to the previous counts. Unmapped items are skipped only when you explicitly apply the preview.
@@ -43,7 +45,7 @@ The inventory modal opens on **All**, with plan items first. Search, use **In th
 
 The mod reads your backpack, action bar, loaded placed storage chests, and automated workstation storage within its configured radius. It excludes equipped gear and friends' backpacks. It does not change items or saves. Neither manual import nor live sync scans the full world.
 
-The planner matches English names and translates known internal names with a bundled lookup. Existing debug-name exports work without reinstalling the mod or exporting again. A readable name does not guarantee a match: the item must also exist in the planner's recipe catalog. Unknown internal names and localized names can use the manual item picker. The importer does not guess from tiers, spelling, or numeric IDs. Use **Adjust item matches** to assign a recognized item to a recipe group such as **Any Wood**. A stack counts toward one planner item only. Manual matches last for the current import, including back navigation. Closing or cancelling the import discards them.
+The planner matches the export's native numeric item IDs, regardless of its language or debug names. An item must also occur in the planner's recipes to count automatically. Unknown IDs use the manual item picker, never a guessed name match. Use **Adjust item matches** to assign a recognized item to a recipe group such as **Any Wood**. A stack counts toward one planner item only. Manual matches last for the current import, including back navigation. Closing or cancelling the import discards them.
 
 Files are read in your browser, without uploading them. An export has a version, game ID, timestamp, language, radius, and separate containers with item IDs, names, and nonnegative integer quantities. [The export format and upstream API evidence](mods/enshrouded-inventory/API.md) describe the contract and chest-detection limits.
 
@@ -135,6 +137,10 @@ The site deploys as the `craft-planner` Worker at [craft.carneloot.com](https://
 
 The Enshrouded recipes come from the [Official Enshrouded Wiki](https://enshrouded.wiki.gg/) `Ingredients` Cargo table, under CC BY-SA 4.0. Ingredient groups such as "Any Wood" are treated as base resources. The Flame Altar upgrades come from the wiki's Flame Altar page and appear as the items "Flame Level N" and "Altar Level N". Each level takes the one before it, so entering the level you already have under "Have" skips the levels up to it. Survivor requirements are not included. Enshrouded is © Keen Games GmbH. This project is unofficial.
 
-The `itemNames` lookup contains 4,024 internal-name-to-English-label pairs from Enshrouded build `1287369`, provided through [Kiln](https://kiln.nexus). The generator joins the [pinned item catalog](https://github.com/frostdev-ops/frostdev.io/blob/0baad56e7a150d0adb8ce415fe1bfe9dafe8f7ea/public/projects/kiln/datapack-index.json) with its [English game-name data](https://assets.kiln.nexus/v1/names/1287369/en-us.json). Kiln's website source is © 2026 James Kueller, MIT. That license does not relicense the game data; Enshrouded labels remain © Keen Games GmbH. The lookup runs offline in the browser and does not contact Kiln during inventory import. New game items may need a newer source build.
+Native item IDs are unsigned 32-bit game IDs stored as decimal strings, derived by the game from item GUIDs rather than translated names. Recipe IDs identify recipes, not their output items, and cannot substitute for item IDs. Group requirements use `group:` IDs, and Flame and Altar progression use `progress:` IDs because neither represents an inventory item. Wiki entries without a verified catalog match use explicit `wiki:` placeholders and need manual inventory matching until reconciled.
 
-The same generator writes `recipeOutputs`, with 2,528 decimal engine recipe IDs mapped to English output names. It skips recipes without a single named output and uses the planner's spelling when names match case-insensitively. Both lookups are bundled with the game data. Regenerate them with `bun run import:enshrouded-names`.
+The item catalog comes from Enshrouded build `1287369`, provided through [Kiln](https://kiln.nexus). The generator joins the [pinned item catalog](https://github.com/frostdev-ops/frostdev.io/blob/0baad56e7a150d0adb8ce415fe1bfe9dafe8f7ea/public/projects/kiln/datapack-index.json) with its [English game-name data](https://assets.kiln.nexus/v1/names/1287369/en-us.json). Curated wiki title and variant mappings live in `scripts/enshrouded-item-mapping.ts`. Unresolved entries are reported during import rather than assigned an arbitrary ID. These IDs are independent of translations, but the game can still remove or replace an item in an update.
+
+Kiln's website source is © 2026 James Kueller, MIT. That license does not relicense the game data; Enshrouded labels remain © Keen Games GmbH. The catalog runs offline in the browser and does not contact Kiln during inventory import. New game items may need a newer source build.
+
+The same generator writes `recipeOutputs`, mapping decimal engine recipe IDs to native output item IDs for live workstation status. It skips recipes without a single output. Regenerate the bundled catalog and recipe lookup with `bun run import:enshrouded-names`.

@@ -4,8 +4,8 @@ import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import { SavedPlan } from './SavedPlans.ts'
 import { GameSettings } from './Settings.ts'
 
-/** Bumped when the encoded shape changes, so old links can still be read. */
-const VERSION = '1'
+/** Version 2 uses stable item IDs; name-based version 1 links are not supported. */
+const VERSION = '2'
 
 /** A string behind the version prefix: decoding fails for any other version. */
 const Versioned = Schema.String.pipe(

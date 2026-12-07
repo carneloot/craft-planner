@@ -21,6 +21,11 @@ export const game: GameData = {
 	},
 	importedAt: '2026-12-01',
 	recipeOutputs: { '12345': 'Bars', '98765': 'Barstool' },
+	items: Object.fromEntries(
+		['Bars', 'Ore', 'Coal', 'Helmet', 'Barstool', 'Wood', 'A Bar'].map(
+			(name) => [name, { name }]
+		)
+	),
 	recipes: [
 		{
 			id: 'bars',
@@ -69,9 +74,9 @@ export const helmetPlan: SavedPlan = {
 	targets: [{ item: 'Helmet', qty: 2 }],
 }
 
-export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/') =>
+export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/', data = game) =>
 	Layer.mergeAll(
-		GetGame.toLayer(() => Effect.succeed(game)),
+		GetGame.toLayer(() => Effect.succeed(data)),
 		ReadInventory.toLayer(({ file, gameId, request }) =>
 			readInventoryFile(file, gameId).pipe(
 				Effect.match({
@@ -104,7 +109,7 @@ export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/') =>
 				Effect.sync(() => {
 					localStorage.clear()
 					localStorage.setItem(
-						`craft-planner:${game.id}`,
+						`craft-planner:2:${game.id}`,
 						JSON.stringify(saved)
 					)
 					localStorage.setItem(

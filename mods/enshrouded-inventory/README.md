@@ -33,9 +33,9 @@ The exporter does not move items, change components, request a save, or write ga
    <Enshrouded>\emf\mods\planner_inventory\export\inventory-YYYYMMDDTHHMMSSZ.json
    ```
 
-8. Review the import and manually map names the catalog does not recognize.
+8. Review the import and manually map item IDs the catalog does not recognize.
 
-The exporter prefers the game's localized item name, then the debug name, then `Item <numeric ID>`. The planner matches English names and translates known debug names with a bundled English lookup. Other localized names, unknown debug names, and items absent from the recipe catalog may need manual mapping.
+The exporter prefers the game's localized item name, then the debug name, then `Item <numeric ID>`. The planner matches native numeric IDs, independently of these labels, and displays names from its bundled catalog. Unknown IDs and items absent from the recipe catalog may need manual mapping.
 
 Each export creates a timestamped file such as `inventory-20261207T034215Z.json`. The timestamp is UTC and matches `exportedAt` inside the file. If that name already exists, the exporter adds `-2`, `-3`, and so on, including after restarting the game. Older exports remain in the folder; choose the exact file named in the success message. The command accepts no output path and no player selector. Nothing uploads automatically.
 
@@ -121,7 +121,7 @@ Version 0.4.2 exports world flame strength in `diagnostics.serverProgress`. Live
 
 Missing, zero, or conflicting readings preserve the last known Flame progress. Flame strength and an altar's build-area upgrade are different progressions, so `Altar Level N` entries remain manual. Manual snapshot imports leave both progressions unchanged.
 
-## Troubleshoot missing chests or unmatched names
+## Troubleshoot missing chests or unmatched items
 
 Version 0.1.1 adds a `diagnostics` object to the same export file. It records entity scan counts and the first failed check for nearby inventory owners. Rejected candidates include their entity ID, distance, and placed-item name when available, but none of their inventory contents. The planner ignores storage-scan diagnostics. Attach the JSON when reporting missing chests so the scan can be investigated without guessing which filter rejected them.
 
@@ -129,7 +129,7 @@ Version 0.1.2 addressed a confirmed rejection of 25 placed chests in an EMF 0.6.
 
 Version 0.1.3 replaces that six-name list with the internal storage family `Prop_Storage_<capacity>_T<tier>_<variant>`. Size, tier, magic, and cosmetic upgrades that keep this convention need no new entries. All existing exclusions still apply. This is a naming heuristic, not a guarantee for future or modded items with different names. See API.md for the exact rule and evidence.
 
-If `language` is `unknown` and item names look like `Material_T1_Metal_Scraps`, EMF supplied internal debug names instead of game display names. The planner's bundled lookup translates known names, such as this one to `Metal Scraps`. You can reuse the existing JSON without reinstalling the mod. Items missing from either the lookup or the recipe catalog remain unmapped. Changing the game to English alone does not guarantee that EMF's name lookup works.
+If `language` is `unknown` and item names look like `Material_T1_Metal_Scraps`, EMF supplied internal debug names instead of game display names. The planner uses the numeric item ID to match the item and look up its display name, such as `Metal Scraps`. You can reuse the existing JSON without reinstalling the mod. IDs absent from the planner's recipes remain unmapped. Changing the game to English is not necessary for ID matching.
 
 ## Check the first export in game
 

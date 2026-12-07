@@ -361,8 +361,8 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 						Ore: 31,
 						Wood: 8,
 						Coal: 0,
-						'Flame Level 3': 1,
-						'Altar Level 2': 1,
+						'progress:flame:3': 1,
+						'progress:altar:2': 1,
 					},
 				})
 				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
@@ -393,7 +393,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 				yield* p.click(confirm)
 				expect(registry.get(SavedPlans.family(game.id))).toEqual({
 					...before,
-					inventory: { 'Flame Level 3': 1, 'Altar Level 2': 1 },
+					inventory: { 'progress:flame:3': 1, 'progress:altar:2': 1 },
 				})
 				yield* p
 					.expect(HtmlLocator.role('heading', { name: /^Inventory$/ }))
@@ -442,7 +442,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 									id: 'player',
 									name: 'Backpack',
 									kind: 'backpack',
-									items: [{ id: 'ore', name: 'Ore', qty: 17 }],
+									items: [{ id: 'Ore', name: 'Minerai', qty: 17 }],
 								},
 							],
 						}),

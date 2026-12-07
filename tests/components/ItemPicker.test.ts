@@ -4,7 +4,54 @@ import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { ItemPicker } from '../../src/components/ItemPicker.ts'
-import { game, uiLayer } from '../fixtures.ts'
+import { emptyPlan, game, uiLayer } from '../fixtures.ts'
+
+const nativeGame = {
+	...game,
+	items: {
+		'123': { name: 'Helmet' },
+		'456': { name: 'Helmet' },
+		'789': { name: 'Boots' },
+	},
+	recipes: ['123', '456', '789'].map((item) => ({
+		id: `recipe-${item}`,
+		output: { item, qty: 1 },
+		inputs: [],
+		stations: [],
+	})),
+}
+
+layer(uiLayer(emptyPlan, '/', nativeGame), { buildPerTest: true })(
+	'ItemPicker native IDs',
+	(it) => {
+		it.effect(
+			'keeps same-name items distinct and retains chip labels across searches',
+			() =>
+				Effect.gen(function* () {
+					const p = yield* HtmlPlay.make(ItemPicker, {
+						gameId: game.id,
+						scope: 'craftable',
+						label: 'Craft item',
+					})
+					const search = HtmlLocator.role('combobox', { name: 'Craft item' })
+					yield* p.type(search, 'helmet')
+					expect(
+						p.root.all(HtmlLocator.role('option')).map(Locator.textOf)
+					).toEqual(['Helmet', 'Helmet'])
+					yield* p.keydown(search, 'Enter')
+					yield* p.type(search, 'boots')
+					yield* p
+						.expect(HtmlLocator.role('button', { name: 'Remove Helmet' }))
+						.toExist()
+					yield* p.keydown(search, 'Enter')
+					yield* p.click(HtmlLocator.role('button', { name: 'Add' }))
+					expect(p.root.emitted).toEqual([
+						{ _tag: 'Added', items: ['123', '789'], qty: 1 },
+					])
+				})
+		)
+	}
+)
 
 layer(uiLayer(), { buildPerTest: true })('ItemPicker', (it) => {
 	it.effect(

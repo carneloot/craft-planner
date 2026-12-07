@@ -9,33 +9,33 @@ const decode = Schema.decodeUnknownOption(PlanCode)
 
 const plan: SavedPlan = {
 	targets: [
-		{ item: 'Flame Level 6', qty: 1 },
-		{ item: 'Copper Bars', qty: 25 },
+		{ item: 'progress:flame:6', qty: 1 },
+		{ item: '170689373', qty: 25 },
 	],
-	recipeChoice: { Linen: 'linen-hand-spindle' },
-	gather: ['Charcoal'],
-	inventory: { Coal: 15, Salt: 0 },
+	recipeChoice: { '4294967295': 'linen-hand-spindle' },
+	gather: ['group:any-wood'],
+	inventory: { '123': 15, '456': 0 },
 }
 
 describe('PlanCode', () => {
 	it('round-trips a plan and arranged nodes, dropping owned counts of 0', () => {
 		const arranged = {
 			...plan,
-			nodePositions: { 'Copper Bars': { x: -120.5, y: 84 } },
+			nodePositions: { '170689373': { x: -120.5, y: 84 } },
 		}
 		const code = encode(arranged)
-		expect(code).toMatch(/^1[A-Za-z0-9_-]+$/)
+		expect(code).toMatch(/^2[A-Za-z0-9_-]+$/)
 		expect(Option.getOrThrow(decode(code))).toEqual({
 			...arranged,
-			inventory: { Coal: 15 },
+			inventory: { '123': 15 },
 		})
 	})
 
-	it('keeps non-ASCII item names intact', () => {
+	it('keeps opaque non-ASCII item IDs intact for other games', () => {
 		const accented = { ...plan, targets: [{ item: 'Café Chest ✦', qty: 2 }] }
 		expect(Option.getOrThrow(decode(encode(accented)))).toEqual({
 			...accented,
-			inventory: { Coal: 15 },
+			inventory: { '123': 15 },
 		})
 	})
 
@@ -43,26 +43,26 @@ describe('PlanCode', () => {
 		const shared = { ...plan, settings: { productionSpeed: 200 } }
 		expect(Option.getOrThrow(decode(encode(shared)))).toEqual({
 			...shared,
-			inventory: { Coal: 15 },
+			inventory: { '123': 15 },
 		})
 	})
 
-	it('preserves completion quantities in links and accepts older plans', () => {
-		const completed = { ...plan, inventory: { Coal: 15, 'Copper Bars': 25 } }
+	it('preserves completion quantities and rejects name-based version 1 links', () => {
+		const completed = { ...plan, inventory: { '123': 15, '170689373': 25 } }
 		expect(Option.getOrThrow(decode(encode(completed)))).toEqual({
 			...completed,
 		})
 		const bytes = deflateSync(strToU8(JSON.stringify(plan)))
 		const oldCode =
 			'1' + Schema.encodeSync(Schema.Uint8ArrayFromBase64Url)(bytes)
-		expect(Option.getOrThrow(decode(oldCode))).toEqual(plan)
+		expect(Option.isNone(decode(oldCode))).toBe(true)
 	})
 
 	it('rejects links it cannot read', () => {
 		const code = encode(plan)
-		expect(Option.isNone(decode('2' + code.slice(1)))).toBe(true)
+		expect(Option.isNone(decode('3' + code.slice(1)))).toBe(true)
 		expect(Option.isNone(decode(code.slice(0, -6)))).toBe(true)
-		expect(Option.isNone(decode('1!!!'))).toBe(true)
+		expect(Option.isNone(decode('2!!!'))).toBe(true)
 		expect(Option.isNone(decode(''))).toBe(true)
 	})
 
@@ -70,7 +70,7 @@ describe('PlanCode', () => {
 		const bytes = deflateSync(
 			strToU8(JSON.stringify({ ...plan, targets: 'nope' }))
 		)
-		const code = '1' + Schema.encodeSync(Schema.Uint8ArrayFromBase64Url)(bytes)
+		const code = '2' + Schema.encodeSync(Schema.Uint8ArrayFromBase64Url)(bytes)
 		expect(Option.isNone(decode(code))).toBe(true)
 	})
 })
