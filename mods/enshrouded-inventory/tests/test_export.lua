@@ -87,6 +87,7 @@ local function fixture()
   end
   chest(20, {13, 24, 30}) -- exactly 5m away, counts vertical distance
   chest(21, {10, 20, 30})
+  c.templates[21].InventoryCraftingStock = {canReceiveAreaDeposit = false}
   c.components[21].Inventory = inventory({})
   c.components[1021].Inventory = inventory({})
   chest(22, {10, 25.01, 30}) -- just outside, despite identical horizontal coordinates
@@ -209,7 +210,7 @@ end
 
 local c = fixture()
 local json, message = run(c)
-assert(json and message:match("2 loaded placed storage chests"), message)
+assert(json and message:match("2 loaded placed storage containers"), message)
 assert(message:find(emf.dir, 1, true), "reply must show the exact output path")
 assert(last_path == emf.dir .. "\\export\\inventory-20261231T235959Z.json")
 assert(json:find('"exportedAt":"' .. timestamp .. '"', 1, true), "filename and payload timestamps must agree")
@@ -261,7 +262,7 @@ for i, name in ipairs({"Prop_StorageRack_40_T3_Box", "Prop_Collection_Mannequin_
   c.item_names[950 + i] = name
 end
 json, message = run(c)
-assert(json and message:match("9 loaded placed storage chests"), message)
+assert(json and message:match("9 loaded placed storage containers"), message)
 original_print((json:gsub("\n$", "")))
 
 local failures = 0
@@ -433,3 +434,42 @@ for _, interval in ipairs({0, 61, 1.5, "5", 0/0, math.huge}) do
 end
 current.live_interval = 2; step(0, true)
 io.stderr:write(string.format("Lua live checks passed: %d heartbeats; default disabled, throttling, unchanged counts, world/reload boundaries, shutdown, clock rollback, failures and recovery\n", live_count))
+
+-- Workstations need BOTH production components and a placed item. Next recipe alone
+-- must never count as an active craft; stored input/output links must be deduplicated.
+timestamp = "2026-12-31T23:59:59Z"
+c = fixture()
+for state = 0, 5 do
+  local id = 500 + state
+  c.entities[#c.entities + 1] = id
+  c.positions[id] = {10, 20, 30}
+  c.components[id] = {UsedItem = {itemId = 800}, Crafting = {},
+    FactoryStation = {state = state, runningRecipe = 12345, nextRecipe = 99999},
+    InventorySetup = setup({id, id + 1000, id + 1000}), Inventory = inventory({{101, state + 1}})}
+  c.components[id + 1000] = {Inventory = inventory({{202, state + 11}})}
+  c.allowed[id], c.allowed[id + 1000] = true, true
+end
+-- Safety exclusions still beat FactoryStation, even with an initialized inventory.
+for _, id in ipairs({31, 32, 33, 34, 35, 40, 41, 42, 43, 45}) do
+  c.components[id].Crafting = {}
+  c.components[id].FactoryStation = {state = 4, runningRecipe = 777}
+end
+c.components[44].FactoryStation = {state = 4, runningRecipe = 777} -- no Crafting
+json, message = run(c)
+assert(json, message)
+original_print((json:gsub("\n$", "")))
+c.components[504].FactoryStation.state = 99
+json, message = run(c)
+assert(not json and opens == 0 and message:find("Unknown workstation state", 1, true), message)
+io.stderr:write("Lua workstation checks passed: six states, input/output storage, duplicate links, safety exclusions, unknown-state refusal\n")
+
+-- World progress must be readable independently of host/storage filtering. Raw
+-- zero is meaningful diagnostic data, not a missing level or a displayed level.
+c = fixture()
+c.components[7].NetworkServerProgress = {level = 0, currentAltarCount = 3, currentHighestAltarLevel = 2}
+c.components[22].NetworkServerProgress = {level = 7, currentAltarCount = 4, currentHighestAltarLevel = 1}
+c.components[46].NetworkServerProgress = {level = 5, currentAltarCount = 2, currentHighestAltarLevel = 3}
+json, message = run(c)
+assert(json, message)
+original_print((json:gsub("\n$", "")))
+io.stderr:write("Lua world-progress diagnostic checks passed: host, outside radius, missing position, raw zero\n")

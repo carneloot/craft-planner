@@ -1,8 +1,8 @@
 {
 	"id": "planner_inventory",
 	"name": "Craft Planner inventory export",
-	"version": "0.3.1",
-	"description": "Experimental, read-only snapshots and optional live export of the host's bag and loaded nearby placed storage chests.",
+	"version": "0.4.2",
+	"description": "Read-only snapshots and live export of the host's bag, nearby placed chests, workstation storage, and production states.",
 	"emf": 29,
 	"main": "main.lua",
 	"depends": { "lua": ">=1.21" },
@@ -39,7 +39,7 @@
 			"max": 100,
 			"step": 1,
 			"default": 25,
-			"label": "Export chest radius (metres)",
+			"label": "Export storage radius (metres)",
 			"live": true
 		}
 	]

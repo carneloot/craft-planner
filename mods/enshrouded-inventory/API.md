@@ -34,6 +34,55 @@ The IDs and names above are illustrative. `exportedAt` is an ISO 8601 UTC timest
 
 Exporter 0.1.1 also writes an optional `diagnostics` object. It contains the exporter version, unique non-host entity counts (`scanned`, `no_position`, `outside_radius`, `nearby`, `accepted`), rejection counts keyed by first failed check, and `candidates` keyed by rejected nearby inventory-owner entity ID. Candidate values contain `reason`, `distance`, and `placedItem`, not inventory contents. Empty maps encode as `{}`. These fields are diagnostic metadata, not additional containers or item quantities; the planner's version-1 decoder ignores them.
 
+## Workstation containers in 0.4.0
+
+Version 1 also accepts `kind: "workstation"` with a required `workstation` object. Backpack and chest containers have no `workstation` field. Older snapshots without workstation containers remain valid. Both the browser and companion validate the new fields.
+
+```json
+{
+	"id": "workstation:30",
+	"name": "Charcoal Kiln #30 (4.0 m)",
+	"kind": "workstation",
+	"items": [{ "id": "202", "name": "Charcoal", "qty": 13 }],
+	"workstation": { "state": "running", "recipeId": "12345" }
+}
+```
+
+The IDs and quantities above are illustrative. `state` is one of `idle`, `missing-materials`, `paused`, `stopped`, `running`, or `output-full`, mapped from engine states 0 through 5. `recipeId` is optional and contains the stringified `runningRecipe` only for running or paused production with a nonzero recipe. A configured `nextRecipe` is never evidence of an active batch. Unknown engine states abort the snapshot before a file opens.
+
+Workstations require initialized `InventorySetup`, `Crafting`, `FactoryStation`, and a nonzero placed `UsedItem.itemId`. The player, NPC, animal, and temporary-loot exclusions still apply. The workstation branch runs before the chest-only positive marker check, so a station needs no `UpgradeStorage` or chest item-family name. Non-automated crafting stations remain excluded.
+
+Storage traversal reads the owner's `Inventory`, when present, and each linked inventory, deduplicated within the container. Only actual stored stacks enter `items`. No predicted outputs, production queue quantities, or consumed ingredients are added. A selected station disappearing uses the same last-good-count protection as a missing chest. Workstation status remains transient browser state and is not persisted in saved plans.
+
+Evidence from the pinned upstream revision:
+
+- [`components.hpp`, FactoryStation](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/sdk/include/emf/generated/components.hpp#L10800-L10843) defines the six numeric states, `runningRecipe`, `nextRecipe`, `recipeStart`, and `recipePauseDuration`.
+- [`inventory_crafting.md`, recipe and station pipeline](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/engine_parts/inventory_crafting.md#L150-L212) distinguishes the recipe registry, automated production, and instantaneous crafting events.
+- [`ecs_programs.md`, factory programs](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/ecs_programs.md#L277-L279) records the production programs' access to `Crafting`, `FactoryStation`, `Inventory`, and `InventorySetup`.
+- [`lua.md`, public bindings](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/modding/lua.md) and `src/lua_host/bindings.cpp` provide no recipe-registry lookup or elapsed simulation clock. `recipeStart` is not a Unix timestamp and must not be subtracted from `os.time()`.
+
+The engine recipe ID is not the planner's wiki recipe ID. The browser's optional `GameData.recipeOutputs` lookup maps decimal engine IDs to English output names from a pinned Kiln catalog for game build `1287369`. `bun run import:enshrouded-names` generates this lookup alongside `itemNames`. Recipes without a single named output are omitted. Output names use the planner's spelling when an exact case-insensitive match exists. Unknown IDs do not produce a name or a plan match.
+
+Only selected running or paused batches with a known output can match a plan item. The match identifies the output item, not the exact wiki recipe, ingredient choice, or workstation variant. Matching never adds unfinished output to inventory or changes demand. A paused connection marks activity as last known, and disconnecting clears it. No countdown is provided.
+
+Live game validation of station traversal is still required. Mock fixtures establish serialization, state mapping, exclusions, and quantity arithmetic, not coverage of every in-game station.
+
+## Crafting access in 0.4.1
+
+Each exported container includes `craftingAccessible`, a boolean. The host backpack is `true`. A chest is `true` only when `world:template("InventoryCraftingStock", id)` exists. Normal chests and workstation storage are `false`. The marker describes the container's crafting-stock capability, not whether a particular station can consume from it. Base boundaries and recipe-specific storage rules are not checked.
+
+The pinned upstream [`InventoryCraftingStock` definition](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/sdk/include/emf/generated/components.hpp#L12884-L12893) and [inventory reference](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/engine_parts/inventory_crafting.md#L70) identify base crafting stock. Its `canReceiveAreaDeposit` field and the dynamic deposit override govern deposits, not crafting access. The exporter does not use those flags to classify stock or infer access from localized chest names.
+
+The field is optional for older exports. The browser treats an older chest without the marker as requiring collection, rather than assuming automatic access. Upgrade the mod for magic-chest classification. Both consumers reject a non-boolean marker.
+
+Live sync retains total ownership and, separately, accessible counts and storage sources for selected, matched items. Graph and Steps cards show **Collect from storage** when total stock covers the item's demand or all planned recipe batches, but accessible stock does not. Details identify quantities to collect and the containers holding them. An actual item shortage does not claim collection alone is sufficient. Moving stock into the backpack or a crafting-stock chest clears the warning without changing total ownership. Paused sync labels warnings as last known, and disconnecting clears this transient access information. Manual inventory counts do not infer container access.
+
+## World flame diagnostics in 0.4.2
+
+`diagnostics.serverProgress` records each readable `NetworkServerProgress`, keyed by entity ID. Each entry contains the raw `level`, `currentAltarCount`, and `currentHighestAltarLevel` numbers. The scan includes the host and entities outside the storage radius or without a position. When no component is found, the map is `{}`. Missing readings do not imply flame strength zero.
+
+The pinned upstream [component definition](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/sdk/include/emf/generated/components.hpp#L15868-L15888) exposes these fields. Its [world progression notes](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/engine_parts/world_building_daytime.md#L208) distinguish world flame strength from local altar upgrades. The component's location and its `level` mapping to displayed flame strength still need a live-game sample. These are diagnostic readings only. Neither the browser nor the companion converts them to `Flame Level N` or `Altar Level N` inventory entries.
+
 ## Live snapshots in 0.3.0
 
 The `live_export` boolean setting defaults to false and enables either live transport. The `live_transport` select setting has string values `folder` and `api`, with `folder` as the default. Folder mode writes only `export/inventory-live.json` heartbeats. API mode writes only `export/inventory-api.json` heartbeats. Both use the same version-1 snapshot contract and add this object:
