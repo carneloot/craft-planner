@@ -195,6 +195,32 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 			})
 	)
 
+	it.effect('shows a sidebar item in the graph or in steps', () =>
+		Effect.gen(function* () {
+			const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+			const focused = Locator.attr('aria-current', 'true')
+			yield* p.click(HtmlLocator.role('button', { name: 'Show Ore in graph' }))
+			yield* p.expect(HtmlLocator.role('dialog', { name: 'Ore' })).toExist()
+
+			// A gathered item points at the steps that use it.
+			yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+			yield* p.click(HtmlLocator.role('button', { name: 'Show Ore in steps' }))
+			yield* p.expect(focused).toHaveText(/Craft 2× Bars/)
+			yield* p.click(
+				HtmlLocator.role('button', { name: 'Show Helmet in steps' })
+			)
+			yield* p.expect(focused).toHaveText(/Craft 2× Helmet/)
+
+			// From Uses, it opens the graph.
+			yield* p.click(HtmlLocator.role('tab', { name: 'Uses' }))
+			yield* p.click(HtmlLocator.role('button', { name: 'Show Ore in graph' }))
+			yield* p
+				.expect(HtmlLocator.role('tab', { name: 'Graph' }))
+				.toHaveAttribute('aria-selected', 'true')
+			yield* p.expect(HtmlLocator.role('dialog', { name: 'Ore' })).toExist()
+		})
+	)
+
 	it.effect(
 		'shows the rounded total on graph and steps and updates it with the plan',
 		() =>

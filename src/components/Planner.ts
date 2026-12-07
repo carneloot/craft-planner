@@ -12,11 +12,12 @@ import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { Button as FluidButton } from '../fluid/components/button'
+import { Icon } from '../fluid/components/icons'
 import { Select } from '../fluid/components/select'
 import { Tabs } from '../fluid/components/tabs'
 import { AppRoute } from '../routes.ts'
 import { ItemPicker } from './ItemPicker.ts'
-import { PlanGraph } from './PlanGraph.ts'
+import { Focus, PlanGraph } from './PlanGraph.ts'
 import { indexFor, kindsFor, planFor } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
 import {
@@ -55,6 +56,21 @@ const CopyLink = Command.make(
 		)
 )
 
+/** Scrolls the first highlighted step into view once it is drawn. */
+const ScrollToFocus = Command.make('ScrollToFocus', {}, () =>
+	Effect.promise(
+		() =>
+			new Promise<void>((resolve) =>
+				requestAnimationFrame(() => {
+					document
+						.querySelector('ol [aria-current="true"]')
+						?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+					resolve()
+				})
+			)
+	)
+)
+
 /** Waits before the Copy link button goes back to its label. */
 const SettleCopy = Command.make('SettleCopy', {}, () =>
 	Effect.sleep(Duration.seconds(2))
@@ -85,6 +101,7 @@ const PlannerMessage = UiSchema.TaggedEnum({
 		change: Schema.Record(Schema.String, Schema.Number),
 	},
 	ClickedUndo: {},
+	ClickedShow: { item: Schema.String },
 })
 
 /** A recorded craft, kept so Undo can reverse exactly what it changed. */
@@ -117,6 +134,7 @@ type SavedPlanMessage = Exclude<
 			| 'ClosedStep'
 			| 'RecordedCraft'
 			| 'ClickedUndo'
+			| 'ClickedShow'
 	}
 >
 
@@ -190,6 +208,8 @@ export const Planner = Html.component({
 		/** The item whose uses the Uses tab shows. */
 		usesItem: Schema.NullOr(Schema.String),
 		copy: CopyState,
+		/** The sidebar item to show in Graph or Steps. */
+		focus: Schema.NullOr(Focus),
 		open: Schema.NullOr(OpenStep),
 		/** Recorded crafts, oldest first. Undo reverses the newest. */
 		recorded: Schema.Array(RecordedCraft),
@@ -207,6 +227,7 @@ export const Planner = Html.component({
 		tab: 'graph' as const,
 		usesItem: null,
 		copy: 'idle' as const,
+		focus: null,
 		open: null,
 		recorded: [],
 	}),
@@ -234,7 +255,17 @@ export const Planner = Html.component({
 			case 'SettledCopy':
 				return $.evolve({ copy: 'idle' })
 			case 'ClickedTab':
-				return $.evolve({ tab: message.tab })
+				return $.evolve({ tab: message.tab, focus: null })
+			case 'ClickedShow': {
+				const tab = $.model.tab === 'uses' ? 'graph' : $.model.tab
+				const next = $.evolve({
+					tab,
+					focus: { item: message.item, seq: ($.model.focus?.seq ?? 0) + 1 },
+				})
+				return tab === 'steps'
+					? next.run(ScrollToFocus.make().pipe(Command.asNoop))
+					: next
+			}
 			case 'ClickedRecord':
 			case 'ClickedMore': {
 				const panel = message._tag === 'ClickedRecord' ? 'record' : 'more'
@@ -303,6 +334,16 @@ export const Planner = Html.component({
 				const index = indexFor(game)
 				const plan = planFor(index, saved)
 				const kindOf = kindsFor(index, plan, saved.targets)
+				const where = model.tab === 'steps' ? 'steps' : 'graph'
+				const ShowButton = (item: string) =>
+					plan.nodes.some((node) => node.item === item) &&
+					FluidButton(h, {
+						children: Icon('search'),
+						label: `Show ${item} in ${where}`,
+						variant: 'ghost',
+						size: 'icon-compact',
+						onPress: PlannerMessage.ClickedShow({ item }),
+					})
 				const needed = (item: string) =>
 					plan.nodes.find((node) => node.item === item)?.needed ?? 0
 				const done = (item: string) =>
@@ -359,6 +400,7 @@ export const Planner = Html.component({
 														h.span
 															.class('min-w-0 flex-1 truncate text-sm')
 															.children(target.item),
+														ShowButton(target.item),
 														QtyInput(h, {
 															label: `${target.item} quantity`,
 															value: target.qty,
@@ -422,6 +464,7 @@ export const Planner = Html.component({
 															kindClass(kindOf(stack.item))
 														)
 														.children(stack.item),
+													ShowButton(stack.item),
 													index.has(stack.item) &&
 														saved.gather.includes(stack.item) &&
 														Button(
@@ -536,6 +579,7 @@ export const Planner = Html.component({
 											props: {
 												gameId: h.props.gameId,
 												targets: saved.targets.map((target) => target.item),
+												...(model.focus ? { focus: model.focus } : {}),
 											},
 											onEmit: {
 												RequestedRecord: ({ item, qty, change }) =>
@@ -557,6 +601,7 @@ export const Planner = Html.component({
 											h.props.gameId,
 											steps.toReversed(),
 											kindOf,
+											model.focus?.item ?? null,
 											index,
 											saved,
 											h.reads.settings.productionSpeed,
@@ -575,6 +620,7 @@ function StepItems<M extends PlannerMessage>(
 	gameId: string,
 	steps: ReadonlyArray<PlanNode>,
 	kindOf: (item: string) => ItemKind,
+	focus: string | null,
 	index: RecipeIndex,
 	saved: SavedPlan,
 	speed: number,
@@ -593,9 +639,16 @@ function StepItems<M extends PlannerMessage>(
 				// An ingredient its consumers no longer need is finished too.
 				const done = isDone(owned, step.needed) || step.needed === 0
 				const panel = open?.item === step.item ? open.panel : null
+				// A gathered item shows the steps that use it.
+				const focused =
+					focus !== null &&
+					(step.item === focus ||
+						recipe.inputs.some((input) => input.item === focus))
 				return h.li
 					.key(step.item)
+					.attr('aria-current', focused ? 'true' : 'false')
 					.class(
+						focused && 'ring-2 ring-ember',
 						'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-surface-3 px-4 py-3',
 						done && 'plan-item-done'
 					)

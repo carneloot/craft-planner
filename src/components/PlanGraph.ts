@@ -128,6 +128,9 @@ const Box = Schema.Struct({
 })
 type Box = typeof Box.Type
 
+/** A request to show an item; `seq` grows with each request. */
+export const Focus = Schema.Struct({ item: Schema.String, seq: Schema.Number })
+
 const Point = Schema.Struct({ x: Schema.Number, y: Schema.Number })
 
 const Camera = Schema.Struct({
@@ -149,6 +152,27 @@ function fitCamera(box: Box, laid: Laid): Camera {
 		scale,
 		x: (box.width - laid.width * scale) / 2,
 		y: (box.height - laid.height * scale) / 2,
+	}
+}
+
+/**
+ * Puts an item's node in the middle of the space left of its panel, zoomed
+ * in to at least 100%.
+ */
+function centreOn(
+	box: Box,
+	laid: Laid,
+	item: string,
+	camera: Camera
+): Camera | undefined {
+	const found = laid.nodes.find(({ node }) => node.item === item)
+	if (!found) return undefined
+	const scale = clampScale(Math.max(camera.scale, 1))
+	const panel = box.width >= 640 ? 300 : 0
+	return {
+		scale,
+		x: (box.width - panel) / 2 - (found.x + WIDTH / 2) * scale,
+		y: box.height / 2 - (found.y + HEIGHT / 2) * scale,
 	}
 }
 
@@ -197,6 +221,7 @@ const PlanGraphMessage = UiSchema.TaggedEnum({
 	ClickedZoomOut: {},
 	ClickedFit: {},
 	ClickedClosePanel: {},
+	FocusedItem: { item: Schema.String },
 	RecordedCraft: {
 		item: Schema.String,
 		qty: Schema.Number,
@@ -242,6 +267,8 @@ export const PlanGraph = Html.component({
 	props: Schema.Struct({
 		gameId: Schema.String,
 		targets: Schema.Array(Schema.String),
+		/** An item to select and centre; a new `seq` asks again. */
+		focus: Schema.optional(Focus),
 	}),
 	model: Schema.Struct({
 		camera: Camera,
@@ -256,6 +283,8 @@ export const PlanGraph = Html.component({
 		pressedNode: Schema.NullOr(Schema.String),
 		hovered: Schema.NullOr(Schema.String),
 		selected: Schema.NullOr(Schema.String),
+		/** A node to centre once the box is measured. */
+		pending: Schema.NullOr(Schema.String),
 	}),
 	message: PlanGraphMessage,
 	events: PlanGraphEvents,
@@ -267,7 +296,7 @@ export const PlanGraph = Html.component({
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
 	},
 }).make({
-	init: () => ({
+	init: ($) => ({
 		camera: { x: 0, y: 0, scale: 1 },
 		fitted: true,
 		box: null,
@@ -275,8 +304,13 @@ export const PlanGraph = Html.component({
 		moved: 0,
 		pressedNode: null,
 		hovered: null,
-		selected: null,
+		selected: $.props.focus?.item ?? null,
+		pending: $.props.focus?.item ?? null,
 	}),
+	onPropsChange: (props, previous) =>
+		props.focus && props.focus.seq !== previous.focus?.seq
+			? PlanGraphMessage.FocusedItem({ item: props.focus.item })
+			: undefined,
 	update: ($, message) => {
 		const { camera, box } = $.model
 		const laid = () => layoutOf($.queries.game, $.reads.saved)
@@ -290,11 +324,25 @@ export const PlanGraph = Html.component({
 		return PlanGraphMessage.match(message, {
 			Resized: ({ box }) => {
 				const current = laid()
-				return $.evolve({
-					box,
-					camera: (camera) =>
-						$.model.fitted && current ? fitCamera(box, current) : camera,
-				})
+				const centred =
+					$.model.pending && current
+						? centreOn(box, current, $.model.pending, camera)
+						: undefined
+				return centred
+					? $.evolve({ box, camera: centred, fitted: false, pending: null })
+					: $.evolve({
+							box,
+							camera: (camera) =>
+								$.model.fitted && current ? fitCamera(box, current) : camera,
+						})
+			},
+			FocusedItem: ({ item }) => {
+				const current = laid()
+				const centred =
+					box && current ? centreOn(box, current, item, camera) : undefined
+				return centred
+					? $.evolve({ selected: item, camera: centred, fitted: false })
+					: $.evolve({ selected: item, pending: item })
 			},
 			Wheeled: ({ x, y, deltaY, pinch }) =>
 				box
