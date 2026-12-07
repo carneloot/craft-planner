@@ -41,7 +41,7 @@ export const browserStorage = Atom.runtime(
 export const localPlans = Atom.family((gameId: string) =>
 	Atom.kvs({
 		runtime: browserStorage,
-		key: `craft-planner:${gameId}`,
+		key: `craft-planner:2:${gameId}`,
 		schema: SavedPlan,
 		defaultValue: () => emptyPlan,
 	}).pipe(Atom.keepAlive)

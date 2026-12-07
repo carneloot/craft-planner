@@ -7,6 +7,7 @@ import {
 	workstationLabels,
 	workstationOutput,
 } from '#domain/inventory'
+import { itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { InventoryLiveSelection, readLiveInventory } from '#state/inventoryLive'
 import { Rooms, roomState, SetRoomLiveSync } from '#state/Rooms'
@@ -203,7 +204,12 @@ const InventoryContent = Html.component({
 			case 'PickedItem':
 				if ($.model.live) return $.model
 				return $.evolve({
-					search: message.item,
+					search: itemName(
+						AsyncResult.isSuccess($.queries.game)
+							? $.queries.game.value
+							: undefined,
+						message.item
+					),
 					onlyPlan: false,
 					page: 0,
 				}).run(
@@ -494,6 +500,10 @@ const InventoryContent = Html.component({
 		const running = stations.filter(
 			(station) => station.state === 'running'
 		).length
+		const game = AsyncResult.isSuccess(h.queries.game)
+			? h.queries.game.value
+			: undefined
+		const nameOf = (item: string) => itemName(game, item)
 		const liveStatus =
 			sync.error ||
 			(sync.updatedAt
@@ -526,12 +536,12 @@ const InventoryContent = Html.component({
 			.filter(
 				(item) =>
 					(!model.onlyPlan || planItems.has(item)) &&
-					item.toLowerCase().includes(model.search.trim().toLowerCase())
+					nameOf(item).toLowerCase().includes(model.search.trim().toLowerCase())
 			)
 			.sort(
 				(a, b) =>
 					Number(planItems.has(b)) - Number(planItems.has(a)) ||
-					a.localeCompare(b)
+					nameOf(a).localeCompare(nameOf(b))
 			)
 		const page = Math.min(
 			model.page,
@@ -675,7 +685,7 @@ const InventoryContent = Html.component({
 																			h.span
 																				.class('text-muted-foreground')
 																				.children(
-																					`${workstationLabels[station.state]}${station.output ? ` ${station.output} · ${station.inPlan ? 'In this plan' : 'Not in this plan'}` : station.recipeId ? ` · Unknown recipe ${station.recipeId}` : ''}`
+																					`${workstationLabels[station.state]}${station.output ? ` ${nameOf(station.output)} · ${station.inPlan ? 'In this plan' : 'Not in this plan'}` : station.recipeId ? ` · Unknown recipe ${station.recipeId}` : ''}`
 																				)
 																		)
 																)
@@ -912,7 +922,7 @@ const InventoryContent = Html.component({
 																						.children(
 																							h.p
 																								.class('text-sm break-words')
-																								.children(item),
+																								.children(nameOf(item)),
 																							planItems.has(item) &&
 																								h.span
 																									.class(
@@ -921,7 +931,7 @@ const InventoryContent = Html.component({
 																									.children('In this plan')
 																						),
 																					QtyInput(h, {
-																						label: `${item} inventory`,
+																						label: `${nameOf(item)} inventory`,
 																						value: saved.inventory[item] ?? 0,
 																						readOnly,
 																						disabled:

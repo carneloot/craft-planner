@@ -1,4 +1,4 @@
-import type { GameData } from '#domain/Recipe'
+import { type GameData, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -15,7 +15,10 @@ const MAX_MATCHES = 30
 const Scope = Schema.Literals(['craftable', 'all'])
 type Scope = typeof Scope.Type
 
-const itemMatchers = new WeakMap<GameData, Record<Scope, Fuse<string>>>()
+const itemMatchers = new WeakMap<
+	GameData,
+	Record<Scope, Fuse<{ id: string; name: string }>>
+>()
 
 /** Items with a recipe, or every item any recipe makes or takes, by name. */
 function matcherFor(game: GameData, scope: Scope) {
@@ -26,13 +29,18 @@ function matcherFor(game: GameData, scope: Scope) {
 		for (const recipe of game.recipes)
 			for (const input of recipe.inputs) all.add(input.item)
 		const options = {
+			keys: ['name'],
 			threshold: 0.4,
 			useTokenSearch: true,
-			tokenMatch: 'all',
-		} as const
+			tokenMatch: 'all' as const,
+		}
+		const entries = (items: Set<string>) =>
+			[...items]
+				.map((id) => ({ id, name: itemName(game, id) }))
+				.sort((a, b) => a.name.localeCompare(b.name))
 		matchers = {
-			craftable: new Fuse([...craftable].sort(), options),
-			all: new Fuse([...all].sort(), options),
+			craftable: new Fuse(entries(craftable), options),
+			all: new Fuse(entries(all), options),
 		}
 		itemMatchers.set(game, matchers)
 	}
@@ -49,7 +57,7 @@ function matchesFor(
 	if (!needle || !AsyncResult.isSuccess(game)) return []
 	return matcherFor(game.value, scope)
 		.search(needle, { limit: MAX_MATCHES })
-		.map(({ item }) => item)
+		.map(({ item }) => item.id)
 }
 
 const ItemPickerMessage = UiSchema.TaggedEnum({
@@ -68,9 +76,6 @@ export const ItemPickerEvents = UiSchema.TaggedEnum({
 })
 
 const empty = { query: '', qty: 1, selected: [], open: false }
-
-/** Our ranking already filtered the rows, so the combobox shows them all. */
-const keepAll = () => true
 
 /**
  * Stages craftable items for adding together at one quantity. `all` also
@@ -119,7 +124,14 @@ export const ItemPicker = Html.component({
 		}),
 	view: (h, model) => {
 		const matches = matchesFor(h.queries.game, h.props.scope, model.query)
+		const game = AsyncResult.isSuccess(h.queries.game)
+			? h.queries.game.value
+			: undefined
 		const multiple = h.props.scope === 'craftable'
+		const entry = (item: string) => ({
+			value: item,
+			label: itemName(game, item),
+		})
 		return h.div.class('flex gap-2').children(
 			h.div.class('min-w-0 flex-1').children(
 				Combobox(h, {
@@ -134,8 +146,8 @@ export const ItemPicker = Html.component({
 							: 'Type to search',
 						value: '',
 						values: multiple ? model.selected : undefined,
-						items: matches.map((item) => ({ value: item, label: item })),
-						filter: keepAll,
+						items: [...new Set([...matches, ...model.selected])].map(entry),
+						filteredItems: matches.map(entry),
 					},
 					onType: (text) => ItemPickerMessage.Typed({ text }),
 					onOpenChange: (open) =>

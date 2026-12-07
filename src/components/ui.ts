@@ -1,3 +1,4 @@
+import { type GameData, itemName } from '#domain/Recipe'
 import { Duration } from 'effect'
 import type { Html } from 'effect/ui/html'
 
@@ -88,12 +89,13 @@ export function StackList<M>(
 	h: Html.H<M>,
 	stacks: ReadonlyArray<{ readonly item: string; readonly qty: number }>,
 	kindOf: (item: string) => ItemKind,
+	game: GameData,
 	separator = ' · '
 ) {
 	return stacks.flatMap((stack, i) => [
 		i > 0 ? separator : '',
 		`${formatQty(stack.qty)} `,
-		ItemName(h, stack.item, kindOf(stack.item)),
+		ItemName(h, itemName(game, stack.item), kindOf(stack.item)),
 	])
 }
 

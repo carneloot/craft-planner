@@ -1,5 +1,5 @@
 import { craftChange } from '#domain/craft'
-import type { GameData } from '#domain/Recipe'
+import { type GameData, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { Rooms } from '#state/Rooms'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
@@ -101,6 +101,9 @@ export const RecordCraft = Html.component({
 				)
 		const form = formFor(h.queries.game, h.reads.saved, h.props.item, model)
 		if (!form) return h.div
+		const game = AsyncResult.isSuccess(h.queries.game)
+			? h.queries.game.value
+			: undefined
 		const { recipe, qty } = form
 		const batched = recipe.output.qty > 1
 		const inventory = h.reads.saved.inventory
@@ -119,7 +122,7 @@ export const RecordCraft = Html.component({
 						type: 'number',
 						size: 'compact',
 						min: 1,
-						ariaLabel: `${h.props.item} ${model.unit === 'crafts' && batched ? 'crafts' : 'items'} to record`,
+						ariaLabel: `${itemName(game, h.props.item)} ${model.unit === 'crafts' && batched ? 'crafts' : 'items'} to record`,
 						value: model.amount ?? String(form.amount),
 						onInput: (value) => RecordCraftMessage.UpdatedAmount({ value }),
 					})
@@ -145,7 +148,7 @@ export const RecordCraft = Html.component({
 					.class('text-foreground')
 					.children(
 						`${formatQty(qty)} `,
-						ItemName(h, h.props.item, kindOf(h.props.item))
+						ItemName(h, itemName(game, h.props.item), kindOf(h.props.item))
 					),
 				' · Uses ',
 				recipe.inputs.flatMap((input, i) => {
@@ -154,7 +157,7 @@ export const RecordCraft = Html.component({
 					return [
 						i > 0 ? ', ' : '',
 						`${formatQty(used)} `,
-						ItemName(h, input.item, kindOf(input.item)),
+						ItemName(h, itemName(game, input.item), kindOf(input.item)),
 						used > owned ? ` (you have ${formatQty(owned)})` : '',
 					]
 				})

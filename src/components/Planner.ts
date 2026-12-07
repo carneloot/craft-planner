@@ -1,7 +1,7 @@
 import { applyChange } from '#domain/craft'
 import { InventorySync } from '#domain/inventory'
 import type { PlanNode, RecipeIndex } from '#domain/plan'
-import type { Recipe } from '#domain/Recipe'
+import { type GameData, type Recipe, itemName } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
 import { isEmptyPlan } from '#state/planLink'
@@ -425,6 +425,7 @@ export const Planner = Html.component({
 					model.liveInventory ||
 					h.reads.room.liveSync ||
 					(h.reads.room.id !== null && h.reads.room.status !== 'connected')
+				const nameOf = (item: string) => itemName(game, item)
 				const index = indexFor(game)
 				const plan = planFor(index, saved)
 				const room = h.reads.room
@@ -436,7 +437,8 @@ export const Planner = Html.component({
 					plan,
 					saved.inventory,
 					sync?.access ?? null,
-					paused
+					paused,
+					game
 				)
 				const activities = craftingActivities(
 					sync?.stations ?? [],
@@ -449,7 +451,7 @@ export const Planner = Html.component({
 					plan.nodes.some((node) => node.item === item) &&
 					FluidButton(h, {
 						children: Icon('search'),
-						label: `Show ${item} in ${where}`,
+						label: `Show ${nameOf(item)} in ${where}`,
 						variant: 'ghost',
 						size: 'icon-compact',
 						onPress: PlannerMessage.ClickedShow({ item }),
@@ -514,10 +516,10 @@ export const Planner = Html.component({
 														DoneMark(h, done(target.item)),
 														h.span
 															.class('min-w-0 flex-1 truncate text-sm')
-															.children(target.item),
+															.children(nameOf(target.item)),
 														ShowButton(target.item),
 														QtyInput(h, {
-															label: `${target.item} quantity`,
+															label: `${nameOf(target.item)} quantity`,
 															value: target.qty,
 															onInput: (value) =>
 																PlannerMessage.UpdatedTargetQty({
@@ -528,7 +530,7 @@ export const Planner = Html.component({
 														h.button
 															.attrs({
 																type: 'button',
-																'aria-label': `Remove ${target.item}`,
+																'aria-label': `Remove ${nameOf(target.item)}`,
 															})
 															.on(
 																'click',
@@ -591,7 +593,7 @@ export const Planner = Html.component({
 																'block truncate',
 																kindClass(kindOf(stack.item))
 															)
-															.children(stack.item),
+															.children(nameOf(stack.item)),
 														needed(stack.item) === 0 &&
 															h.span
 																.class('text-xs text-muted-foreground')
@@ -607,7 +609,7 @@ export const Planner = Html.component({
 														'ghost'
 													),
 												QtyInput(h, {
-													label: `${stack.item} owned`,
+													label: `${nameOf(stack.item)} owned`,
 													value: saved.inventory[stack.item] ?? 0,
 													disabled: inventoryReadOnly,
 													onInput: (value) =>
@@ -741,7 +743,7 @@ export const Planner = Html.component({
 										})
 									: StepItems(
 											h,
-											h.props.gameId,
+											game,
 											steps.toReversed(),
 											kindOf,
 											model.focus?.item ?? null,
@@ -753,7 +755,7 @@ export const Planner = Html.component({
 											activities,
 											collections
 										),
-						model.tab !== 'uses' && UndoBar(h, model.recorded, kindOf)
+						model.tab !== 'uses' && UndoBar(h, model.recorded, kindOf, game)
 					)
 				)
 			},
@@ -763,7 +765,7 @@ export const Planner = Html.component({
 /** Crafts in an order where every ingredient is made before it is used. */
 function StepItems<M extends PlannerMessage>(
 	h: Html.H<M>,
-	gameId: string,
+	game: GameData,
 	steps: ReadonlyArray<PlanNode>,
 	kindOf: (item: string) => ItemKind,
 	focus: string | null,
@@ -776,6 +778,7 @@ function StepItems<M extends PlannerMessage>(
 	collections: Readonly<Record<string, CollectionNotice>>
 ) {
 	const message = (value: PlannerMessage) => value as M
+	const nameOf = (item: string) => itemName(game, item)
 	return h.ol
 		.class('flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-4')
 		.children(
@@ -813,7 +816,7 @@ function StepItems<M extends PlannerMessage>(
 								? h.p
 										.class('text-sm text-muted-foreground')
 										.children(
-											ItemName(h, step.item, kindOf(step.item)),
+											ItemName(h, nameOf(step.item), kindOf(step.item)),
 											`: ${step.needed === 0 ? 'no more needed' : 'covered by inventory'}`
 										)
 								: h.p
@@ -822,7 +825,7 @@ function StepItems<M extends PlannerMessage>(
 											'Craft ',
 											h.b(`${formatQty(step.crafts)}×`),
 											' ',
-											ItemName(h, step.item, kindOf(step.item)),
+											ItemName(h, nameOf(step.item), kindOf(step.item)),
 											h.span
 												.class('text-muted-foreground')
 												.children(
@@ -840,11 +843,12 @@ function StepItems<M extends PlannerMessage>(
 											item: input.item,
 											qty: input.qty * step.crafts,
 										})),
-										kindOf
+										kindOf,
+										game
 									)
 								),
-							ActivityBar(h, step.item, activities[step.item]),
-							CollectionWarning(h, step.item, collections[step.item])
+							ActivityBar(h, nameOf(step.item), activities[step.item]),
+							CollectionWarning(h, nameOf(step.item), collections[step.item])
 						),
 						Duration.isPositive(duration) &&
 							h.span
@@ -853,7 +857,7 @@ function StepItems<M extends PlannerMessage>(
 						Progress(h, owned, step.needed),
 						FluidButton(h, {
 							children: 'Record',
-							label: `Record ${step.item}`,
+							label: `Record ${nameOf(step.item)}`,
 							variant: done ? 'tertiary' : 'secondary',
 							size: 'compact',
 							'aria-expanded': panel === 'record',
@@ -864,7 +868,7 @@ function StepItems<M extends PlannerMessage>(
 						}),
 						FluidButton(h, {
 							children: '⋯',
-							label: `More for ${step.item}`,
+							label: `More for ${nameOf(step.item)}`,
 							variant: 'ghost',
 							size: 'compact',
 							'aria-expanded': panel === 'more',
@@ -875,7 +879,7 @@ function StepItems<M extends PlannerMessage>(
 								RecordCraft(h, {
 									key: `record-${step.item}`,
 									props: {
-										gameId,
+										gameId: game.id,
 										item: step.item,
 										cancellable: true,
 										disabled: inventoryReadOnly,
@@ -897,7 +901,7 @@ function StepItems<M extends PlannerMessage>(
 										? Select(h, {
 												key: `recipe-${step.item}`,
 												props: {
-													label: `Recipe for ${step.item}`,
+													label: `Recipe for ${nameOf(step.item)}`,
 													value: recipe.id,
 													size: 'compact',
 													items: options.map((option) => ({
@@ -923,7 +927,7 @@ function StepItems<M extends PlannerMessage>(
 										.children(
 											'Have',
 											QtyInput(h, {
-												label: `${step.item} owned`,
+												label: `${nameOf(step.item)} owned`,
 												value: owned,
 												disabled: inventoryReadOnly,
 												onInput: (value) =>
@@ -952,7 +956,8 @@ function StepItems<M extends PlannerMessage>(
 function UndoBar<M extends PlannerMessage>(
 	h: Html.H<M>,
 	recorded: ReadonlyArray<typeof RecordedCraft.Type>,
-	kindOf: (item: string) => ItemKind
+	kindOf: (item: string) => ItemKind,
+	game: GameData
 ) {
 	const last = recorded.at(-1)
 	if (!last) return null
@@ -969,9 +974,9 @@ function UndoBar<M extends PlannerMessage>(
 				.class('min-w-0 flex-1')
 				.children(
 					`Recorded ${formatQty(last.qty)} `,
-					ItemName(h, last.item, kindOf(last.item)),
+					ItemName(h, itemName(game, last.item), kindOf(last.item)),
 					used.length > 0 ? ', used ' : '',
-					...StackList(h, used, kindOf, ', ')
+					...StackList(h, used, kindOf, game, ', ')
 				),
 			recorded.length > 1 &&
 				h.span

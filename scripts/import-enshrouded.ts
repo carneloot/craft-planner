@@ -7,7 +7,7 @@ import { Duration, Schema } from 'effect'
  */
 import { writeFile } from 'node:fs/promises'
 
-import { GameData } from '../src/domain/Recipe.ts'
+import { Recipe as RecipeSchema } from '../src/domain/Recipe.ts'
 
 const API = 'https://enshrouded.wiki.gg/api.php'
 const OUTPUT = new URL('../public/games/enshrouded.json', import.meta.url)
@@ -105,31 +105,6 @@ function groupRecipes(rows: Row[]): Recipe[] {
 }
 
 /**
- * The wiki sometimes names an ingredient in the singular while its recipe
- * uses the plural ("Copper Bar" and "Copper Bars"). Without merging them,
- * the planner would treat the ingredient as a raw resource.
- */
-function mergePluralAliases(recipes: Recipe[]) {
-	const crafted = new Set(recipes.map((recipe) => recipe.output.item))
-	const aliases = new Map<string, string>()
-	for (const recipe of recipes) {
-		for (const input of recipe.inputs) {
-			if (crafted.has(input.item)) continue
-			const match = [
-				`${input.item}s`,
-				`${input.item}es`,
-				input.item.replace(/s$/, ''),
-			].find((candidate) => candidate !== input.item && crafted.has(candidate))
-			if (match) {
-				aliases.set(input.item, match)
-				input.item = match
-			}
-		}
-	}
-	for (const [from, to] of aliases) console.log(`Alias: ${from} -> ${to}`)
-}
-
-/**
  * The Flame Altar's upgrades from the wiki page, as recipes for the items
  * "Flame Level N" and "Altar Level N". Each level after the first upgrade
  * takes the level before it, so owning a level skips everything up to it.
@@ -199,13 +174,16 @@ async function fetchAltarUpgrades(): Promise<Recipe[]> {
 
 const rows = await fetchRows()
 const recipes = [...groupRecipes(rows), ...(await fetchAltarUpgrades())]
-mergePluralAliases(recipes)
 recipes.sort(
 	(a, b) =>
 		a.output.item.localeCompare(b.output.item) || a.id.localeCompare(b.id)
 )
 
-const data: GameData = {
+// Staging data only: import:enshrouded immediately runs the pinned catalog
+// resolver, which replaces wiki labels with stable IDs and fills items.
+// Do not guess plural aliases here; title differences belong in the curated
+// internal-name mapping used by import-enshrouded-item-names.ts.
+const data = {
 	id: 'enshrouded',
 	name: 'Enshrouded',
 	source: {
@@ -214,10 +192,8 @@ const data: GameData = {
 		license: 'CC BY-SA 4.0',
 	},
 	importedAt: new Date().toISOString().slice(0, 10),
-	recipes,
+	recipes: recipes.map((recipe) => Schema.encodeSync(RecipeSchema)(recipe)),
+	items: {},
 }
-await writeFile(
-	OUTPUT,
-	`${JSON.stringify(Schema.encodeSync(GameData)(data), null, '\t')}\n`
-)
+await writeFile(OUTPUT, `${JSON.stringify(data, null, '\t')}\n`)
 console.log(`Wrote ${recipes.length} recipes to ${OUTPUT.pathname}`)

@@ -26,15 +26,15 @@ const snapshot: InventorySnapshot = {
 			id: 'player',
 			name: 'Your backpack',
 			kind: 'backpack',
-			items: [{ id: 'ore', name: 'Ore', qty: 7 }],
+			items: [{ id: 'Ore', name: 'Minerai', qty: 7 }],
 		},
 		{
 			id: 'chest-1',
 			name: 'Chest 1',
 			kind: 'chest',
 			items: [
-				{ id: 'ore', name: 'Ore', qty: 11 },
-				{ id: 'bars', name: 'Bars', qty: 3 },
+				{ id: 'Ore', name: 'Material_T1_Ore', qty: 11 },
+				{ id: 'Bars', name: 'Bars', qty: 3 },
 				{ id: 'localized', name: 'Carvão', qty: 5 },
 			],
 		},
@@ -42,7 +42,7 @@ const snapshot: InventorySnapshot = {
 			id: 'chest-2',
 			name: 'Chest 2',
 			kind: 'chest',
-			items: [{ id: 'ore', name: 'Ore', qty: 100 }],
+			items: [{ id: 'Ore', name: 'Ore', qty: 100 }],
 		},
 	],
 }
@@ -54,57 +54,49 @@ const file = (value: unknown) =>
 const input = HtmlLocator.label('Inventory export file')
 const saved = {
 	...helmetPlan,
-	inventory: { Wood: 91, Ore: 2, 'Flame Level 3': 1, 'Altar Level 2': 1 },
+	inventory: { Wood: 91, Ore: 2, 'progress:flame:3': 1, 'progress:altar:2': 1 },
 }
 
-it('resolves exact internal names without guessing, and lets manual matches override them', () => {
+it('matches native IDs independently of names, with explicit manual overrides', () => {
 	const exported: InventorySnapshot = {
 		...snapshot,
-		containers: snapshot.containers.map((container) => ({
-			...container,
-			items: container.items.map((stack) => ({
-				...stack,
-				name: stack.name === 'Ore' ? 'Material_T1_Ore' : stack.name,
-			})),
-		})),
+		containers: [
+			{
+				id: 'player',
+				name: 'Your backpack',
+				kind: 'backpack',
+				items: [
+					{ id: '123', name: 'Minerai', qty: 7 },
+					{ id: '123', name: 'Material_T1_Ore', qty: 11 },
+					{ id: '456', name: 'Ore', qty: 3 },
+					{ id: '789', name: 'Ore', qty: 5 },
+				],
+			},
+		],
 	}
 	const data = {
 		...game,
-		itemNames: {
-			Material_T1_Ore: 'Ore',
-			Carvão: 'Uncatalogued weapon',
-		},
+		items: { '123': { name: 'Ore' }, '456': { name: 'Ore' } },
+		recipes: [
+			{
+				id: 'smelt',
+				stations: [],
+				output: { item: '456', qty: 1 },
+				inputs: [{ item: '123', qty: 1 }],
+			},
+		],
 	}
 	const selected = exported.containers.map((container) => container.id)
 	const preview = inventoryPreview(exported, selected, {}, data)
-	expect(preview.inventory).toEqual({ Ore: 118, Bars: 3 })
+	expect(preview.inventory).toEqual({ '123': 18, '456': 3 })
 	expect(preview.unknown).toEqual([
-		{ id: 'localized', name: 'Uncatalogued weapon', qty: 5, item: null },
+		{ id: '789', name: 'Ore', qty: 5, item: null },
 	])
-	expect(inventoryPreview(exported, ['chest-1'], {}, data).inventory).toEqual({
-		Ore: 11,
-		Bars: 3,
-	})
 	expect(
-		inventoryPreview(exported, selected, { ore: 'Wood' }, data).inventory
-	).toEqual({ Wood: 118, Bars: 3 })
-	expect(inventoryPreview(exported, selected, {}, game).inventory).toEqual({
-		Bars: 3,
-	})
-	for (const name of ['Material_T2_Ore', 'Item ore', 'toString']) {
-		const unknown: InventorySnapshot = {
-			...snapshot,
-			containers: [
-				{
-					id: 'player',
-					name: 'Your backpack',
-					kind: 'backpack',
-					items: [{ id: 'ore', name, qty: 13 }],
-				},
-			],
-		}
-		expect(inventoryPreview(unknown, selected, {}, data).inventory).toEqual({})
-	}
+		inventoryPreview(exported, selected, { '123': '456', '789': '123' }, data)
+			.inventory
+	).toEqual({ '123': 5, '456': 21 })
+	expect(inventoryPreview(exported, [], {}, data).inventory).toEqual({})
 })
 
 it.effect(
@@ -271,8 +263,8 @@ layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
 						Ore: 18,
 						Wood: 3,
 						Coal: 5,
-						'Flame Level 3': 1,
-						'Altar Level 2': 1,
+						'progress:flame:3': 1,
+						'progress:altar:2': 1,
 					},
 				}
 				expect(registry.get(SavedPlans.family(game.id))).toEqual(expected)
@@ -382,8 +374,8 @@ layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
 					inventory: {
 						Ore: 118,
 						Bars: 3,
-						'Flame Level 3': 1,
-						'Altar Level 2': 1,
+						'progress:flame:3': 1,
+						'progress:altar:2': 1,
 					},
 				})
 				expect(p.root.emitted).toEqual([{ _tag: 'Replaced' }])
@@ -395,7 +387,9 @@ layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
 		() =>
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
-				const originalStorage = localStorage.getItem(`craft-planner:${game.id}`)
+				const originalStorage = localStorage.getItem(
+					`craft-planner:2:${game.id}`
+				)
 				const p = yield* HtmlPlay.make(InventoryImport, { gameId: game.id })
 				yield* p.change(input, { files: [file(snapshot)] })
 				yield* p.click(HtmlLocator.role('button', { name: 'Match items' }))
@@ -437,7 +431,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
 				expect(p.root.emitted).toEqual([])
 				yield* p.click(HtmlLocator.role('button', { name: 'Cancel import' }))
 				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
-				expect(localStorage.getItem(`craft-planner:${game.id}`)).toBe(
+				expect(localStorage.getItem(`craft-planner:2:${game.id}`)).toBe(
 					originalStorage
 				)
 				expect(p.root.emitted).toEqual([{ _tag: 'Cancelled' }])

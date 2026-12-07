@@ -18,7 +18,7 @@ import { game, helmetPlan, uiLayer } from '../fixtures.ts'
 
 afterEach(() => vi.unstubAllGlobals())
 
-const saved = { ...helmetPlan, inventory: { Wood: 91, 'Flame Level 3': 1 } }
+const saved = { ...helmetPlan, inventory: { Wood: 91, 'progress:flame:3': 1 } }
 const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 const snapshot: InventorySnapshot = {
 	version: 1,
@@ -32,19 +32,19 @@ const snapshot: InventorySnapshot = {
 			id: 'bag',
 			name: 'Host bag',
 			kind: 'backpack',
-			items: [{ id: 'ore', name: 'Ore', qty: 2 }],
+			items: [{ id: 'Ore', name: 'Minerai', qty: 2 }],
 		},
 		{
 			id: 'chest',
 			name: 'Base chest',
 			kind: 'chest',
-			items: [{ id: 'ore', name: 'Ore', qty: 7 }],
+			items: [{ id: 'Ore', name: 'Ore', qty: 7 }],
 		},
 		{
 			id: 'excluded',
 			name: 'Other chest',
 			kind: 'chest',
-			items: [{ id: 'ore', name: 'Ore', qty: 100 }],
+			items: [{ id: 'Ore', name: 'Ore', qty: 100 }],
 		},
 	],
 }
@@ -117,7 +117,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						live: { session: 'world-a:load-1', sequence: 2 },
 						containers: current.containers.map((c) => ({
 							...c,
-							items: [{ id: 'ore', name: 'Ore', qty: 4 }],
+							items: [{ id: 'Ore', name: 'Ore', qty: 4 }],
 						})),
 					}
 					yield* TestClock.adjust('2 seconds')
@@ -133,7 +133,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						live: { session: 'world-a:load-1', sequence: 3 },
 						containers: current.containers.map((c) => ({
 							...c,
-							items: [{ id: 'ore', name: 'Ore', qty: 1 }],
+							items: [{ id: 'Ore', name: 'Ore', qty: 1 }],
 						})),
 					}
 					yield* TestClock.adjust('2 seconds')
@@ -261,14 +261,14 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 							id: 'bag',
 							name: 'Host bag',
 							kind: 'backpack',
-							items: [{ id: 'bars', name: 'Bars', qty: 2 }],
+							items: [{ id: 'Bars', name: 'Bars', qty: 2 }],
 						},
 						{
 							id: 'normal',
 							name: 'Normal chest',
 							kind: 'chest',
 							craftingAccessible: false,
-							items: [{ id: 'bars', name: 'Bars', qty: 3 }],
+							items: [{ id: 'Bars', name: 'Bars', qty: 3 }],
 						},
 						{
 							id: 'magic',
@@ -282,14 +282,14 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 							name: 'Base smelter',
 							kind: 'workstation',
 							workstation: { state: 'running', recipeId: '12345' },
-							items: [{ id: 'bars', name: 'Bars', qty: 3 }],
+							items: [{ id: 'Bars', name: 'Bars', qty: 3 }],
 						},
 						{
 							id: 'excluded',
 							name: 'Other chest',
 							kind: 'chest',
 							craftingAccessible: true,
-							items: [{ id: 'bars', name: 'Bars', qty: 99 }],
+							items: [{ id: 'Bars', name: 'Bars', qty: 99 }],
 						},
 					],
 				}
@@ -353,7 +353,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 							id: 'bag',
 							name: 'Host bag',
 							kind: 'backpack',
-							items: [{ id: 'bars', name: 'Bars', qty: 3 }],
+							items: [{ id: 'Bars', name: 'Bars', qty: 3 }],
 						},
 						{
 							id: 'normal',
@@ -367,7 +367,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 							name: 'Magic chest',
 							kind: 'chest',
 							craftingAccessible: true,
-							items: [{ id: 'bars', name: 'Bars', qty: 5 }],
+							items: [{ id: 'Bars', name: 'Bars', qty: 5 }],
 						},
 						{
 							id: 'station',
@@ -393,7 +393,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 							? {
 									...c,
 									craftingAccessible: false,
-									items: [{ id: 'bars', name: 'Bars', qty: 4 }],
+									items: [{ id: 'Bars', name: 'Bars', qty: 4 }],
 								}
 							: c
 					),
@@ -421,14 +421,14 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 							id: 'station',
 							name: 'Base smelter',
 							kind: 'workstation',
-							items: [{ id: 'bars', name: 'Bars', qty: 3 }],
+							items: [{ id: 'Bars', name: 'Bars', qty: 3 }],
 							workstation: { state: 'running', recipeId: '12345' },
 						},
 						{
 							id: 'other-station',
 							name: 'Other smelter',
 							kind: 'workstation',
-							items: [{ id: 'bars', name: 'Bars', qty: 99 }],
+							items: [{ id: 'Bars', name: 'Bars', qty: 99 }],
 							workstation: { state: 'running', recipeId: '98765' },
 						},
 						{
@@ -485,7 +485,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
 					Ore: 2,
 					Bars: 3,
-					'Flame Level 3': 1,
+					'progress:flame:3': 1,
 				})
 				yield* p.click(button('Close inventory'))
 				yield* p.expect(Locator.text('3 workstations crafting')).toExist()
@@ -559,7 +559,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 							? {
 									...c,
 									workstation: { state: 'output-full' },
-									items: [{ id: 'bars', name: 'Bars', qty: 8 }],
+									items: [{ id: 'Bars', name: 'Bars', qty: 8 }],
 								}
 							: c.id === 'backup'
 								? { ...c, workstation: { state: 'idle' } }
@@ -637,7 +637,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 							id: 'station',
 							name: 'Base smelter',
 							kind: 'workstation',
-							items: [{ id: 'ore', name: 'Ore', qty: 4 }],
+							items: [{ id: 'Ore', name: 'Ore', qty: 4 }],
 							workstation: { state: 'running', recipeId: '12345' },
 						},
 					],
@@ -694,7 +694,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					live: { session: 'world-a:load-1', sequence: 3 },
 					containers: current.containers.map((c) =>
 						c.kind === 'backpack'
-							? { ...c, items: [{ id: 'ore', name: 'Ore', qty: 5 }] }
+							? { ...c, items: [{ id: 'Ore', name: 'Ore', qty: 5 }] }
 							: c
 					),
 				}
@@ -892,7 +892,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					live: { session: 'world-a:load-1', sequence: 2, intervalSeconds: 60 },
 					containers: current.containers.map((c) =>
 						c.kind === 'backpack'
-							? { ...c, items: [{ id: 'ore', name: 'Ore', qty: 3 }] }
+							? { ...c, items: [{ id: 'Ore', name: 'Ore', qty: 3 }] }
 							: c
 					),
 				}
@@ -908,7 +908,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					live: { session: 'world-a:load-1', sequence: 3, intervalSeconds: 1 },
 					containers: current.containers.map((c) =>
 						c.kind === 'backpack'
-							? { ...c, items: [{ id: 'ore', name: 'Ore', qty: 4 }] }
+							? { ...c, items: [{ id: 'Ore', name: 'Ore', qty: 4 }] }
 							: c
 					),
 				}
@@ -920,7 +920,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					live: { session: 'world-a:load-1', sequence: 4, intervalSeconds: 1 },
 					containers: current.containers.map((c) =>
 						c.kind === 'backpack'
-							? { ...c, items: [{ id: 'ore', name: 'Ore', qty: 5 }] }
+							? { ...c, items: [{ id: 'Ore', name: 'Ore', qty: 5 }] }
 							: c
 					),
 				}
@@ -1022,7 +1022,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					live: { session: 'world-a:load-1', sequence: 2, transport: 'api' },
 					containers: snapshot.containers.map((c) =>
 						c.id === 'chest'
-							? { ...c, items: [{ id: 'ore', name: 'Ore', qty: 3 }] }
+							? { ...c, items: [{ id: 'Ore', name: 'Ore', qty: 3 }] }
 							: c
 					),
 				}
@@ -1030,7 +1030,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p.expect(Locator.text('Live inventory connected')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
 					Ore: 3,
-					'Flame Level 3': 1,
+					'progress:flame:3': 1,
 				})
 				hanging = true
 				yield* TestClock.adjust('7 seconds')
@@ -1049,9 +1049,9 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				current = { ...snapshot, exportedAt: '1970-01-01T00:00:06Z' }
 				yield* TestClock.adjust('2 seconds')
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(3)
-				expect(localStorage.getItem(`craft-planner:${game.id}`)).not.toContain(
-					'test-pairing-token'
-				)
+				expect(
+					localStorage.getItem(`craft-planner:2:${game.id}`)
+				).not.toContain('test-pairing-token')
 			})
 	)
 
@@ -1093,7 +1093,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					.toBeDisabled()
 				expect(registry.get(SavedPlans.family(game.id))).toEqual({
 					...saved,
-					inventory: { Ore: 9, 'Flame Level 3': 1 },
+					inventory: { Ore: 9, 'progress:flame:3': 1 },
 				})
 				const backpack = HtmlLocator.role('checkbox', {
 					name: 'Include backpack',
@@ -1123,7 +1123,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					live: { session: 'world-a:load-1', sequence: 2 },
 					containers: current.containers.map((c) =>
 						c.id === 'chest'
-							? { ...c, items: [{ id: 'ore', name: 'Ore', qty: 3 }] }
+							? { ...c, items: [{ id: 'Ore', name: 'Ore', qty: 3 }] }
 							: c
 					),
 				}
@@ -1180,7 +1180,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* TestClock.adjust('2 seconds')
 				yield* p.expect(Locator.text('Live inventory connected')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
-					'Flame Level 3': 1,
+					'progress:flame:3': 1,
 				})
 				current = {
 					...snapshot,
@@ -1194,7 +1194,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p.click(button('Inventory (1)'))
 				yield* p.expect(Locator.text('The game session changed.')).toExist()
 				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
-					'Flame Level 3': 1,
+					'progress:flame:3': 1,
 				})
 				yield* p.click(button('Disconnect live sync'))
 				yield* p.expect(button('Import inventory')).toBeDisabled(false)
@@ -1202,7 +1202,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p.expect(button('Record Bars')).toBeDisabled(false)
 				yield* TestClock.adjust('2 seconds')
 				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
-					'Flame Level 3': 1,
+					'progress:flame:3': 1,
 				})
 			})
 	)
@@ -1260,7 +1260,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p.expect(backpack).toBeDisabled()
 				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
 					Ore: 9,
-					'Flame Level 3': 1,
+					'progress:flame:3': 1,
 				})
 			})
 	)
@@ -1371,7 +1371,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					live: { session: 'world-a:load-1', sequence: 2 },
 					containers: snapshot.containers.map((c) => ({
 						...c,
-						items: [{ id: 'ore', name: 'Ore', qty: 1 }],
+						items: [{ id: 'Ore', name: 'Ore', qty: 1 }],
 					})),
 				}
 				yield* TestClock.adjust('2 seconds')

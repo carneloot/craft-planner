@@ -22,6 +22,8 @@ export type ComboboxItem = typeof ComboboxItem.Type;
 
 export const FluidComboboxProps = Schema.Struct({
   items: Schema.Array(ComboboxItem),
+  /** Pre-ranked visible choices; items still supplies labels for selected chips. */
+  filteredItems: Schema.optional(Schema.Array(ComboboxItem)),
   open: Schema.optional(Schema.Boolean),
   /** The single value; '' for none. */
   value: Schema.optional(Schema.String),
@@ -77,11 +79,9 @@ const candidate = (items: readonly ComboboxItem[], query: string) =>
 export function comboboxRows(props: FluidComboboxProps, query: string) {
   const multiple = props.values !== undefined;
   const selected = props.items.find((item) => item.value === props.value);
-  const shown = multiple
-    ? matches(props.items, query, props.filter).filter(
-        (item) => !props.hideSelected || !props.values!.includes(item.value),
-      )
-    : matches(props.items, query, props.filter, selected?.label);
+  const shown = (props.filteredItems ?? matches(props.items, query, props.filter, selected?.label)).filter(
+    (item) => !multiple || !props.hideSelected || !props.values!.includes(item.value),
+  );
   const label = props.creatable ? candidate(props.items, query) : undefined;
   let value = '\u0000ff-combobox-create';
   while (props.items.some((item) => item.value === value)) value += ':';

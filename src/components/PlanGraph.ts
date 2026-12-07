@@ -1,5 +1,5 @@
 import type { Plan, PlanNode, RecipeIndex } from '#domain/plan'
-import type { GameData, Recipe } from '#domain/Recipe'
+import { type GameData, type Recipe, itemName } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
 import { Rooms } from '#state/Rooms'
@@ -690,6 +690,7 @@ export const PlanGraph = Html.component({
 	view: (h, model) => {
 		const game = h.queries.game
 		if (!AsyncResult.isSuccess(game)) return h.div.class('flex-1')
+		const nameOf = (item: string) => itemName(game.value, item)
 		const index = indexFor(game.value)
 		const plan = planFor(index, h.reads.saved)
 		const kindOf = kindsFor(index, plan, h.reads.saved.targets)
@@ -863,7 +864,7 @@ export const PlanGraph = Html.component({
 													opacity: dimmed(node.item) ? '0.25' : '1',
 													role: 'button',
 													tabindex: '0',
-													'aria-label': `${node.item}, ${formatQty(node.needed)} needed. ${done ? 'Done. ' : ''}${subtitle(node)}${activity ? `. ${activity.label}` : ''}${collection ? `. ${collection.label}` : ''}`,
+													'aria-label': `${nameOf(node.item)}, ${formatQty(node.needed)} needed. ${done ? 'Done. ' : ''}${subtitle(node)}${activity ? `. ${activity.label}` : ''}${collection ? `. ${collection.label}` : ''}`,
 													'aria-pressed': isSelected ? 'true' : 'false',
 													'aria-description': `Drag or use arrow keys to move. Press Enter to edit.${activity ? ` ${activity.detail}` : ''}${collection ? ` ${collection.detail}` : ''}`,
 												})
@@ -930,7 +931,10 @@ export const PlanGraph = Html.component({
 															fill: kindColor(kindOf(node.item)),
 														})
 														.children(
-															truncate(node.item, count.length > 5 ? 19 : 24)
+															truncate(
+																nameOf(node.item),
+																count.length > 5 ? 19 : 24
+															)
 														),
 													h.svgText
 														.attrs({
@@ -967,7 +971,7 @@ export const PlanGraph = Html.component({
 																	activity
 																		? ActivityBar(
 																				h,
-																				node.item,
+																				nameOf(node.item),
 																				collection
 																					? {
 																							...activity,
@@ -979,7 +983,7 @@ export const PlanGraph = Html.component({
 																			)
 																		: CollectionWarning(
 																				h,
-																				node.item,
+																				nameOf(node.item),
 																				collection,
 																				true
 																			)
@@ -1012,7 +1016,7 @@ export const PlanGraph = Html.component({
 						index,
 						h.reads.saved,
 						h.reads.settings.productionSpeed,
-						h.props.gameId,
+						game.value,
 						kindOf,
 						(h.props.inventoryReadOnly ?? false) ||
 							h.reads.room.liveSync ||
@@ -1093,18 +1097,19 @@ function NodePanel<M extends PlanGraphMessage>(
 	index: RecipeIndex,
 	saved: SavedPlan,
 	speed: number,
-	gameId: string,
+	game: GameData,
 	kindOf: (item: string) => ItemKind,
 	inventoryReadOnly: boolean,
 	activity: CraftingActivity | undefined,
 	collection: CollectionNotice | undefined
 ) {
+	const name = itemName(game, node.item)
 	const owned = saved.inventory[node.item] ?? 0
 	const duration = stepDuration(node, speed)
 	const options = index.get(node.item) ?? []
 	const message = (value: PlanGraphMessage) => value as M
 	return h.div
-		.attrs({ role: 'dialog', 'aria-label': node.item })
+		.attrs({ role: 'dialog', 'aria-label': name })
 		.on('keydown', ({ key }) =>
 			key === 'Escape'
 				? message(PlanGraphMessage.ClickedClosePanel())
@@ -1120,7 +1125,7 @@ function NodePanel<M extends PlanGraphMessage>(
 					h.div.children(
 						h.h3
 							.class('text-sm font-semibold', kindClass(kindOf(node.item)))
-							.children(node.item),
+							.children(name),
 						h.p
 							.class('text-xs text-muted-foreground')
 							.children(`${formatQty(node.needed)} needed · ${subtitle(node)}`)
@@ -1134,13 +1139,13 @@ function NodePanel<M extends PlanGraphMessage>(
 						.children('✕')
 				),
 			Progress(h, owned, node.needed),
-			ActivityBar(h, node.item, activity),
-			CollectionWarning(h, node.item, collection),
+			ActivityBar(h, name, activity),
+			CollectionWarning(h, name, collection),
 			node.recipe &&
 				RecordCraft(h, {
 					key: `record-${node.item}`,
 					props: {
-						gameId,
+						gameId: game.id,
 						item: node.item,
 						cancellable: false,
 						disabled: inventoryReadOnly,
@@ -1162,7 +1167,7 @@ function NodePanel<M extends PlanGraphMessage>(
 				.children(
 					'Have',
 					QtyInput(h, {
-						label: `${node.item} owned`,
+						label: `${name} owned`,
 						value: owned,
 						disabled: inventoryReadOnly,
 						onInput: (value) =>
@@ -1180,7 +1185,7 @@ function NodePanel<M extends PlanGraphMessage>(
 						Select(h, {
 							key: `recipe-${node.item}`,
 							props: {
-								label: `Recipe for ${node.item}`,
+								label: `Recipe for ${name}`,
 								value: node.recipe.id,
 								size: 'compact',
 								items: options.map((option) => ({

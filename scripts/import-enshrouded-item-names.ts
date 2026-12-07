@@ -1,31 +1,46 @@
 import { Schema } from 'effect'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
+import { parseArgs } from 'node:util'
 
 import { GameData } from '../src/domain/Recipe.ts'
+import {
+	wikiItems,
+	wikiUnresolved,
+	wikiWeaponVariants,
+} from './enshrouded-item-mapping.ts'
 
-// Join Kiln's item and recipe catalog with its English game labels by numeric ID.
+// Join Kiln's internal-name catalog with its English game labels by numeric ID.
 // Pinned sources make this reproducible. See README.md for attribution.
 const BUILD = '1287369'
 const REVISION = '0baad56e7a150d0adb8ce415fe1bfe9dafe8f7ea'
 const OUTPUT = new URL('../public/games/enshrouded.json', import.meta.url)
+// Local copies still undergo the same checksum validation as downloads.
+const { values } = parseArgs({
+	options: { catalog: { type: 'string' }, names: { type: 'string' } },
+})
 const sources = [
 	{
 		url: `https://raw.githubusercontent.com/frostdev-ops/frostdev.io/${REVISION}/public/projects/kiln/datapack-index.json`,
+		file: values.catalog,
 		hash: '3a3c39098de5fe86d9d786309e4179dada1b0eaf',
 		algorithm: 'sha1',
 	},
 	{
 		url: `https://assets.kiln.nexus/v1/names/${BUILD}/en-us.json`,
+		file: values.names,
 		hash: 'f779e4f1925f81fd6da57fcf6e52376e1b9883f5a61a8c03cbb990321639f304',
 		algorithm: 'sha256',
 	},
 ]
 const [catalogText, namesText] = await Promise.all(
-	sources.map(async ({ url, hash, algorithm }) => {
-		const response = await fetch(url)
-		if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
-		const text = await response.text()
+	sources.map(async ({ url, file, hash, algorithm }) => {
+		const text = await (async () => {
+			if (file) return readFile(file, 'utf8')
+			const response = await fetch(url)
+			if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
+			return response.text()
+		})()
 		const digest = createHash(algorithm)
 		if (algorithm === 'sha1') digest.update(`blob ${Buffer.byteLength(text)}\0`)
 		if (digest.update(text).digest('hex') !== hash)
@@ -45,7 +60,9 @@ const catalog = Schema.decodeUnknownSync(
 			recipes: Schema.Array(
 				Schema.Struct({
 					id: Schema.String.check(Schema.isPattern(/^0x[0-9a-f]{8}$/i)),
-					outputs: Schema.Array(Schema.Struct({ item: Schema.NonEmptyString })),
+					outputs: Schema.Array(
+						Schema.Struct({ item: Schema.NonEmptyString, count: Schema.Number })
+					),
 				})
 			),
 		}),
@@ -62,34 +79,174 @@ const names = Schema.decodeUnknownSync(
 		}),
 	})
 )(JSON.parse(namesText ?? ''))
-const itemNames: Record<string, string> = {}
-for (const item of catalog.sections.items) {
-	const name = names.names.items[String(Number(item.id))]
-	if (name) itemNames[item.name] = name
-}
-const game = Schema.decodeUnknownSync(GameData)(
+const Item = Schema.Struct({ name: Schema.NonEmptyString })
+// The wiki importer intentionally emits raw labels. This staging schema also
+// accepts already-resolved data, without deriving identity from display names.
+const ImportedGame = Schema.Struct({
+	...GameData.fields,
+	items: Schema.optionalKey(Schema.Record(Schema.String, Item)),
+})
+const game = Schema.decodeUnknownSync(ImportedGame)(
 	JSON.parse(await readFile(OUTPUT, 'utf8'))
 )
-const plannerNames = new Map(
-	game.recipes.map((recipe) => [
-		recipe.output.item.toLowerCase(),
-		recipe.output.item,
-	])
+const items: Record<string, { name: string }> = { ...game.items }
+const byInternal = new Map<string, string>()
+const byEnglish = new Map<string, string[]>()
+const nativeIds = new Set<string>()
+const crafted = new Set(
+	catalog.sections.recipes.flatMap((recipe) =>
+		recipe.outputs.map((output) => output.item)
+	)
 )
+const craftedIds = new Set<string>()
+for (const item of catalog.sections.items) {
+	const numeric = Number(item.id)
+	if (
+		!/^(?:0x[\da-f]+|\d+)$/i.test(item.id) ||
+		!Number.isSafeInteger(numeric) ||
+		numeric < 0 ||
+		numeric > 0xffffffff
+	)
+		throw new Error(`Invalid unsigned item ID: ${item.id}`)
+	const id = String(numeric)
+	if (byInternal.has(item.name) || nativeIds.has(id))
+		throw new Error(`Duplicate catalog item: ${item.name} / ${id}`)
+	byInternal.set(item.name, id)
+	nativeIds.add(id)
+	const name = names.names.items[id]
+	items[id] = { name: name ?? item.name }
+	if (name) byEnglish.set(name, [...(byEnglish.get(name) ?? []), id])
+	if (crafted.has(item.name)) craftedIds.add(id)
+}
+const nativeId = (internal: string) => {
+	const id = byInternal.get(internal)
+	if (!id)
+		throw new Error(`Curated item absent from pinned catalog: ${internal}`)
+	return id
+}
+for (const internal of Object.values(wikiItems)) nativeId(internal)
+
+const outputLabels = new Set(game.recipes.map((recipe) => recipe.output.item))
+const unresolved = new Map<string, string>()
+const decisions = new Map<string, string>()
+const variantItems = new Map<string, string>()
+const weaponLevels: Record<number, number> = {
+	1: 6,
+	2: 11,
+	3: 16,
+	4: 21,
+	5: 26,
+	6: 36,
+	7: 46,
+}
+for (const [label, { internal, tiers }] of Object.entries(wikiWeaponVariants)) {
+	for (const [index, tier] of tiers.entries()) {
+		const name = internal.replace('{tier}', String(tier))
+		if (!crafted.has(name))
+			throw new Error(`Curated weapon is not a catalog recipe output: ${name}`)
+		const id = nativeId(name)
+		const level = weaponLevels[tier]
+		if (!level) throw new Error(`Unmapped weapon tier: ${tier}`)
+		const englishName = names.names.items[id]
+		if (!englishName) throw new Error(`Missing English weapon name: ${name}`)
+		// Reapply verified level labels after every catalog-name refresh. The
+		// underlying English names are identical across these distinct items.
+		items[id] = { name: `${englishName} (Level ${level})` }
+		// Cargo escapes apostrophes in RecipeID but not in CraftedItem.
+		variantItems.set(`${label.replaceAll("'", '&#39;')}${index + 1}`, id)
+	}
+}
+function resolve(label: string, recipeId?: string): string {
+	// Never re-resolve a native ID by its label during a names-only refresh.
+	if (
+		/^(?:0|[1-9]\d*)$/.test(label) ||
+		/^(?:group|progress|wiki):/.test(label)
+	) {
+		if (!items[label])
+			throw new Error(`Assigned item ID missing from items: ${label}`)
+		if (label.startsWith('wiki:')) {
+			const title = decodeURIComponent(label.slice(5))
+			const reason = wikiUnresolved[title]
+			if (!reason) throw new Error(`Unlisted wiki placeholder: ${label}`)
+			unresolved.set(title, reason)
+		}
+		return label
+	}
+	let id: string | undefined
+	let reason: string | undefined
+	const progression = /^(Flame|Altar) Level (\d+)$/.exec(label)
+	if (progression)
+		id = `progress:${progression[1]?.toLowerCase()}:${progression[2]}`
+	else if (label.startsWith('Any '))
+		id = `group:${label.toLowerCase().replaceAll(' ', '-')}`
+	else if (recipeId && wikiWeaponVariants[label]) {
+		id = variantItems.get(recipeId)
+		if (!id) throw new Error(`Unmapped weapon recipe variant: ${recipeId}`)
+		decisions.set(
+			recipeId,
+			`${label} -> ${id} (verified wiki level / catalog tier)`
+		)
+	} else if (wikiItems[label]) {
+		id = nativeId(wikiItems[label])
+		decisions.set(label, `${label} -> ${id} (curated internal name)`)
+	} else {
+		const matches = byEnglish.get(label) ?? []
+		if (matches.length === 1) id = matches[0]
+		else if (matches.length > 1 && outputLabels.has(label)) {
+			const outputs = matches.filter((candidate) => craftedIds.has(candidate))
+			if (outputs.length === 1) {
+				id = outputs[0]
+				decisions.set(
+					label,
+					`${label} -> ${id} (only matching catalog recipe output; other native IDs remain distinct)`
+				)
+			}
+		}
+		if (!id)
+			reason = matches.length
+				? `ambiguous English label (${matches.join(', ')})`
+				: `no English label or curated internal-name match in build ${BUILD}`
+	}
+	if (!id) {
+		// Lossless page-title encoding avoids slug collisions. This namespace is
+		// explicitly non-native and remains stable until deliberately reconciled.
+		const explanation = wikiUnresolved[label]
+		if (!explanation)
+			throw new Error(
+				`Unresolved wiki item ${label}: ${reason}. Add a verified native mapping or an explicit wikiUnresolved entry.`
+			)
+		id = `wiki:${encodeURIComponent(label)}`
+		unresolved.set(label, explanation)
+	}
+	items[id] ??= { name: label }
+	return id
+}
+const recipes = game.recipes.map((recipe) => ({
+	...recipe,
+	output: { ...recipe.output, item: resolve(recipe.output.item, recipe.id) },
+	inputs: recipe.inputs.map((input) => ({
+		...input,
+		item: resolve(input.item),
+	})),
+}))
 const recipeOutputs: Record<string, string> = {}
 for (const recipe of catalog.sections.recipes) {
-	// Zero-output upgrades and multi-output recipes have no single output to name or match.
+	// Upgrades and multi-output recipes cannot identify a single output item.
 	if (recipe.outputs.length !== 1) continue
 	const output = recipe.outputs[0]
-	const name = output && itemNames[output.item]
-	if (name)
-		recipeOutputs[String(Number(recipe.id))] =
-			plannerNames.get(name.toLowerCase()) ?? name
+	if (output) recipeOutputs[String(Number(recipe.id))] = nativeId(output.item)
 }
+const resolved = { ...game, recipes, items, recipeOutputs }
 await writeFile(
 	OUTPUT,
-	`${JSON.stringify(Schema.encodeSync(GameData)({ ...game, itemNames, recipeOutputs }), null, '\t')}\n`
+	`${JSON.stringify(Schema.encodeSync(GameData)(resolved), null, '\t')}\n`
 )
+for (const decision of [...decisions.values()].sort())
+	console.log(`Resolved: ${decision}`)
+for (const [label, reason] of [...unresolved].sort(([a], [b]) =>
+	a.localeCompare(b)
+))
+	console.warn(`Unresolved: ${label}: ${reason}`)
 console.log(
-	`Wrote ${Object.keys(itemNames).length} item names and ${Object.keys(recipeOutputs).length} recipe outputs, build ${BUILD}`
+	`Wrote ${recipes.length} recipes, ${catalog.sections.items.length} distinct native items, ${Object.keys(items).length} total items, ${unresolved.size} unresolved wiki labels; build ${BUILD}`
 )

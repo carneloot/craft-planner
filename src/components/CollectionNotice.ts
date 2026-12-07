@@ -1,6 +1,7 @@
 import type { Inventory } from '#domain/craft'
 import type { InventoryAccess } from '#domain/inventory'
 import type { Plan } from '#domain/plan'
+import { type GameData, itemName } from '#domain/Recipe'
 import { Schema } from 'effect'
 import type { Html } from 'effect/ui/html'
 
@@ -17,7 +18,8 @@ export function collectionNotices(
 	plan: Plan,
 	inventory: Inventory,
 	access: InventoryAccess | null,
-	stale: boolean
+	stale: boolean,
+	game: GameData
 ): Record<string, CollectionNotice> {
 	if (!access) return {}
 	const result: Record<string, CollectionNotice> = {}
@@ -36,7 +38,7 @@ export function collectionNotices(
 			const collect = qty - (stock?.accessible ?? 0)
 			if (collect <= 0 || !stock?.stored.length) return []
 			return [
-				`${formatQty(collect)} ${item} from ${stock.stored.map((source) => `${source.name} (${formatQty(source.qty)})`).join(', ')}`,
+				`${formatQty(collect)} ${itemName(game, item)} from ${stock.stored.map((source) => `${source.name} (${formatQty(source.qty)})`).join(', ')}`,
 			]
 		})
 		if (missing.length)
