@@ -1,4 +1,4 @@
-import type { InventorySnapshot } from '#domain/inventory'
+import { emptyInventorySync, type InventorySnapshot } from '#domain/inventory'
 import type { InventoryFolder } from '#state/inventoryLive'
 import { emptyRoom, roomLiveSync, roomState, roomWriter } from '#state/Rooms'
 import { localPlans, SavedPlans } from '#state/SavedPlans'
@@ -515,15 +515,17 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 							...registry.get(roomState(game.id)),
 							liveSync: active,
 							hosting: active,
+							inventorySync: null,
 						})
 						return null
 					})
 				)
-				registry.set(roomWriter(game.id), (changes) => {
+				registry.set(roomWriter(game.id), (changes, _source, inventorySync) => {
 					const room = registry.get(roomState(game.id))
 					registry.set(roomState(game.id), {
 						...room,
 						inventory: { ...room.inventory, ...changes },
+						inventorySync: inventorySync ?? room.inventorySync,
 					})
 				})
 				let current: InventorySnapshot = {
@@ -562,6 +564,23 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p.click(button('Start live sync'))
 				expect(registry.get(roomState(game.id)).inventory.Ore).toBe(13)
 				yield* p.expect(Locator.text('Crafting Bars · In this plan')).toExist()
+				expect(
+					registry.get(roomState(game.id)).inventorySync?.stations[0]?.state
+				).toBe('running')
+				current = {
+					...current,
+					live: { session: 'world-a:load-1', sequence: 2 },
+					containers: current.containers.map((c) =>
+						c.kind === 'workstation'
+							? { ...c, workstation: { state: 'paused', recipeId: '12345' } }
+							: c
+					),
+				}
+				yield* TestClock.adjust('2 seconds')
+				expect(registry.get(roomState(game.id)).inventory.Ore).toBe(13)
+				expect(
+					registry.get(roomState(game.id)).inventorySync?.stations[0]?.state
+				).toBe('paused')
 				yield* p
 					.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
 					.toBeDisabled()
@@ -571,7 +590,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				})
 				current = {
 					...current,
-					live: { session: 'world-a:load-1', sequence: 2 },
+					live: { session: 'world-a:load-1', sequence: 3 },
 					containers: current.containers.map((c) =>
 						c.kind === 'backpack'
 							? { ...c, items: [{ id: 'ore', name: 'Ore', qty: 5 }] }
@@ -584,22 +603,33 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* TestClock.adjust('2 seconds')
 				expect(registry.get(roomState(game.id)).inventory.Ore).toBe(11)
 				expect(registry.get(localPlans(game.id))).toEqual(saved)
+				const complete = current
+				current = {
+					...current,
+					containers: current.containers.filter(
+						(c) => c.kind !== 'workstation'
+					),
+				}
+				yield* TestClock.adjust('2 seconds')
+				expect(registry.get(roomState(game.id)).inventory.Ore).toBe(11)
+				expect(registry.get(roomState(game.id)).inventorySync?.paused).toBe(
+					true
+				)
+				current = complete
 				registry.set(roomState(game.id), {
 					...registry.get(roomState(game.id)),
 					status: 'disconnected',
 					hosting: false,
 				})
 				yield* p.expect(button('Disconnect live sync')).toBeAbsent()
-				yield* p.expect(Locator.text('Selected workstations')).toBeAbsent()
 				yield* p
-					.expect(
-						HtmlLocator.role('group', { name: 'Bars workstation activity' })
-					)
-					.toBeAbsent()
+					.expect(Locator.text('Last known states. Live sync is paused.'))
+					.toExist()
 				registry.set(roomState(game.id), {
 					...registry.get(roomState(game.id)),
 					status: 'connected',
 					liveSync: false,
+					inventorySync: null,
 				})
 				yield* TestClock.adjust('2 seconds')
 				expect(registry.get(roomState(game.id)).inventory.Ore).toBe(11)
@@ -620,7 +650,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 	)
 
 	it.effect(
-		'locks manual inventory and crafting controls for a non-host room member',
+		'shares all live observations and locks inventory for a non-host room member',
 		() =>
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
@@ -630,8 +660,25 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					status: 'connected',
 					inventory: { Ore: 23 },
 					liveSync: true,
+					inventorySync: {
+						...emptyInventorySync,
+						stations: [
+							{
+								id: 'smelter',
+								name: 'Shared smelter',
+								state: 'running',
+								recipeId: '12345',
+							},
+						],
+						paused: false,
+					},
 				})
 				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p
+					.expect(
+						HtmlLocator.role('group', { name: 'Bars workstation activity' })
+					)
+					.toExist()
 				yield* p
 					.expect(HtmlLocator.role('spinbutton', { name: 'Ore owned' }))
 					.toBeDisabled()
@@ -646,13 +693,67 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p.expect(button('Import inventory')).toBeDisabled()
 				yield* p.expect(button('Set up live sync')).toBeDisabled()
 				yield* p.expect(button('Disconnect live sync')).toBeAbsent()
+				yield* p.expect(Locator.text('Shared smelter')).toExist()
+				yield* p.expect(Locator.text('Crafting Bars · In this plan')).toExist()
 				yield* p.click(button('Close inventory'))
 				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
 				yield* p.expect(button('Record Bars')).toBeDisabled()
+				const status = registry.get(roomState(game.id)).inventorySync
+				if (!status) throw new Error('Expected shared workstations')
+				registry.set(roomState(game.id), {
+					...registry.get(roomState(game.id)),
+					inventorySync: {
+						...status,
+						access: {
+							Ore: {
+								accessible: 0,
+								stored: [{ name: 'Shared chest', qty: 23 }],
+							},
+						},
+					},
+				})
+				yield* p.expect(Locator.text('6 Ore from Shared chest (23)')).toExist()
+				registry.set(roomState(game.id), {
+					...registry.get(roomState(game.id)),
+					inventorySync: {
+						...status,
+						access: { Ore: { accessible: 23, stored: [] } },
+					},
+				})
+				yield* p
+					.expect(HtmlLocator.role('note', { name: 'Bars collection needed' }))
+					.toBeAbsent()
+				registry.set(roomState(game.id), {
+					...registry.get(roomState(game.id)),
+					inventorySync: { ...status, paused: true },
+				})
+				yield* p
+					.expect(Locator.text('Sync paused · Last known craft'))
+					.toExist()
+				registry.set(roomState(game.id), {
+					...registry.get(roomState(game.id)),
+					inventorySync: {
+						...emptyInventorySync,
+						stations: [
+							{ id: 'smelter', name: 'Shared smelter', state: 'output-full' },
+						],
+						paused: false,
+					},
+				})
+				yield* p
+					.expect(
+						HtmlLocator.role('group', { name: 'Bars workstation activity' })
+					)
+					.toBeAbsent()
+				yield* p.click(button('Inventory (1)'))
+				yield* p.expect(Locator.text('Output full')).toExist()
 				registry.set(roomState(game.id), {
 					...registry.get(roomState(game.id)),
 					liveSync: false,
+					inventorySync: null,
 				})
+				yield* p.expect(Locator.text('Shared smelter')).toBeAbsent()
+				yield* p.click(button('Close inventory'))
 				yield* p.expect(button('Record Bars')).toBeDisabled(false)
 			})
 	)

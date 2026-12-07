@@ -71,6 +71,7 @@ const roomImplementation = Effect.gen(function* () {
 				yield* state.storage.put('snapshot', {
 					...snapshot,
 					liveSync: false,
+					inventorySync: null,
 					revision: snapshot.revision + 1,
 				})
 			}
@@ -87,12 +88,14 @@ const roomImplementation = Effect.gen(function* () {
 		): Effect.fn.Return<RoomServerMessage, never, RuntimeContext> {
 			const snapshot = yield* load()
 			if (
-				input.source === 'live' ? liveOwner !== connection : snapshot.liveSync
+				input.source === 'live'
+					? liveOwner !== connection
+					: snapshot.liveSync || input.inventorySync !== undefined
 			)
 				return {
 					type: 'error',
 					message:
-						input.source === 'live'
+						input.source === 'live' || input.inventorySync !== undefined
 							? 'Only the live-sync host can send live updates'
 							: 'Manual inventory updates are disabled during live sync',
 				}
@@ -130,6 +133,9 @@ const roomImplementation = Effect.gen(function* () {
 			const next = {
 				...snapshot,
 				inventory: inventory.value,
+				...(input.inventorySync !== undefined
+					? { inventorySync: input.inventorySync }
+					: {}),
 				revision: snapshot.revision + 1,
 			}
 			yield* state.storage.put('snapshot', next)
@@ -149,6 +155,7 @@ const roomImplementation = Effect.gen(function* () {
 			const next = {
 				...snapshot,
 				liveSync: active,
+				inventorySync: null,
 				revision: snapshot.revision + 1,
 			}
 			yield* state.storage.put('snapshot', next)
@@ -198,6 +205,7 @@ const roomImplementation = Effect.gen(function* () {
 					const snapshot = yield* Schema.decodeUnknownEffect(RoomSnapshot)({
 						...input,
 						liveSync: false,
+						inventorySync: null,
 					}).pipe(Effect.orDie)
 					yield* state.storage.put('snapshot', snapshot)
 					return snapshot

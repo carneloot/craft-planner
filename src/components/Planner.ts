@@ -1,5 +1,5 @@
 import { applyChange } from '#domain/craft'
-import { InventoryAccess, LiveWorkstation } from '#domain/inventory'
+import { InventorySync } from '#domain/inventory'
 import type { PlanNode, RecipeIndex } from '#domain/plan'
 import type { Recipe } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
@@ -114,11 +114,7 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	ClosedInventory: {},
 	ReplacedInventory: {},
 	SyncChanged: { active: Schema.Boolean },
-	WorkstationsChanged: {
-		stations: Schema.Array(LiveWorkstation),
-		access: InventoryAccess,
-		paused: Schema.Boolean,
-	},
+	InventorySyncChanged: { state: InventorySync },
 	RecordedCraft: {
 		item: Schema.String,
 		qty: Schema.Number,
@@ -161,7 +157,7 @@ type SavedPlanMessage = Exclude<
 			| 'ClosedInventory'
 			| 'ReplacedInventory'
 			| 'SyncChanged'
-			| 'WorkstationsChanged'
+			| 'InventorySyncChanged'
 			| 'RecordedCraft'
 			| 'ClickedUndo'
 			| 'ClickedShow'
@@ -251,9 +247,7 @@ export const Planner = Html.component({
 	restore: (model) => ({
 		...model,
 		liveInventory: false,
-		inventoryAccess: null,
-		workstations: [],
-		workstationSyncPaused: false,
+		inventorySync: null,
 	}),
 	props: Schema.Struct({ gameId: Schema.String }),
 	model: Schema.Struct({
@@ -266,9 +260,7 @@ export const Planner = Html.component({
 		open: Schema.NullOr(OpenStep),
 		inventoryOpen: Schema.Boolean,
 		liveInventory: Schema.Boolean,
-		inventoryAccess: Schema.NullOr(InventoryAccess),
-		workstations: Schema.Array(LiveWorkstation),
-		workstationSyncPaused: Schema.Boolean,
+		inventorySync: Schema.NullOr(InventorySync),
 		/** Recorded crafts, oldest first. Undo reverses the newest. */
 		recorded: Schema.Array(RecordedCraft),
 	}),
@@ -294,9 +286,7 @@ export const Planner = Html.component({
 		open: null,
 		inventoryOpen: false,
 		liveInventory: false,
-		inventoryAccess: null,
-		workstations: [],
-		workstationSyncPaused: false,
+		inventorySync: null,
 		recorded: [],
 	}),
 	update: ($, message) => {
@@ -358,18 +348,12 @@ export const Planner = Html.component({
 			case 'SyncChanged':
 				return $.evolve({
 					liveInventory: message.active,
-					inventoryAccess: null,
-					workstations: [],
-					workstationSyncPaused: false,
+					inventorySync: null,
 					recorded: [],
 					open: null,
 				})
-			case 'WorkstationsChanged':
-				return $.evolve({
-					inventoryAccess: message.access,
-					workstations: message.stations,
-					workstationSyncPaused: message.paused,
-				})
+			case 'InventorySyncChanged':
+				return $.evolve({ inventorySync: message.state })
 			case 'RecordedCraft': {
 				if (
 					$.model.liveInventory ||
@@ -443,16 +427,21 @@ export const Planner = Html.component({
 					(h.reads.room.id !== null && h.reads.room.status !== 'connected')
 				const index = indexFor(game)
 				const plan = planFor(index, saved)
+				const room = h.reads.room
+				const shared = room.id !== null && !room.hosting
+				const sync = shared ? room.inventorySync : model.inventorySync
+				const paused =
+					sync?.paused === true || (shared && room.status !== 'connected')
 				const collections = collectionNotices(
 					plan,
 					saved.inventory,
-					model.inventoryAccess,
-					model.workstationSyncPaused
+					sync?.access ?? null,
+					paused
 				)
 				const activities = craftingActivities(
-					model.workstations,
+					sync?.stations ?? [],
 					game,
-					model.workstationSyncPaused
+					paused
 				)
 				const kindOf = kindsFor(index, plan, saved.targets)
 				const where = model.tab === 'steps' ? 'steps' : 'graph'
@@ -570,12 +559,8 @@ export const Planner = Html.component({
 											Replaced: () => PlannerMessage.ReplacedInventory(),
 											SyncChanged: ({ active }) =>
 												PlannerMessage.SyncChanged({ active }),
-											WorkstationsChanged: ({ stations, access, paused }) =>
-												PlannerMessage.WorkstationsChanged({
-													stations,
-													access,
-													paused,
-												}),
+											InventorySyncChanged: (state) =>
+												PlannerMessage.InventorySyncChanged(state),
 										},
 									})
 								),

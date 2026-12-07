@@ -113,6 +113,34 @@ export const InventoryAccess = Schema.Record(
 )
 export type InventoryAccess = typeof InventoryAccess.Type
 
+/**
+ * All shareable live observations belong here. Both the local UI and rooms carry
+ * this whole value, so new fields do not need a separate room/event mapping.
+ * Transport handles, pairing tokens, and container selection stay host-local.
+ */
+export const InventorySync = Schema.Struct({
+	stations: Schema.Array(LiveWorkstation).check(Schema.isMaxLength(2000)),
+	access: InventoryAccess,
+	paused: Schema.Boolean,
+	updatedAt: Schema.String.check(
+		Schema.makeFilter(
+			(value) => value === '' || Option.isSome(DateTime.make(value))
+		)
+	),
+	error: Schema.String,
+	unknown: Count,
+})
+export type InventorySync = typeof InventorySync.Type
+
+export const emptyInventorySync: InventorySync = {
+	stations: [],
+	access: {},
+	paused: false,
+	updatedAt: '',
+	error: '',
+	unknown: 0,
+}
+
 export const readInventoryFile = Effect.fn('Inventory.readFile')(function* (
 	file: File,
 	gameId: string

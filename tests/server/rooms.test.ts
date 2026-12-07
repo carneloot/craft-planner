@@ -1,3 +1,4 @@
+import { emptyInventorySync, type InventorySync } from '#domain/inventory'
 import { ROOM_LIMITS, RoomRpcs, RoomsApi, RoomSnapshot } from '#domain/room'
 import { Effect, Exit, Layer, Queue, Scope, Stream } from 'effect'
 import * as HttpApiClient from 'effect/http-api/HttpApiClient'
@@ -15,6 +16,20 @@ import { createRoomRuntime } from '../../src/server/local'
 
 let runtime: Miniflare
 let persist: string
+
+const inventorySync: InventorySync = {
+	...emptyInventorySync,
+	access: { Wood: { accessible: 2, stored: [{ name: 'Base chest', qty: 8 }] } },
+	stations: [
+		{
+			id: 'smelter',
+			name: 'Base smelter',
+			state: 'running',
+			recipeId: '12345',
+		},
+	],
+	paused: false,
+}
 
 beforeAll(async () => {
 	await mkdir('.amp/in/orb-backup', { recursive: true })
@@ -60,18 +75,92 @@ const connect = (id: string) =>
 				changes: Record<string, number>,
 				requestId = crypto.randomUUID()
 			) => rpc.patch({ type: 'patch', requestId, revision, changes }),
-			livePatch: (revision: number, changes: Record<string, number>) =>
+			livePatch: (
+				revision: number,
+				changes: Record<string, number>,
+				status?: InventorySync
+			) =>
 				rpc.patch({
 					type: 'patch',
 					requestId: crypto.randomUUID(),
 					revision,
 					changes,
 					source: 'live',
+					...(status !== undefined ? { inventorySync: status } : {}),
 				}),
 		}
 	})
 
 describe('Effect HttpApi and RPC with real SQLite Durable Objects', () => {
+	it('shares host workstation-only changes with peers and late joiners, then clears on release', () =>
+		Effect.runPromise(
+			Effect.scoped(
+				Effect.gen(function* () {
+					const room = yield* create()
+					const host = yield* connect(room.id)
+					const peer = yield* connect(room.id)
+					yield* host.next
+					yield* peer.next
+					expect(
+						yield* peer.rpc.patch({
+							type: 'patch',
+							requestId: crypto.randomUUID(),
+							revision: 0,
+							changes: {},
+							inventorySync,
+						})
+					).toMatchObject({ type: 'error' })
+					yield* host.rpc.claimLiveSync()
+					yield* host.next
+					yield* peer.next
+					expect(yield* peer.livePatch(1, {}, inventorySync)).toMatchObject({
+						type: 'error',
+					})
+					expect(yield* host.livePatch(1, {}, inventorySync)).toMatchObject({
+						type: 'state',
+						inventorySync,
+					})
+					expect(yield* peer.next).toMatchObject({
+						inventory: room.inventory,
+						inventorySync,
+					})
+					const late = yield* connect(room.id)
+					expect(yield* late.next).toMatchObject({ inventorySync })
+					const paused = {
+						...inventorySync,
+						paused: true,
+						error: 'Export missing',
+					}
+					yield* host.livePatch(2, {}, paused)
+					expect(yield* peer.next).toMatchObject({
+						revision: 3,
+						inventory: room.inventory,
+						inventorySync: paused,
+					})
+					const stopped: InventorySync = {
+						...inventorySync,
+						stations: [
+							{ id: 'smelter', name: 'Base smelter', state: 'stopped' },
+						],
+						paused: false,
+					}
+					yield* host.livePatch(3, {}, stopped)
+					expect(yield* peer.next).toMatchObject({
+						revision: 4,
+						inventorySync: stopped,
+					})
+					yield* host.rpc.releaseLiveSync()
+					expect(yield* peer.next).toMatchObject({
+						inventory: room.inventory,
+						liveSync: false,
+						inventorySync: null,
+					})
+					yield* peer.rpc.claimLiveSync()
+					expect(yield* peer.next).toMatchObject({ inventorySync: null })
+				})
+			)
+		))
+
 	it('serializes competing live hosts and authorizes writes by socket identity', () =>
 		Effect.runPromise(
 			Effect.scoped(
@@ -225,13 +314,16 @@ describe('Effect HttpApi and RPC with real SQLite Durable Objects', () => {
 									yield* bystander.next
 								})
 							)
-							expect(yield* host.livePatch(1, { Wood: 7 })).toMatchObject({
+							expect(
+								yield* host.livePatch(1, { Wood: 7 }, inventorySync)
+							).toMatchObject({
 								type: 'state',
 								revision: 2,
 							})
 							expect(yield* peer.next).toMatchObject({
 								revision: 2,
 								liveSync: true,
+								inventorySync,
 							})
 						})
 					)
@@ -239,6 +331,7 @@ describe('Effect HttpApi and RPC with real SQLite Durable Objects', () => {
 						revision: 3,
 						liveSync: false,
 						inventory: { Wood: 7 },
+						inventorySync: null,
 					})
 					expect(yield* peer.patch(0, { Wood: 99 })).toMatchObject({
 						type: 'conflict',
@@ -266,7 +359,7 @@ describe('Effect HttpApi and RPC with real SQLite Durable Objects', () => {
 		)
 		await Effect.runPromise(host.next)
 		await Effect.runPromise(host.rpc.claimLiveSync())
-		await Effect.runPromise(host.livePatch(1, { Wood: 7 }))
+		await Effect.runPromise(host.livePatch(1, { Wood: 7 }, inventorySync))
 		await runtime.dispose()
 		await Effect.runPromise(Scope.close(scope, Exit.void))
 		runtime = await createRoomRuntime(persist)

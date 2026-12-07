@@ -6,6 +6,8 @@ import * as HttpApiSchema from 'effect/http-api/HttpApiSchema'
 import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
 
+import { InventorySync } from './inventory'
+
 export const ROOM_LIMITS = {
 	messageBytes: 512 * 1024,
 	inventoryBytes: 256 * 1024,
@@ -55,12 +57,22 @@ export const CreateRoom = Schema.Struct({
 })
 export type CreateRoom = typeof CreateRoom.Type
 
+/** Relay the same observations used locally, with a room payload bound. */
+const RoomInventorySync = InventorySync.check(
+	Schema.makeFilter(
+		(status) =>
+			new TextEncoder().encode(JSON.stringify(status)).byteLength <=
+			ROOM_LIMITS.inventoryBytes
+	)
+)
+
 export const RoomSnapshot = Schema.Struct({
 	id: RoomId,
 	gameId: RoomGameId,
 	inventory: RoomInventory,
 	revision: RoomRevision,
 	liveSync: Schema.optionalKey(Schema.Boolean),
+	inventorySync: Schema.optionalKey(Schema.NullOr(RoomInventorySync)),
 })
 export type RoomSnapshot = typeof RoomSnapshot.Type
 
@@ -70,6 +82,7 @@ export const RoomPatch = Schema.Struct({
 	revision: RoomRevision,
 	changes: RoomInventory,
 	source: Schema.optionalKey(Schema.Literal('live')),
+	inventorySync: Schema.optionalKey(RoomInventorySync),
 })
 export type RoomPatch = typeof RoomPatch.Type
 

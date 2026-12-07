@@ -1,8 +1,8 @@
 import {
-	InventoryAccess,
+	emptyInventorySync,
 	InventorySnapshot,
+	InventorySync,
 	inventoryPreview,
-	LiveWorkstation,
 	replaceInventory,
 	workstationLabels,
 	workstationOutput,
@@ -74,12 +74,8 @@ const InventoryContent = Html.component({
 		generation: Schema.Number,
 		sequence: Schema.Number,
 		selectionChanged: Schema.Boolean,
-		updatedAt: Schema.String,
-		liveError: Schema.String,
 		blocked: Schema.Boolean,
-		unknown: Schema.Number,
-		access: InventoryAccess,
-		workstations: Schema.Array(LiveWorkstation),
+		sync: InventorySync,
 		confirmingClear: Schema.Boolean,
 		notice: Schema.String,
 	}),
@@ -89,11 +85,7 @@ const InventoryContent = Html.component({
 		Closed: {},
 		Replaced: {},
 		SyncChanged: { active: Schema.Boolean },
-		WorkstationsChanged: {
-			stations: Schema.Array(LiveWorkstation),
-			access: InventoryAccess,
-			paused: Schema.Boolean,
-		},
+		InventorySyncChanged: { state: InventorySync },
 	}),
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
@@ -115,12 +107,8 @@ const InventoryContent = Html.component({
 		generation: 0,
 		sequence: -1,
 		selectionChanged: false,
-		updatedAt: '',
-		liveError: '',
 		blocked: false,
-		unknown: 0,
-		access: {},
-		workstations: [],
+		sync: emptyInventorySync,
 		confirmingClear: false,
 		notice: '',
 	}),
@@ -290,12 +278,8 @@ const InventoryContent = Html.component({
 					generation: $.model.generation + 1,
 					sequence: -1,
 					selectionChanged: false,
-					updatedAt: '',
-					liveError: '',
 					blocked: false,
-					unknown: 0,
-					access: {},
-					workstations: [],
+					sync: emptyInventorySync,
 					notice: '',
 				}).emit({ _tag: 'SyncChanged', active: true })
 			case 'RoomChanged':
@@ -308,9 +292,7 @@ const InventoryContent = Html.component({
 				return $.evolve({
 					live: null,
 					generation: $.model.generation + 1,
-					liveError: '',
-					access: {},
-					workstations: [],
+					sync: emptyInventorySync,
 					notice:
 						'Live sync stopped because the room connection changed. Set it up again to become the host.',
 				}).emit({ _tag: 'SyncChanged', active: false })
@@ -318,9 +300,7 @@ const InventoryContent = Html.component({
 				return $.evolve({
 					live: null,
 					generation: $.model.generation + 1,
-					liveError: '',
-					access: {},
-					workstations: [],
+					sync: emptyInventorySync,
 					notice: 'Live sync disconnected. Last good inventory retained.',
 				})
 					.emit({ _tag: 'SyncChanged', active: false })
@@ -364,13 +344,23 @@ const InventoryContent = Html.component({
 					message.generation !== $.model.generation
 				)
 					return $.model
-				const pause = (liveError: string, blocked = false) =>
-					$.evolve({ liveError, blocked }).emit({
-						_tag: 'WorkstationsChanged',
-						stations: $.model.workstations,
-						access: $.model.access,
-						paused: true,
+				const pause = (error: string, blocked = false) => {
+					const sync = { ...$.model.sync, error, paused: true }
+					const step = $.evolve({ sync, blocked }).emit({
+						_tag: 'InventorySyncChanged',
+						state: sync,
 					})
+					return room.id === null
+						? step
+						: step.run(
+								SetLiveInventory.make({
+									gameId: $.props.gameId,
+									roomId: room.id,
+									inventory: $.reads.saved.inventory,
+									inventorySync: sync,
+								})
+							)
+				}
 				if (!message.snapshot) return pause(message.error)
 				const snapshot = message.snapshot
 				if (!snapshot.live || snapshot.live.session !== live.session)
@@ -422,25 +412,28 @@ const InventoryContent = Html.component({
 							]
 						: []
 				)
+				const sync: InventorySync = {
+					updatedAt: snapshot.exportedAt,
+					error: '',
+					unknown: preview.unknown.length,
+					access: preview.access,
+					stations: workstations,
+					paused: false,
+				}
 				return $.evolve({
 					sequence: snapshot.live.sequence,
 					selectionChanged: false,
-					updatedAt: snapshot.exportedAt,
-					liveError: '',
-					unknown: preview.unknown.length,
-					access: preview.access,
-					workstations,
+					sync,
 				})
 					.emit({
-						_tag: 'WorkstationsChanged',
-						stations: workstations,
-						access: preview.access,
-						paused: false,
+						_tag: 'InventorySyncChanged',
+						state: sync,
 					})
 					.run(
 						SetLiveInventory.make({
 							gameId: $.props.gameId,
 							roomId: $.model.liveRoomId,
+							inventorySync: sync,
 							inventory: replaceInventory(
 								$.reads.saved.inventory,
 								preview.inventory,
@@ -493,13 +486,17 @@ const InventoryContent = Html.component({
 		const disconnected = room.id !== null && room.status !== 'connected'
 		const readOnly = disconnected || room.liveSync || model.claiming
 		const retained = replaceInventory(saved.inventory, {}, h.props.gameId)
-		const running = model.workstations.filter(
+		const shared = room.liveSync && !room.hosting ? room.inventorySync : null
+		const sync = shared ?? model.sync
+		const stations = sync.stations
+		const paused = sync.paused || disconnected
+		const running = stations.filter(
 			(station) => station.state === 'running'
 		).length
 		const liveStatus =
-			model.liveError ||
-			(model.updatedAt
-				? `Live sync · ${model.live?.source.kind === 'api' ? 'Companion API' : 'Export folder'} · Updated ${DateTime.formatLocal(DateTime.makeUnsafe(model.updatedAt), { timeStyle: 'medium' })} · ${model.live?.selected.length} selected container${model.live?.selected.length === 1 ? '' : 's'} · ${model.unknown} unmapped item types skipped`
+			sync.error ||
+			(sync.updatedAt
+				? `Live sync · ${shared ? 'Shared by room host' : model.live?.source.kind === 'api' ? 'Companion API' : 'Export folder'} · Updated ${DateTime.formatLocal(DateTime.makeUnsafe(sync.updatedAt), { timeStyle: 'medium' })}${model.live ? ` · ${model.live.selected.length} selected container${model.live.selected.length === 1 ? '' : 's'}` : ''} · ${sync.unknown} unmapped item types skipped`
 				: 'Live sync · Waiting for a fresh game update…')
 		const canClear =
 			!readOnly &&
@@ -513,7 +510,7 @@ const InventoryContent = Html.component({
 					)
 				: []
 		)
-		const workstations = model.workstations.map((station) => {
+		const workstations = stations.map((station) => {
 			const output = AsyncResult.isSuccess(h.queries.game)
 				? workstationOutput(station, h.queries.game.value)
 				: undefined
@@ -559,20 +556,20 @@ const InventoryContent = Html.component({
 							'min-h-11 cursor-pointer rounded-md px-2 text-sm text-ember hover:bg-hover focus-visible:outline-2 focus-visible:outline-ember'
 						)
 						.children(`Inventory (${formatQty(count)})`),
-					model.live &&
+					(model.live || shared) &&
 						!h.props.open &&
 						h.p
 							.attr('role', 'status')
 							.class('max-w-48 text-xs text-muted-foreground')
 							.children(
-								model.liveError
+								paused
 									? 'Live sync paused. Open Inventory for details.'
 									: 'Live inventory connected'
 							),
-					model.live &&
+					(model.live || shared) &&
 						!h.props.open &&
-						model.updatedAt &&
-						!model.liveError &&
+						sync.updatedAt &&
+						!paused &&
 						h.p
 							.class('max-w-48 text-xs text-muted-foreground')
 							.children(
@@ -636,7 +633,7 @@ const InventoryContent = Html.component({
 													})
 													.children('Close')
 											),
-										model.live &&
+										(model.live || shared) &&
 											h.section
 												.class(
 													'flex shrink-0 flex-col gap-2 border-b border-border px-5 py-3'
@@ -646,12 +643,14 @@ const InventoryContent = Html.component({
 														.attr('role', 'status')
 														.class(
 															'text-sm',
-															model.liveError
-																? 'text-ember'
-																: 'text-muted-foreground'
+															paused ? 'text-ember' : 'text-muted-foreground'
 														)
-														.children(liveStatus),
-													model.workstations.length > 0 &&
+														.children(
+															disconnected
+																? 'Last known states. Room disconnected.'
+																: liveStatus
+														),
+													stations.length > 0 &&
 														h.div.class('max-h-36 overflow-y-auto').children(
 															h.h3
 																.class('text-sm font-medium')
@@ -659,7 +658,7 @@ const InventoryContent = Html.component({
 															h.p
 																.class('text-xs text-muted-foreground')
 																.children(
-																	model.liveError
+																	paused
 																		? 'Last known states. Live sync is paused.'
 																		: 'Unfinished crafts do not count as owned. Plan matches use the output item, not the chosen recipe. Remaining time is unavailable.'
 																),
@@ -681,37 +680,39 @@ const InventoryContent = Html.component({
 																)
 															)
 														),
-													h.label
-														.class(
-															'flex min-h-11 cursor-pointer items-center gap-2 rounded px-2 text-sm hover:bg-hover'
-														)
-														.children(
-															h.input
-																.attrs({
-																	type: 'checkbox',
-																})
-																.disabled(
-																	disconnected ||
-																		model.blocked ||
-																		model.live.backpacks.length === 0
-																)
-																.checked(
-																	model.live.backpacks.some((id) =>
-																		model.live?.selected.includes(id)
-																	)
-																)
-																.on('change', (event) =>
-																	InventoryMessage.ToggledBackpack({
-																		included: event.checked,
+													model.live &&
+														h.label
+															.class(
+																'flex min-h-11 cursor-pointer items-center gap-2 rounded px-2 text-sm hover:bg-hover'
+															)
+															.children(
+																h.input
+																	.attrs({
+																		type: 'checkbox',
 																	})
-																),
-															'Include backpack'
-														),
-													FluidButton(h, {
-														children: 'Disconnect live sync',
-														variant: 'tertiary',
-														onPress: InventoryMessage.StoppedLive(),
-													})
+																	.disabled(
+																		disconnected ||
+																			model.blocked ||
+																			model.live.backpacks.length === 0
+																	)
+																	.checked(
+																		model.live.backpacks.some((id) =>
+																			model.live?.selected.includes(id)
+																		)
+																	)
+																	.on('change', (event) =>
+																		InventoryMessage.ToggledBackpack({
+																			included: event.checked,
+																		})
+																	),
+																'Include backpack'
+															),
+													model.live &&
+														FluidButton(h, {
+															children: 'Disconnect live sync',
+															variant: 'tertiary',
+															onPress: InventoryMessage.StoppedLive(),
+														})
 												),
 										model.importing
 											? h.div

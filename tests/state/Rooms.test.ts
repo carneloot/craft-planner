@@ -1,3 +1,4 @@
+import { emptyInventorySync, type InventorySync } from '#domain/inventory'
 import {
 	RoomPatch,
 	type RoomServerMessage,
@@ -105,8 +106,8 @@ const connectRoom = Effect.gen(function* () {
 				exit: { _tag: 'Success', value },
 			}),
 		write: (Wood: number) => registry.get(roomWriter(gameId))?.({ Wood }),
-		writeLive: (Wood: number) =>
-			registry.get(roomWriter(gameId))?.({ Wood }, 'live'),
+		writeLive: (Wood: number, status?: InventorySync) =>
+			registry.get(roomWriter(gameId))?.({ Wood }, 'live', status),
 		state: () => registry.get(roomState(gameId)),
 		respond: (request: RpcMessage.RequestEncoded, current: RoomSnapshot) => {
 			const patch = Schema.decodeUnknownSync(RoomPatch)(request.payload)
@@ -116,6 +117,9 @@ const connectRoom = Effect.gen(function* () {
 						...current,
 						revision: current.revision + 1,
 						inventory: { ...current.inventory, ...patch.changes },
+						...(patch.inventorySync !== undefined
+							? { inventorySync: patch.inventorySync }
+							: {}),
 					}
 				: current
 			socket.receive({
@@ -155,7 +159,19 @@ it.effect(
 			expect(room.state().hosting).toBe(true)
 			room.write(99)
 			expect(room.state().inventory.Wood).toBe(10)
-			room.writeLive(12)
+			const inventorySync: InventorySync = {
+				...emptyInventorySync,
+				stations: [
+					{
+						id: 'station',
+						name: 'Shared station',
+						state: 'running',
+						recipeId: '12345',
+					},
+				],
+				paused: false,
+			}
+			room.writeLive(12, inventorySync)
 			const write = yield* Queue.take(room.requests)
 			expect(Schema.decodeUnknownSync(RoomPatch)(write.payload).source).toBe(
 				'live'
@@ -163,6 +179,7 @@ it.effect(
 			const updated = room.respond(write, locked)
 			yield* room.until((state) => !state.pending)
 			expect(room.state().inventory.Wood).toBe(12)
+			expect(room.state().inventorySync).toEqual(inventorySync)
 			const release = yield* room.control(false).pipe(Effect.forkScoped)
 			const releaseRequest = yield* Queue.take(room.requests)
 			expect(releaseRequest.tag).toBe('releaseLiveSync')
@@ -170,6 +187,7 @@ it.effect(
 			room.reply(releaseRequest, { type: 'state', ...unlocked })
 			expect(yield* Fiber.join(release)).toBeNull()
 			expect(room.state().hosting).toBe(false)
+			expect(room.state().inventorySync).toBeNull()
 			room.writeLive(80)
 			expect(room.state().inventory.Wood).toBe(12)
 			room.write(7)

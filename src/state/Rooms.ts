@@ -1,3 +1,4 @@
+import { InventorySync } from '#domain/inventory'
 import {
 	RoomRpcs,
 	RoomsApi,
@@ -29,6 +30,7 @@ export const RoomState = Schema.Struct({
 	pending: Schema.Boolean,
 	liveSync: Schema.Boolean,
 	hosting: Schema.Boolean,
+	inventorySync: Schema.NullOr(InventorySync),
 	error: Schema.NullOr(Schema.String),
 })
 export type RoomState = typeof RoomState.Type
@@ -41,6 +43,7 @@ export const emptyRoom: RoomState = {
 	pending: false,
 	liveSync: false,
 	hosting: false,
+	inventorySync: null,
 	error: null,
 }
 
@@ -55,7 +58,11 @@ export const Rooms = UiAtom.family(roomState, {
 /** A scoped connection consumes these writes in order through its RPC client. */
 export const roomWriter = Atom.family((_gameId: string) =>
 	Atom.make<
-		| ((changes: Readonly<Record<string, number>>, source?: 'live') => void)
+		| ((
+				changes: Readonly<Record<string, number>>,
+				source?: 'live',
+				inventorySync?: InventorySync
+		  ) => void)
 		| null
 	>(null).pipe(Atom.keepAlive)
 )
@@ -206,6 +213,7 @@ export const roomConnection = (gameId: string, id: string) => {
 					status: 'connected',
 					liveSync,
 					hosting: registry.get(state).hosting && liveSync,
+					inventorySync: liveSync ? (snapshot.inventorySync ?? null) : null,
 				})
 				publish()
 			}
@@ -264,7 +272,7 @@ export const roomConnection = (gameId: string, id: string) => {
 						)
 					)
 				)
-				registry.set(writer, (changes, source) => {
+				registry.set(writer, (changes, source, inventorySync) => {
 					const room = registry.get(state)
 					if (
 						!connected ||
@@ -285,6 +293,11 @@ export const roomConnection = (gameId: string, id: string) => {
 							),
 						changes: { ...queued?.changes, ...changes },
 						...(source === 'live' ? { source } : {}),
+						...((inventorySync ?? queued?.inventorySync) !== undefined
+							? {
+									inventorySync: inventorySync ?? queued?.inventorySync,
+								}
+							: {}),
 					}
 					registry.set(state, { ...registry.get(state), error: null })
 					publish()

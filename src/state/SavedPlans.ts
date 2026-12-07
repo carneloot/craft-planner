@@ -1,3 +1,4 @@
+import { InventorySync } from '#domain/inventory'
 import { Stack } from '#domain/Recipe'
 import { Effect, Schema } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
@@ -87,13 +88,14 @@ export class SetLiveInventory extends Command.Service<SetLiveInventory>()(
 			gameId: Schema.String,
 			roomId: Schema.NullOr(Schema.String),
 			inventory: Schema.Record(Schema.String, Schema.Number),
+			inventorySync: InventorySync,
 		},
 	}
 ) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
 			const registry = yield* AtomRegistry.AtomRegistry
-			return ({ gameId, roomId, inventory }) =>
+			return ({ gameId, roomId, inventory, inventorySync }) =>
 				Effect.sync(() => {
 					const room = registry.get(roomState(gameId))
 					if (room.id !== roomId) return
@@ -102,8 +104,12 @@ export class SetLiveInventory extends Command.Service<SetLiveInventory>()(
 						registry.set(localPlans(gameId), { ...local, inventory })
 					} else if (room.status === 'connected' && room.hosting) {
 						const changes = inventoryChanges(room.inventory, inventory)
-						if (Object.keys(changes).length > 0)
-							registry.get(roomWriter(gameId))?.(changes, 'live')
+						if (
+							Object.keys(changes).length > 0 ||
+							JSON.stringify(inventorySync) !==
+								JSON.stringify(room.inventorySync)
+						)
+							registry.get(roomWriter(gameId))?.(changes, 'live', inventorySync)
 					}
 				})
 		})
