@@ -198,11 +198,20 @@ layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
 						GetGame.toLayer(() =>
 							Effect.succeed({
 								...game,
+								items: {
+									...game.items,
+									...Object.fromEntries(
+										[3, 9, 10].map((level) => [
+											`progress:flame:${level}`,
+											{ name: `Flame Level ${level}` },
+										])
+									),
+								},
 								recipes: [
 									...game.recipes,
 									...[3, 9, 10].map((level) => ({
 										id: `flame-${level}`,
-										output: { item: `Flame Level ${level}`, qty: 1 },
+										output: { item: `progress:flame:${level}`, qty: 1 },
 										inputs: [],
 										stations: [],
 									})),
@@ -237,9 +246,9 @@ layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
 					...saved,
 					inventory: {
 						Ore: 7,
-						'Flame Level 3': 1,
-						'Flame Level 9': 1,
-						'Altar Level 2': 1,
+						'progress:flame:3': 1,
+						'progress:flame:9': 1,
+						'progress:altar:2': 1,
 					},
 				})
 			})
