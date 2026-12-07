@@ -1,7 +1,11 @@
--- EMF Lua >=1.21, API >=29. All ECS access stays inside the command's world callback.
+-- EMF Lua >=1.21, API >=29. All ECS access stays inside world callbacks.
 -- Source evidence and the conservative chest predicate are documented in API.md.
 local GENERIC = 4
 local EXPORT_DIR = emf.dir .. "\\export\\"
+local LIVE_PATH = EXPORT_DIR .. "inventory-live.json"
+local API_PATH = EXPORT_DIR .. "inventory-api.json"
+local GENERATION_PATH = EXPORT_DIR .. "inventory-live-generation.txt"
+local MAX_SAFE_INTEGER = 9007199254740991
 
 local function item_name(id)
   local name = emf.item_name(id, "game")
@@ -82,19 +86,16 @@ local function encode_snapshot(snapshot)
   end)
   return '{"version":1,"game":"enshrouded","exportedAt":' .. encode(snapshot.exportedAt)
     .. ',"language":' .. encode(snapshot.language) .. ',"radius":' .. encode(snapshot.radius)
-    .. ',"containers":' .. containers .. ',"diagnostics":' .. encode(snapshot.diagnostics) .. '}'
+    .. ',"containers":' .. containers .. ',"diagnostics":' .. encode(snapshot.diagnostics)
+    .. (snapshot.live and ',"live":' .. encode(snapshot.live) or '') .. '}'
 end
 
-local function export(world, args)
-  -- Default EMF commands allow chat admins. Explicitly reject ALL chat senders, even admins.
-  local sender = emf.sender()
-  if not sender or sender.chat then error("Use the hosting game's local EMF console, not chat") end
+local function snapshot_of(world)
   if not world:is_server() then error("Export requires a world you host") end
   local host = emf.local_player()
   if not host or host == 0 or not world:get("PlayerState", host) then
     error("No local host player; dedicated servers and joined games are not supported")
   end
-  if #args ~= 0 then error("This command takes no arguments; set radius in the mod settings") end
   local radius = emf.setting("radius")
   if type(radius) ~= "number" or radius ~= radius or radius < 1 or radius > 100 then
     error("Set the export radius to 1-100 metres in the mod settings")
@@ -105,7 +106,7 @@ local function export(world, args)
   if not setup or not setup.isInitialized then error("Host inventory is not initialized") end
   local containers = {{id = "backpack:" .. tostring(host), name = "Host backpack and action bar",
     kind = "backpack", items = items_of(world, host, setup, true)}}
-  local diagnostics = {exporterVersion = "0.1.3", scanned = 0, no_position = 0,
+  local diagnostics = {exporterVersion = "0.3.1", scanned = 0, no_position = 0,
     outside_radius = 0, nearby = 0, accepted = 0, rejected = {}, candidates = {}}
   local seen = {[host] = true}
   for _, id in ipairs(world:entities()) do
@@ -144,9 +145,28 @@ local function export(world, args)
   end
   table.sort(containers, function(a, b) return a.id < b.id end)
   local language = emf.language()
-  local snapshot = {version = 1, game = "enshrouded", exportedAt = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+  return {version = 1, game = "enshrouded", exportedAt = os.date("!%Y-%m-%dT%H:%M:%SZ"),
     language = language and language ~= "" and language or "unknown", radius = radius,
     containers = containers, diagnostics = diagnostics}
+end
+
+local function write_file(path, text)
+  local file, why = io.open(path, "wb")
+  if not file then error("Cannot open " .. path .. ": " .. tostring(why)) end
+  -- Close even when the write raises, so a transient Windows sharing error cannot leak a handle.
+  local ok, written, write_error = pcall(file.write, file, text, "\n")
+  local closed, close_error = file:close()
+  if not ok or not written or not closed then
+    error("Export incomplete at " .. path .. ": " .. tostring(not ok and written or write_error or close_error))
+  end
+end
+
+local function export(world, args)
+  -- Default EMF commands allow chat admins. Explicitly reject ALL chat senders, even admins.
+  local sender = emf.sender()
+  if not sender or sender.chat then error("Use the hosting game's local EMF console, not chat") end
+  if #args ~= 0 then error("This command takes no arguments; set radius in the mod settings") end
+  local snapshot = snapshot_of(world)
   -- Derive the filename from the same UTC timestamp stored inside the snapshot.
   -- Read and encode everything before opening any export file. Never accept a caller's path.
   local json = encode_snapshot(snapshot)
@@ -159,19 +179,95 @@ local function export(world, args)
     suffix = suffix + 1
     path = stem .. "-" .. tostring(suffix) .. ".json"
   end
-  local file, why = io.open(path, "wb")
-  if not file then error("Cannot open " .. path .. ": " .. tostring(why)) end
-  local written, write_error = file:write(json, "\n")
-  local closed, close_error = file:close()
-  if not written or not closed then
-    error("Export incomplete at " .. path .. ": " .. tostring(write_error or close_error))
-  end
+  write_file(path, json)
   emf.reply(string.format("Exported host bag and %d loaded placed storage chests within %.1f m to %s. Scanned %d entities; %d nearby. Scan diagnostics included.%s",
-    #containers - 1, radius, path, diagnostics.scanned, diagnostics.nearby,
+    #snapshot.containers - 1, snapshot.radius, path, snapshot.diagnostics.scanned, snapshot.diagnostics.nearby,
     snapshot.language == "unknown" and " Game language unavailable; item names may be internal debug names requiring manual matches." or ""))
 end
 
 emf.command("export", ": write a timestamped host inventory snapshot to the mod's export folder", function(world, args)
   local ok, why = pcall(export, world, args)
   if not ok then emf.reply("Inventory export failed: " .. tostring(why)) end
+end)
+
+-- Reserve one durable generation per Lua load, not a time/random/entity-ID based reload identity.
+-- A corrupt generation file fails closed rather than accidentally reusing an old live session.
+local generation
+local function reload_generation()
+  if generation then return generation end
+  local file, why, code = io.open(GENERATION_PATH, "rb")
+  local previous = 0
+  if file then
+    local text = file:read("*a")
+    file:close()
+    local digits = text and text:match("^generation:(%d+):end\n$")
+    previous = digits and tonumber(digits)
+    if not previous or previous >= MAX_SAFE_INTEGER then error("Invalid live generation file; see the mod README before resetting " .. GENERATION_PATH) end
+  elseif code ~= 2 then
+    error("Cannot read live generation file: " .. tostring(why))
+  end
+  local reserved = previous + 1
+  write_file(GENERATION_PATH, "generation:" .. string.format("%.0f", reserved) .. ":end")
+  generation = reserved
+  return generation
+end
+
+local session, sequence, next_at, last_at, last_error, published_mode, retry_at, last_interval
+local last_transport, transport_generation = nil, 0
+local function live_tick(world)
+  local now = os.time()
+  local mode = emf.setting("live_export") == true and emf.setting("live_transport") or "disabled"
+  if mode ~= "folder" and mode ~= "api" then mode = "disabled" end
+  if mode ~= published_mode then
+    if retry_at and now >= retry_at - 2 and now < retry_at then return end
+    retry_at = now + 2
+    -- Invalidate BOTH old destinations before publishing the new mode. A failed clear
+    -- blocks the transition; never publish simultaneously usable files. No rename is
+    -- assumed on Windows. Tombstones and partial writes fail snapshot validation.
+    write_file(LIVE_PATH, '{"disabled":true}')
+    write_file(API_PATH, '{"disabled":true}')
+    published_mode, retry_at = mode, nil
+    next_at = nil
+  end
+  if mode == "disabled" then return end
+  if mode ~= last_transport then
+    last_transport, transport_generation = mode, transport_generation + 1
+  end
+  if not world or not world:is_server() then return end
+  local interval = emf.setting("live_interval")
+  if type(interval) ~= "number" or interval ~= interval or interval < 1 or interval > 60 or interval % 1 ~= 0 then
+    error("Set the live sync interval to 1-60 whole seconds in the mod settings")
+  end
+  -- Publish a changed interval immediately without changing the connected session.
+  if interval ~= last_interval then next_at, last_interval = nil, interval end
+  -- os.time is wall time, not CPU time or the game's variable tick rate. Rebase after a clock rollback.
+  if last_at and now < last_at then next_at = now + interval end
+  last_at = now
+  if next_at and now < next_at then return end
+  next_at = now + interval -- throttle failures too; never catch up by scanning repeatedly
+  local token, world_session = emf.session_token(), emf.session()
+  if type(token) ~= "string" or token == "" or type(world_session) ~= "number" or world_session <= 0 then
+    error("No active hosted session")
+  end
+  local snapshot = snapshot_of(world)
+  local identity = token .. ":" .. tostring(world_session) .. ":" .. string.format("%.0f", reload_generation())
+    .. ":" .. mode .. ":" .. tostring(transport_generation)
+  if identity ~= session then session, sequence = identity, -1 end
+  if sequence >= MAX_SAFE_INTEGER then error("Live sequence exhausted; reload the mod") end
+  sequence = sequence + 1 -- attempts consume a sequence too, including partial writes
+  snapshot.live = {session = session, sequence = sequence, transport = mode, intervalSeconds = interval}
+  local json = encode_snapshot(snapshot)
+  -- Deliberate in-place write: Windows cannot reliably rename over an open destination.
+  -- The browser retains its last valid snapshot and retries transient partial/locked reads.
+  write_file(mode == "api" and API_PATH or LIVE_PATH, json)
+  last_error = nil
+end
+
+emf.on_tick(function(world)
+  local ok, why = pcall(live_tick, world)
+  if not ok and tostring(why) ~= last_error then
+    last_error = tostring(why)
+    -- Logging must not let an export failure escape and pause the entire Lua mod.
+    pcall(emf.log, "Live inventory export failed: " .. last_error)
+  end
 end)

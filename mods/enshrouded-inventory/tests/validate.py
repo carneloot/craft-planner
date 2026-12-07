@@ -6,25 +6,38 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "main.lua").read_text()
 manifest = json.loads((ROOT / "mod.json").read_text())
 assert manifest["id"] == "planner_inventory"
+assert manifest["version"] == "0.3.1"
+assert 'VERSION = "0.3.1"' in (ROOT / "companion.py").read_text()
+assert (ROOT / "start-companion.cmd").is_file()
 assert manifest["emf"] >= 29 and manifest["depends"]["lua"] == ">=1.21"
 assert (ROOT / manifest["main"]).is_file()
 assert (ROOT / "export" / "README.txt").is_file()
 assert 'local GENERIC = 4' in source
 assert 'emf.dir .. "\\\\export\\\\"' in source
-assert len(re.findall(r"io\.open\(", source)) == 2
+assert len(re.findall(r"io\.open\(", source)) == 3
+live_setting = next(s for s in manifest["settings"] if s["key"] == "live_export")
+assert live_setting["type"] == "bool" and live_setting["default"] is False and live_setting["live"] is True
+transport_setting = next(s for s in manifest["settings"] if s["key"] == "live_transport")
+assert transport_setting["type"] == "select" and transport_setting["default"] == "folder"
+assert transport_setting["options"] == ["folder", "api"] and transport_setting["live"] is True
+interval_setting = next(s for s in manifest["settings"] if s["key"] == "live_interval")
+assert interval_setting["type"] == "slider" and interval_setting["live"] is True
+assert [interval_setting[key] for key in ["min", "max", "step", "default"]] == [1, 60, 1, 2]
 assert not re.search(r"\{\s*players\s*=\s*true", source)
 assert set(re.findall(r"emf\.(\w+)\s*\(", source)) <= {
     "item_name", "item_info", "sender", "local_player", "setting", "language", "reply", "command",
+    "session", "session_token", "on_tick",
 }
 assert set(re.findall(r"world:(\w+)\s*\(", source)) <= {
     "get", "template", "is_server", "position", "entities",
 }
-assert set(re.findall(r"os\.(\w+)\s*\(", source)) == {"date"}
+assert set(re.findall(r"os\.(\w+)\s*\(", source)) == {"date", "time"}
 print("Static manifest, fixed-folder, private-command, and read-only API checks passed")
 
 lua = shutil.which("lua5.4") or shutil.which("lua")
@@ -35,14 +48,22 @@ result = subprocess.run(
 )
 print(result.stderr, end="")
 snapshots = [json.loads(line) for line in result.stdout.splitlines()]
-assert len(snapshots) == 3
+assert len(snapshots) == 22
 for snapshot in snapshots:
-    assert set(snapshot) == {"version", "game", "exportedAt", "language", "radius", "containers", "diagnostics"}
+    assert set(snapshot) == {"version", "game", "exportedAt", "language", "radius", "containers", "diagnostics"} | ({"live"} if "live" in snapshot else set())
     assert snapshot["version"] == 1 and snapshot["game"] == "enshrouded"
     assert snapshot["radius"] == 5
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", snapshot["exportedAt"])
     timestamp = datetime.datetime.fromisoformat(snapshot["exportedAt"].replace("Z", "+00:00"))
-    assert timestamp == datetime.datetime(2026, 12, 31, 23, 59, 59, tzinfo=datetime.timezone.utc)
+    assert timestamp.tzinfo == datetime.timezone.utc
+    if "live" not in snapshot:
+        assert timestamp == datetime.datetime(2026, 12, 31, 23, 59, 59, tzinfo=datetime.timezone.utc)
+    else:
+        assert set(snapshot["live"]) == {"session", "sequence", "transport", "intervalSeconds"}
+        assert type(snapshot["live"]["intervalSeconds"]) is int and 1 <= snapshot["live"]["intervalSeconds"] <= 60
+        assert snapshot["live"]["transport"] in {"folder", "api"}
+        assert isinstance(snapshot["live"]["session"], str) and snapshot["live"]["session"]
+        assert type(snapshot["live"]["sequence"]) is int and 0 <= snapshot["live"]["sequence"] <= 2**53 - 1
     assert isinstance(snapshot["containers"], list)
     ids = [c["id"] for c in snapshot["containers"]]
     assert len(ids) == len(set(ids))
@@ -56,7 +77,7 @@ for snapshot in snapshots:
             assert isinstance(item["id"], str) and isinstance(item["name"], str)
             assert type(item["qty"]) is int and item["qty"] > 0
 
-full, empty, known_storage = snapshots
+full, empty, known_storage = snapshots[:3]
 diagnostics = full["diagnostics"]
 assert diagnostics["exporterVersion"] == manifest["version"]
 assert diagnostics["scanned"] == diagnostics["nearby"] + diagnostics["no_position"] + diagnostics["outside_radius"]
@@ -95,3 +116,31 @@ assert known_storage["diagnostics"]["rejected"] == {
 }
 assert known_storage["diagnostics"]["outside_radius"] == 1
 print("Independent JSON contract checks passed: categories, exclusions, quantities, IDs, Unicode, UTC, empty arrays")
+
+live = snapshots[3:]
+assert len(live) == 19
+assert live[0]["containers"] == live[1]["containers"], "unchanged inventories still need a heartbeat"
+assert [s["live"]["sequence"] for s in live[:5]] == [0, 1, 2, 0, 0]
+assert live[0]["live"]["session"] == live[2]["live"]["session"]
+assert live[2]["live"]["session"] != live[3]["live"]["session"] != live[4]["live"]["session"]
+assert live[3]["exportedAt"] == live[4]["exportedAt"], "reload test must not rely on time changing"
+assert [c["id"] for c in live[2]["containers"]] == ["backpack:7", "chest:20"]
+assert [s["live"]["sequence"] for s in live[5:9]] == [3, 5, 7, 9], "failed attempts must not reuse sequences"
+assert live[9]["live"]["sequence"] == 10
+assert live[10]["live"]["session"] != live[9]["live"]["session"]
+assert live[10]["live"]["sequence"] == 0
+times = [datetime.datetime.fromisoformat(s["exportedAt"].replace("Z", "+00:00")) for s in live[:4]]
+assert times[0].timestamp() == 1798761599, "heartbeat UTC must match the mocked wall clock"
+assert [(b - a).total_seconds() for a, b in zip(times, times[1:])] == [2, 2, 2]
+print("Independent live JSON checks passed: heartbeat, 2-second spacing, disappearing IDs, world/reload identities, safe sequences and failure recovery")
+assert [s["live"]["transport"] for s in live[11:14]] == ["api", "folder", "api"]
+assert [s["live"]["sequence"] for s in live[11:14]] == [0, 0, 0]
+assert len({s["live"]["session"] for s in live[11:14]}) == 3, "switching back must not reuse a session with reset sequences"
+print("Transport checks passed: fresh other-mode invalidation, disabled tombstones, locked-file refusal and recovery")
+assert [s["live"]["intervalSeconds"] for s in live[-5:]] == [60, 60, 1, 1, 2]
+assert len({s["live"]["session"] for s in live[-5:]}) == 1, "interval changes must not disconnect the browser"
+assert [s["live"]["sequence"] for s in live[-5:]] == [1, 2, 3, 4, 5]
+interval_times = [datetime.datetime.fromisoformat(s["exportedAt"].replace("Z", "+00:00")) for s in live[-5:]]
+assert [(b - a).total_seconds() for a, b in zip(interval_times, interval_times[1:])] == [60, 0, 1, 6]
+print("Configurable interval checks passed: 1/60-second boundaries, immediate live changes, stable session and invalid settings")
+subprocess.run([sys.executable, "-B", str(ROOT / "tests" / "test_companion.py"), "-v"], check=True)

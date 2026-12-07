@@ -1,0 +1,572 @@
+import type { InventorySnapshot } from '#domain/inventory'
+import type { InventoryFolder } from '#state/inventoryLive'
+import { SavedPlans } from '#state/SavedPlans'
+import { afterEach, expect, layer, vi } from '@effect/vitest'
+import { DateTime, Deferred, Effect } from 'effect'
+import { AtomRegistry } from 'effect/reactivity'
+import { TestClock } from 'effect/testing'
+import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
+
+import { Planner } from '../../src/components/Planner.ts'
+import { game, helmetPlan, uiLayer } from '../fixtures.ts'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const saved = { ...helmetPlan, inventory: { Wood: 91, 'Flame Level 3': 1 } }
+const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
+const snapshot: InventorySnapshot = {
+	version: 1,
+	game: game.id,
+	exportedAt: '1970-01-01T00:00:00.000Z',
+	language: 'en_us',
+	radius: 25,
+	live: { session: 'world-a:load-1', sequence: 1 },
+	containers: [
+		{
+			id: 'bag',
+			name: 'Host bag',
+			kind: 'backpack',
+			items: [{ id: 'ore', name: 'Ore', qty: 2 }],
+		},
+		{
+			id: 'chest',
+			name: 'Base chest',
+			kind: 'chest',
+			items: [{ id: 'ore', name: 'Ore', qty: 7 }],
+		},
+		{
+			id: 'excluded',
+			name: 'Other chest',
+			kind: 'chest',
+			items: [{ id: 'ore', name: 'Ore', qty: 100 }],
+		},
+	],
+}
+
+layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
+	it.effect(
+		'follows the advertised interval, accepts slow heartbeats, and adapts live without reconnecting',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				let current: InventorySnapshot = {
+					...snapshot,
+					containers: snapshot.containers.slice(0, 2),
+					live: { session: 'world-a:load-1', sequence: 1, intervalSeconds: 60 },
+				}
+				vi.stubGlobal(
+					'showDirectoryPicker',
+					async (): Promise<InventoryFolder> => ({
+						name: 'export',
+						getFileHandle: async () => ({
+							getFile: async () =>
+								new File([JSON.stringify(current)], 'inventory-live.json'),
+						}),
+					})
+				)
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p.click(button('Inventory (2)'))
+				yield* p.click(button('Set up live sync'))
+				yield* p.click(button('Choose export folder'))
+				yield* p.click(button('Match items'))
+				yield* p.click(button('Review replacement'))
+				yield* p.click(button('Start live sync'))
+				yield* p.click(button('Close inventory'))
+				current = {
+					...current,
+					live: { session: 'world-a:load-1', sequence: 2, intervalSeconds: 60 },
+					containers: current.containers.map((c) =>
+						c.kind === 'backpack'
+							? { ...c, items: [{ id: 'ore', name: 'Ore', qty: 3 }] }
+							: c
+					),
+				}
+				yield* TestClock.adjust('59 seconds')
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(9)
+				yield* TestClock.adjust('1 second')
+				yield* p.expect(Locator.text('Live inventory connected')).toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(10)
+				yield* TestClock.adjust('59 seconds')
+				current = {
+					...current,
+					exportedAt: '1970-01-01T00:01:59Z',
+					live: { session: 'world-a:load-1', sequence: 3, intervalSeconds: 1 },
+					containers: current.containers.map((c) =>
+						c.kind === 'backpack'
+							? { ...c, items: [{ id: 'ore', name: 'Ore', qty: 4 }] }
+							: c
+					),
+				}
+				yield* TestClock.adjust('1 second')
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(11)
+				current = {
+					...current,
+					exportedAt: '1970-01-01T00:02:00Z',
+					live: { session: 'world-a:load-1', sequence: 4, intervalSeconds: 1 },
+					containers: current.containers.map((c) =>
+						c.kind === 'backpack'
+							? { ...c, items: [{ id: 'ore', name: 'Ore', qty: 5 }] }
+							: c
+					),
+				}
+				yield* TestClock.adjust('1 second')
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(12)
+				yield* TestClock.adjust('10 seconds')
+				yield* p
+					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
+					.toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(12)
+			})
+	)
+
+	it.effect(
+		'pairs with the companion, polls without folder access, and retains counts across API outages',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				let status = 401
+				let current: InventorySnapshot = {
+					...snapshot,
+					live: { session: 'world-a:load-1', sequence: 1, transport: 'folder' },
+				}
+				let hanging = false
+				vi.stubGlobal('showDirectoryPicker', undefined)
+				vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+					expect(url).toBe('http://127.0.0.1:43189/v1/inventory')
+					expect(new Headers(options.headers).get('Authorization')).toBe(
+						'Bearer test-pairing-token'
+					)
+					expect(options.credentials).toBe('omit')
+					expect(options.redirect).toBe('error')
+					if (hanging) return new Promise<Response>(() => {})
+					return new Response(JSON.stringify(current), { status })
+				})
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p.click(button('Inventory (2)'))
+				yield* p.click(button('Set up live sync'))
+				yield* p.click(HtmlLocator.role('radio', { name: 'Companion API' }))
+				yield* p.type(HtmlLocator.label('Pairing token'), 'test-pairing-token')
+				yield* p.click(button('Connect to companion'))
+				yield* p
+					.expect(HtmlLocator.role('alert'))
+					.toHaveText(/Pairing token rejected/)
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+				status = 200
+				yield* p.click(button('Connect to companion'))
+				yield* p
+					.expect(HtmlLocator.role('alert'))
+					.toHaveText(/different connection method/)
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+				current = {
+					...snapshot,
+					live: { session: 'world-a:load-1', sequence: 1, transport: 'api' },
+				}
+				yield* p.click(button('Connect to companion'))
+				yield* p.change(
+					HtmlLocator.role('checkbox', { name: 'Include Other chest' }),
+					{ checked: false }
+				)
+				yield* p.click(button('Match items'))
+				yield* p.click(button('Review replacement'))
+				yield* p.click(button('Start live sync'))
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
+					.toHaveValue('9')
+				yield* p.change(
+					HtmlLocator.role('checkbox', { name: 'Include backpack' }),
+					{ checked: false }
+				)
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
+					.toHaveValue('7')
+				yield* p.click(button('Close inventory'))
+				status = 503
+				yield* TestClock.adjust('2 seconds')
+				yield* p
+					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
+					.toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(7)
+				status = 200
+				current = {
+					...snapshot,
+					exportedAt: '1970-01-01T00:00:04Z',
+					live: { session: 'world-a:load-1', sequence: 2, transport: 'api' },
+					containers: snapshot.containers.map((c) =>
+						c.id === 'chest'
+							? { ...c, items: [{ id: 'ore', name: 'Ore', qty: 3 }] }
+							: c
+					),
+				}
+				yield* TestClock.adjust('2 seconds')
+				yield* p.expect(Locator.text('Live inventory connected')).toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+					Ore: 3,
+					'Flame Level 3': 1,
+				})
+				hanging = true
+				yield* TestClock.adjust('7 seconds')
+				yield* p.click(button('Inventory (2)'))
+				yield* p
+					.expect(
+						Locator.text('The companion did not respond within five seconds.')
+					)
+					.toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(3)
+				yield* p.click(button('Disconnect live sync'))
+				current = { ...snapshot, exportedAt: '1970-01-01T00:00:06Z' }
+				yield* TestClock.adjust('2 seconds')
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(3)
+				expect(localStorage.getItem(`craft-planner:${game.id}`)).not.toContain(
+					'test-pairing-token'
+				)
+			})
+	)
+
+	it.effect(
+		'toggles backpack counts without reconnecting, retains selected chest safety, and stops on session changes',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				let current = snapshot
+				let malformed = false
+				const folder: InventoryFolder = {
+					name: 'export',
+					getFileHandle: async () => ({
+						getFile: async () =>
+							new File(
+								[malformed ? '{' : JSON.stringify(current)],
+								'inventory-live.json'
+							),
+					}),
+				}
+				vi.stubGlobal('showDirectoryPicker', async () => folder)
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p.click(button('Inventory (2)'))
+				yield* p.click(button('Set up live sync'))
+				yield* p.click(button('Choose export folder'))
+				yield* p.change(
+					HtmlLocator.role('checkbox', { name: 'Include Other chest' }),
+					{ checked: false }
+				)
+				yield* p.click(button('Match items'))
+				yield* p.click(button('Review replacement'))
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+				yield* p.click(button('Start live sync'))
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
+					.toHaveValue('9')
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
+					.toBeDisabled()
+				expect(registry.get(SavedPlans.family(game.id))).toEqual({
+					...saved,
+					inventory: { Ore: 9, 'Flame Level 3': 1 },
+				})
+				const backpack = HtmlLocator.role('checkbox', {
+					name: 'Include backpack',
+				})
+				yield* p.expect(backpack).toBeChecked()
+				yield* p.change(backpack, { checked: false })
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
+					.toHaveValue('7')
+				yield* p.change(backpack, { checked: true })
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
+					.toHaveValue('9')
+				yield* p.change(backpack, { checked: false })
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
+					.toHaveValue('7')
+				yield* p.click(button('Close inventory'))
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore owned' }))
+					.toBeDisabled()
+				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+				yield* p.expect(button('Record Bars')).toBeDisabled()
+				current = {
+					...current,
+					exportedAt: '1970-01-01T00:00:02Z',
+					live: { session: 'world-a:load-1', sequence: 2 },
+					containers: current.containers.map((c) =>
+						c.id === 'chest'
+							? { ...c, items: [{ id: 'ore', name: 'Ore', qty: 3 }] }
+							: c
+					),
+				}
+				yield* TestClock.adjust('2 seconds')
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore owned' }))
+					.toHaveValue('3')
+				yield* p.click(button('Inventory (2)'))
+				yield* p.expect(backpack).toBeChecked(false)
+				yield* p.change(backpack, { checked: true })
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
+					.toHaveValue('5')
+				yield* p.click(button('Close inventory'))
+				const good = current
+				current = {
+					...current,
+					live: { session: 'world-a:load-1', sequence: 3 },
+					containers: current.containers.filter((c) => c.id !== 'chest'),
+				}
+				yield* TestClock.adjust('2 seconds')
+				yield* p
+					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
+					.toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(5)
+				yield* p.click(button('Inventory (2)'))
+				yield* p.change(backpack, { checked: false })
+				yield* p
+					.expect(Locator.text('A selected container is no longer loaded'))
+					.toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(5)
+				yield* p.change(backpack, { checked: true })
+				yield* p.click(button('Close inventory'))
+				current = {
+					...good,
+					exportedAt: '1970-01-01T00:00:06Z',
+					live: { session: 'world-a:load-1', sequence: 4 },
+				}
+				yield* TestClock.adjust('2 seconds')
+				yield* p.expect(Locator.text('Live inventory connected')).toExist()
+				malformed = true
+				yield* TestClock.adjust('2 seconds')
+				yield* p
+					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
+					.toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(5)
+				malformed = false
+				current = {
+					...good,
+					exportedAt: '1970-01-01T00:00:10Z',
+					live: { session: 'world-a:load-1', sequence: 5 },
+					containers: good.containers.map((c) => ({ ...c, items: [] })),
+				}
+				yield* TestClock.adjust('2 seconds')
+				yield* p.expect(Locator.text('Live inventory connected')).toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+					'Flame Level 3': 1,
+				})
+				current = {
+					...snapshot,
+					exportedAt: '1970-01-01T00:00:12Z',
+					live: { session: 'world-b:load-1', sequence: 1 },
+				}
+				yield* TestClock.adjust('2 seconds')
+				yield* p
+					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
+					.toExist()
+				yield* p.click(button('Inventory (1)'))
+				yield* p.expect(Locator.text('The game session changed.')).toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+					'Flame Level 3': 1,
+				})
+				yield* p.click(button('Disconnect live sync'))
+				yield* p.expect(button('Import inventory')).toBeDisabled(false)
+				yield* p.click(button('Close inventory'))
+				yield* p.expect(button('Record Bars')).toBeDisabled(false)
+				yield* TestClock.adjust('2 seconds')
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+					'Flame Level 3': 1,
+				})
+			})
+	)
+
+	it.effect(
+		'can include an initially excluded backpack without bypassing backwards-sequence protection',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				let current = snapshot
+				vi.stubGlobal(
+					'showDirectoryPicker',
+					async (): Promise<InventoryFolder> => ({
+						name: 'export',
+						getFileHandle: async () => ({
+							getFile: async () =>
+								new File([JSON.stringify(current)], 'inventory-live.json'),
+						}),
+					})
+				)
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p.click(button('Inventory (2)'))
+				yield* p.click(button('Set up live sync'))
+				yield* p.click(button('Choose export folder'))
+				yield* p.change(
+					HtmlLocator.role('checkbox', { name: 'Include Host bag' }),
+					{ checked: false }
+				)
+				yield* p.change(
+					HtmlLocator.role('checkbox', { name: 'Include Other chest' }),
+					{ checked: false }
+				)
+				yield* p.click(button('Match items'))
+				yield* p.click(button('Review replacement'))
+				yield* p.click(button('Start live sync'))
+				const backpack = HtmlLocator.role('checkbox', {
+					name: 'Include backpack',
+				})
+				yield* p.expect(backpack).toBeChecked(false)
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
+					.toHaveValue('7')
+				yield* p.change(backpack, { checked: true })
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
+					.toHaveValue('9')
+				current = {
+					...snapshot,
+					live: { session: 'world-a:load-1', sequence: 0 },
+				}
+				yield* p.change(backpack, { checked: false })
+				yield* p
+					.expect(Locator.text('The live export moved backwards.'))
+					.toExist()
+				yield* p.expect(backpack).toBeDisabled()
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+					Ore: 9,
+					'Flame Level 3': 1,
+				})
+			})
+	)
+
+	it.effect(
+		'reports folder denial and ignores a folder selection completed after cancellation',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				vi.stubGlobal('showDirectoryPicker', async () => {
+					throw new DOMException('denied', 'NotAllowedError')
+				})
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p.click(button('Inventory (2)'))
+				yield* p.click(button('Set up live sync'))
+				yield* p.click(button('Choose export folder'))
+				yield* p
+					.expect(HtmlLocator.role('alert'))
+					.toHaveText(/Folder access was not granted/)
+				const pending = yield* Deferred.make<InventoryFolder>()
+				vi.stubGlobal('showDirectoryPicker', () =>
+					Effect.runPromise(Deferred.await(pending))
+				)
+				yield* p.click(button('Choose export folder'))
+				yield* p.click(button('Cancel import'))
+				const now = yield* DateTime.now
+				yield* Deferred.succeed(pending, {
+					name: 'export',
+					getFileHandle: async () => ({
+						getFile: async () =>
+							new File(
+								[
+									JSON.stringify({
+										...snapshot,
+										exportedAt: DateTime.formatIso(now),
+									}),
+								],
+								'inventory-live.json'
+							),
+					}),
+				})
+				yield* p.expect(button('Disconnect live sync')).toBeAbsent()
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+			})
+	)
+
+	it.effect(
+		'retains manual matches, freezes stale or unreadable files, and discards an in-flight read after disconnect',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				let current = snapshot
+				let denied = false
+				let pending: Promise<File> | null = null
+				const entered = yield* Deferred.make<void>()
+				vi.stubGlobal(
+					'showDirectoryPicker',
+					async (): Promise<InventoryFolder> => ({
+						name: 'export',
+						getFileHandle: async () => ({
+							getFile: async () => {
+								if (denied) throw new DOMException('denied', 'NotAllowedError')
+								if (pending) {
+									Effect.runSync(Deferred.succeed(entered, undefined))
+									return pending
+								}
+								return new File(
+									[JSON.stringify(current)],
+									'inventory-live.json'
+								)
+							},
+						}),
+					})
+				)
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+				yield* p.click(button('Record Bars'))
+				yield* p.click(button(/^Record$/))
+				yield* p.expect(button('Undo')).toExist()
+				yield* p.click(button(/^Inventory \(/))
+				yield* p.click(button('Set up live sync'))
+				yield* p.click(button('Choose export folder'))
+				yield* p.click(button('Match items'))
+				yield* p.click(button('Adjust item matches'))
+				yield* p.type(
+					HtmlLocator.role('combobox', { name: 'Match Ore' }),
+					'Wood'
+				)
+				yield* p.click(HtmlLocator.role('option', { name: /^Wood$/ }))
+				yield* p.click(button('Review replacement'))
+				yield* p.click(button('Start live sync'))
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Wood inventory' }))
+					.toHaveValue('109')
+				yield* p.click(button('Close inventory'))
+				yield* p.expect(button('Undo')).toBeAbsent()
+				yield* TestClock.adjust('12 seconds')
+				yield* p
+					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
+					.toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Wood).toBe(
+					109
+				)
+				const now = yield* DateTime.now
+				current = {
+					...snapshot,
+					exportedAt: DateTime.formatIso(now),
+					live: { session: 'world-a:load-1', sequence: 2 },
+					containers: snapshot.containers.map((c) => ({
+						...c,
+						items: [{ id: 'ore', name: 'Ore', qty: 1 }],
+					})),
+				}
+				yield* TestClock.adjust('2 seconds')
+				yield* p.expect(Locator.text('Live inventory connected')).toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Wood).toBe(3)
+				denied = true
+				yield* TestClock.adjust('2 seconds')
+				yield* p
+					.expect(Locator.text('Live sync paused. Open Inventory for details.'))
+					.toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Wood).toBe(3)
+				denied = false
+				const result = yield* Deferred.make<File>()
+				pending = Effect.runPromise(Deferred.await(result))
+				yield* TestClock.adjust('2 seconds')
+				yield* Deferred.await(entered)
+				yield* p.click(button('Inventory (2)'))
+				yield* p.click(button('Disconnect live sync'))
+				yield* Deferred.succeed(
+					result,
+					new File([JSON.stringify(snapshot)], 'inventory-live.json')
+				)
+				yield* p.expect(button('Set up live sync')).toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Wood).toBe(3)
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Wood inventory' }))
+					.toBeDisabled(false)
+			})
+	)
+})

@@ -4,7 +4,15 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 const source = new URL('../mods/enshrouded-inventory/', import.meta.url)
 const output = new URL('../public/downloads/', import.meta.url)
 const files = await Promise.all(
-	['mod.json', 'main.lua', 'README.md', 'API.md', 'export/README.txt'].map(
+	[
+		'mod.json',
+		'main.lua',
+		'companion.py',
+		'start-companion.cmd',
+		'README.md',
+		'API.md',
+		'export/README.txt',
+	].map(
 		async (name) =>
 			[
 				`planner_inventory/${name}`,

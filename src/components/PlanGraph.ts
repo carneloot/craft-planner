@@ -267,6 +267,7 @@ export const PlanGraph = Html.component({
 	props: Schema.Struct({
 		gameId: Schema.String,
 		targets: Schema.Array(Schema.String),
+		inventoryReadOnly: Schema.optionalKey(Schema.Boolean),
 		/** An item to select and centre; a new `seq` asks again. */
 		focus: Schema.optional(Focus),
 	}),
@@ -734,7 +735,8 @@ export const PlanGraph = Html.component({
 						h.reads.saved,
 						h.reads.settings.productionSpeed,
 						h.props.gameId,
-						kindOf
+						kindOf,
+						h.props.inventoryReadOnly ?? false
 					)
 			)
 	},
@@ -760,7 +762,8 @@ function NodePanel<M extends PlanGraphMessage>(
 	saved: SavedPlan,
 	speed: number,
 	gameId: string,
-	kindOf: (item: string) => ItemKind
+	kindOf: (item: string) => ItemKind,
+	inventoryReadOnly: boolean
 ) {
 	const owned = saved.inventory[node.item] ?? 0
 	const duration = stepDuration(node, speed)
@@ -800,7 +803,12 @@ function NodePanel<M extends PlanGraphMessage>(
 			node.recipe &&
 				RecordCraft(h, {
 					key: `record-${node.item}`,
-					props: { gameId, item: node.item, cancellable: false },
+					props: {
+						gameId,
+						item: node.item,
+						cancellable: false,
+						disabled: inventoryReadOnly,
+					},
 					onEmit: {
 						Recorded: ({ item, qty, change }) =>
 							message(PlanGraphMessage.RecordedCraft({ item, qty, change })),
@@ -820,6 +828,7 @@ function NodePanel<M extends PlanGraphMessage>(
 					QtyInput(h, {
 						label: `${node.item} owned`,
 						value: owned,
+						disabled: inventoryReadOnly,
 						onInput: (value) =>
 							message(
 								PlanGraphMessage.UpdatedOwned({ item: node.item, value })

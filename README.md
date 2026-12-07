@@ -39,13 +39,43 @@ The importer replaces item counts instead of adding them. Crafting targets, reci
 
 The inventory modal opens on **All**, with plan items first. Search, use **In this plan**, or add an item manually. Quantity edits save immediately. The sidebar shows only gathered materials for your current plan, including materials with no more needed. Stock stays saved when you remove every crafting target.
 
-The mod reads your backpack, action bar, and loaded placed storage chests within its configured radius. It excludes equipped gear and friends' backpacks. It does not change items or saves. This is a manual snapshot, not a full-world scan or live synchronization.
+The mod reads your backpack, action bar, and loaded placed storage chests within its configured radius. It excludes equipped gear and friends' backpacks. It does not change items or saves. Neither manual import nor live sync scans the full world.
 
 The planner matches English names and translates known internal names with a bundled lookup. Existing debug-name exports work without reinstalling the mod or exporting again. A readable name does not guarantee a match: the item must also exist in the planner's recipe catalog. Unknown internal names and localized names can use the manual item picker. The importer does not guess from tiers, spelling, or numeric IDs. Use **Adjust item matches** to assign a recognized item to a recipe group such as **Any Wood**. A stack counts toward one planner item only. Manual matches last for the current import, including back navigation. Closing or cancelling the import discards them.
 
 Files are read in your browser, without uploading them. An export has a version, game ID, timestamp, language, radius, and separate containers with item IDs, names, and nonnegative integer quantities. [The export format and upstream API evidence](mods/enshrouded-inventory/API.md) describe the contract and chest-detection limits.
 
 `bun run package:mod` packages the Lua script, manifest, instructions, and export directory into `public/downloads/enshrouded-inventory.zip`. The `dev`, `build`, and `deploy` commands regenerate the download. The [mod's developer checks](mods/enshrouded-inventory/README.md#run-the-developer-checks) require Python 3 and Lua 5.4 and run in CI.
+
+### Keep inventory in sync while hosting
+
+Live sync has two connection methods, selected with **Live transport (folder or companion API)** in the mod settings. Both use the same host-only inventory snapshots and run with the game and browser on the same PC. The new companion option requires mod 0.3.0 or later. Neither option needs a custom DLL.
+
+For **Export folder**, no companion process is needed:
+
+1. Enable **Live inventory export** and select `folder` as the live transport in EMF's mod settings while hosting your world.
+2. In **Inventory → Set up live sync**, select **Export folder** and click **Choose export folder**. Select `<Enshrouded>\emf\mods\planner_inventory\export\` and allow read access. Direct folder access needs desktop Chrome or Edge on HTTPS.
+3. Select the containers to track and review item matches, as for a manual import.
+4. Click **Review replacement**, then **Start live sync**. The planner reads `inventory-live.json` at the configured interval and replaces counts automatically, even with the inventory modal closed.
+
+For **Companion API**, install Python 3 and keep the companion window running:
+
+1. Enable live export and select `api` as the live transport in EMF's mod settings.
+2. Double-click `start-companion.cmd` in the installed `planner_inventory` mod folder. Lua cannot launch processes, so the companion must be started separately.
+3. In **Inventory → Set up live sync**, select **Companion API**. Paste the pairing token printed in the companion window and click **Connect to companion**. Allow local-network access if the browser asks. The default port is 43189; use the port shown in the companion window if you changed it.
+4. Review containers and item matches, then start live sync. The companion reads only `inventory-api.json` and serves it on this PC's loopback interface, with no LAN or internet listener. The browser follows the configured interval. The token stays in memory and changes whenever the companion restarts.
+
+With mod 0.3.1, set **Live sync interval (seconds)** to a whole number from 1 to 60 in EMF's Mods tab. The default is 2 seconds. Both transports advertise this interval to the browser. A live setting change publishes an immediate heartbeat without changing sessions. The browser adopts the new interval on its next poll, which may still wait for the previous interval. Failed reads retry after two seconds.
+
+The companion accepts the official planner origin and requires the pairing token. Development origins must be explicitly allowed when launching it; see the [mod instructions](mods/enshrouded-inventory/README.md). It provides no game commands or write endpoints. Changing the mod's connection method stops the previous transport; disconnect the planner and choose the matching method to reconnect. Manual timestamped imports remain available in either mode.
+
+Only the selected containers are tracked. New chests need a new selection. **Include backpack** is enabled by default; you can switch it off or on in the connected inventory without selecting containers again. It controls the backpack and action bar together, leaves selected chests unchanged, and reapplies counts after a fresh read. An unchecked backpack during setup stays excluded until you enable it. Item matches last for the connection. Counts from unrecognized items are skipped and reported. Game counts take precedence, so manual stock edits, snapshot import, and craft recording remain disabled until you click **Disconnect live sync**. Starting sync clears recorded-craft undo history. Crafting targets, recipe choices, and Flame and Altar progress remain unchanged.
+
+Missing or partially written files, revoked permissions, and stale snapshots pause updates without erasing the last good counts. Snapshots expire after three configured intervals, with a minimum of 10 seconds. For example, a 60-second interval allows 180 seconds without a heartbeat. A missing selected chest pauses the whole update, since retaining only that chest could double-count items moved into your backpack. Updates resume when fresh data includes every selected container. A different game session or a backwards sequence requires disconnecting and reviewing a new connection.
+
+Crafting an intermediate item updates the plan from actual counts on the next sync. Owned intermediates reduce the ingredients still required, and manual craft recording stays disabled to prevent double counting. Workstation inventories, queued crafts, and uncollected station outputs are not scanned. Collect outputs into an included backpack or selected chest before relying on the plan. With **Include backpack** off, items you carry do not count until you store them in a selected chest. Targets are desired totals, not a history of items crafted.
+
+Disconnecting retains the last good inventory and restores manual controls. Reloading the page or leaving the game planner stops sync and discards the folder handle or API token from app memory. Select the folder or pair with the companion again to reconnect. Browsers can delay polling in background tabs, so the configured interval is a target, not a guaranteed deadline. No game files are uploaded.
 
 ## Adding a game
 

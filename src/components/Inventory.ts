@@ -1,8 +1,14 @@
+import {
+	InventorySnapshot,
+	inventoryPreview,
+	replaceInventory,
+} from '#domain/inventory'
 import { GetGame } from '#queries/GetGame'
+import { InventoryLiveSelection, readLiveInventory } from '#state/inventoryLive'
 import { SavedPlans } from '#state/SavedPlans'
-import { Schema } from 'effect'
+import { DateTime, Duration, Effect, Schedule, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { UiSchema } from 'effect/ui'
+import { Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Dialog } from 'effect/ui/kit'
 
@@ -23,6 +29,15 @@ const InventoryMessage = UiSchema.TaggedEnum({
 	PickedItem: { item: Schema.String },
 	UpdatedOwned: { item: Schema.String, value: Schema.String },
 	StartedImport: {},
+	StartedLiveSetup: {},
+	StartedLive: { connection: InventoryLiveSelection },
+	StoppedLive: {},
+	ToggledBackpack: { included: Schema.Boolean },
+	Polled: {
+		generation: Schema.Number,
+		snapshot: Schema.NullOr(InventorySnapshot),
+		error: Schema.String,
+	},
 	CancelledImport: {},
 	Replaced: {},
 })
@@ -30,16 +45,31 @@ const InventoryMessage = UiSchema.TaggedEnum({
 /** Full stock-taking is separate from the plan's short gather list. */
 export const Inventory = Html.component({
 	name: 'Inventory',
+	restore: false,
 	props: Schema.Struct({ gameId: Schema.String, open: Schema.Boolean }),
 	model: Schema.Struct({
 		search: Schema.String,
 		onlyPlan: Schema.Boolean,
 		page: Schema.Number,
 		importing: Schema.Boolean,
+		liveSetup: Schema.Boolean,
+		live: Schema.NullOr(InventoryLiveSelection),
+		generation: Schema.Number,
+		sequence: Schema.Number,
+		selectionChanged: Schema.Boolean,
+		updatedAt: Schema.String,
+		liveError: Schema.String,
+		blocked: Schema.Boolean,
+		unknown: Schema.Number,
 		notice: Schema.String,
 	}),
 	message: InventoryMessage,
-	events: UiSchema.TaggedEnum({ Opened: {}, Closed: {}, Replaced: {} }),
+	events: UiSchema.TaggedEnum({
+		Opened: {},
+		Closed: {},
+		Replaced: {},
+		SyncChanged: { active: Schema.Boolean },
+	}),
 	reads: {
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
 	},
@@ -52,8 +82,56 @@ export const Inventory = Html.component({
 		onlyPlan: false,
 		page: 0,
 		importing: false,
+		liveSetup: false,
+		live: null,
+		generation: 0,
+		sequence: -1,
+		selectionChanged: false,
+		updatedAt: '',
+		liveError: '',
+		blocked: false,
+		unknown: 0,
 		notice: '',
 	}),
+	subscriptions: ({ model, props }) => {
+		const live = model.live
+		return [
+			live &&
+				!model.blocked &&
+				Subscription.make('inventory-live', model.generation, () =>
+					Stream.fromEffectSchedule(
+						readLiveInventory(live.source, props.gameId).pipe(
+							Effect.map((snapshot) =>
+								InventoryMessage.Polled({
+									generation: model.generation,
+									snapshot,
+									error: '',
+								})
+							),
+							Effect.catch((error) =>
+								Effect.succeed(
+									InventoryMessage.Polled({
+										generation: model.generation,
+										snapshot: null,
+										error,
+									})
+								)
+							)
+						),
+						Schedule.forever.pipe(
+							Schedule.setInputType<
+								ReturnType<typeof InventoryMessage.Polled>
+							>(),
+							Schedule.addDelay(({ input }) =>
+								Effect.succeed(
+									Duration.seconds(input.snapshot?.live?.intervalSeconds ?? 2)
+								)
+							)
+						)
+					)
+				),
+		]
+	},
 	update: ($, message) => {
 		switch (message._tag) {
 			case 'Opened':
@@ -73,6 +151,7 @@ export const Inventory = Html.component({
 			case 'Paged':
 				return $.evolve({ page: message.page })
 			case 'PickedItem':
+				if ($.model.live) return $.model
 				return $.evolve({ search: message.item, onlyPlan: false, page: 0 }).run(
 					SavedPlans.set($.props.gameId, {
 						...$.reads.saved,
@@ -83,6 +162,7 @@ export const Inventory = Html.component({
 					})
 				)
 			case 'UpdatedOwned':
+				if ($.model.live) return $.model
 				return $.run(
 					SavedPlans.set($.props.gameId, {
 						...$.reads.saved,
@@ -93,7 +173,116 @@ export const Inventory = Html.component({
 					})
 				)
 			case 'StartedImport':
-				return $.evolve({ importing: true, notice: '' })
+				if ($.model.live) return $.model
+				return $.evolve({ importing: true, liveSetup: false, notice: '' })
+			case 'StartedLiveSetup':
+				return $.evolve({ importing: true, liveSetup: true, notice: '' })
+			case 'StartedLive':
+				return $.evolve({
+					live: message.connection,
+					importing: false,
+					generation: $.model.generation + 1,
+					sequence: -1,
+					selectionChanged: false,
+					updatedAt: '',
+					liveError: '',
+					blocked: false,
+					unknown: 0,
+					notice: '',
+				}).emit({ _tag: 'SyncChanged', active: true })
+			case 'StoppedLive':
+				return $.evolve({
+					live: null,
+					generation: $.model.generation + 1,
+					liveError: '',
+					notice: 'Live sync disconnected. Last good inventory retained.',
+				}).emit({ _tag: 'SyncChanged', active: false })
+			case 'ToggledBackpack': {
+				const live = $.model.live
+				if (!live || $.model.blocked) return $.model
+				const chests = live.selected.filter(
+					(id) => !live.backpacks.includes(id)
+				)
+				return $.evolve({
+					live: {
+						...live,
+						selected: message.included
+							? [...chests, ...live.backpacks]
+							: chests,
+					},
+					generation: $.model.generation + 1,
+					selectionChanged: true,
+				})
+			}
+			case 'Polled': {
+				const live = $.model.live
+				if (
+					!live ||
+					$.model.blocked ||
+					message.generation !== $.model.generation
+				)
+					return $.model
+				if (!message.snapshot) return $.evolve({ liveError: message.error })
+				const snapshot = message.snapshot
+				if (!snapshot.live || snapshot.live.session !== live.session)
+					return $.evolve({
+						blocked: true,
+						liveError:
+							'The game session changed. Disconnect and reconnect to review its containers. Last good counts are retained.',
+					})
+				if (
+					live.selected.some(
+						(id) =>
+							!snapshot.containers.some((container) => container.id === id)
+					)
+				)
+					return $.evolve({
+						liveError:
+							'A selected container is no longer loaded or in range. Return to it to resume, or disconnect and review containers. Last good counts are retained.',
+					})
+				if (snapshot.live.sequence < $.model.sequence)
+					return $.evolve({
+						blocked: true,
+						liveError:
+							'The live export moved backwards. Disconnect and reconnect to review it. Last good counts are retained.',
+					})
+				if (
+					snapshot.live.sequence === $.model.sequence &&
+					!$.model.selectionChanged
+				)
+					return $.model
+				if (!AsyncResult.isSuccess($.queries.game)) return $.model
+				const preview = inventoryPreview(
+					snapshot,
+					live.selected,
+					live.aliases,
+					$.queries.game.value
+				)
+				if (
+					preview.unknown.length > 0 &&
+					Object.keys(preview.inventory).length === 0
+				)
+					return $.evolve({
+						liveError:
+							'No live items match the planner. Disconnect and review item matches. Last good counts are retained.',
+					})
+				return $.evolve({
+					sequence: snapshot.live.sequence,
+					selectionChanged: false,
+					updatedAt: snapshot.exportedAt,
+					liveError: '',
+					unknown: preview.unknown.length,
+				}).run(
+					SavedPlans.set($.props.gameId, {
+						...$.reads.saved,
+						inventory: replaceInventory(
+							$.reads.saved.inventory,
+							preview.inventory,
+							$.props.gameId
+						),
+					})
+				)
+			}
 			case 'CancelledImport':
 				return $.evolve({ importing: false })
 			case 'Replaced':
@@ -107,6 +296,11 @@ export const Inventory = Html.component({
 	},
 	view: (h, model) => {
 		const saved = h.reads.saved
+		const liveStatus =
+			model.liveError ||
+			(model.updatedAt
+				? `Live sync · ${model.live?.source.kind === 'api' ? 'Companion API' : 'Export folder'} · Updated ${DateTime.formatLocal(DateTime.makeUnsafe(model.updatedAt), { timeStyle: 'medium' })} · ${model.live?.selected.length} selected container${model.live?.selected.length === 1 ? '' : 's'} · ${model.unknown} unmapped item types skipped`
+				: 'Live sync · Waiting for a fresh game update…')
 		const planItems = new Set(
 			AsyncResult.isSuccess(h.queries.game)
 				? planFor(indexFor(h.queries.game.value), saved).nodes.map(
@@ -146,6 +340,16 @@ export const Inventory = Html.component({
 							'min-h-11 cursor-pointer rounded-md px-2 text-sm text-ember hover:bg-hover focus-visible:outline-2 focus-visible:outline-ember'
 						)
 						.children(`Inventory (${formatQty(count)})`),
+					model.live &&
+						!h.props.open &&
+						h.p
+							.attr('role', 'status')
+							.class('max-w-48 text-xs text-muted-foreground')
+							.children(
+								model.liveError
+									? 'Live sync paused. Open Inventory for details.'
+									: 'Live inventory connected'
+							),
 					dialog.portal(h.div)?.children(
 						dialog.backdrop(h.div.class('fixed inset-0 bg-black/50')),
 						dialog
@@ -174,7 +378,9 @@ export const Inventory = Html.component({
 															h.p.class('mt-1 text-sm text-muted-foreground')
 														)
 														.children(
-															'Your stock for this game. Quantity edits save immediately.'
+															model.live
+																? 'Game counts control your stock. Disconnect live sync to edit quantities or record crafts.'
+																: 'Your stock for this game. Quantity edits save immediately.'
 														)
 												),
 												dialog
@@ -189,6 +395,52 @@ export const Inventory = Html.component({
 													})
 													.children('Close')
 											),
+										model.live &&
+											h.section
+												.class(
+													'flex shrink-0 flex-col gap-2 border-b border-border px-5 py-3'
+												)
+												.children(
+													h.p
+														.attr('role', 'status')
+														.class(
+															'text-sm',
+															model.liveError
+																? 'text-ember'
+																: 'text-muted-foreground'
+														)
+														.children(liveStatus),
+													h.label
+														.class(
+															'flex min-h-11 cursor-pointer items-center gap-2 rounded px-2 text-sm hover:bg-hover'
+														)
+														.children(
+															h.input
+																.attrs({
+																	type: 'checkbox',
+																})
+																.disabled(
+																	model.blocked ||
+																		model.live.backpacks.length === 0
+																)
+																.checked(
+																	model.live.backpacks.some((id) =>
+																		model.live?.selected.includes(id)
+																	)
+																)
+																.on('change', (event) =>
+																	InventoryMessage.ToggledBackpack({
+																		included: event.checked,
+																	})
+																),
+															'Include backpack'
+														),
+													FluidButton(h, {
+														children: 'Disconnect live sync',
+														variant: 'tertiary',
+														onPress: InventoryMessage.StoppedLive(),
+													})
+												),
 										model.importing
 											? h.div
 													.class(
@@ -197,8 +449,13 @@ export const Inventory = Html.component({
 													.children(
 														InventoryImport(h, {
 															key: 'inventory-import',
-															props: { gameId: h.props.gameId },
+															props: {
+																gameId: h.props.gameId,
+																live: model.liveSetup,
+															},
 															onEmit: {
+																StartedLive: ({ connection }) =>
+																	InventoryMessage.StartedLive({ connection }),
 																Cancelled: () =>
 																	InventoryMessage.CancelledImport(),
 																Replaced: () => InventoryMessage.Replaced(),
@@ -269,7 +526,16 @@ export const Inventory = Html.component({
 																		FluidButton(h, {
 																			children: 'Import inventory',
 																			variant: 'tertiary',
+																			disabled: !!model.live,
 																			onPress: InventoryMessage.StartedImport(),
+																		}),
+																	h.props.gameId === 'enshrouded' &&
+																		!model.live &&
+																		FluidButton(h, {
+																			children: 'Set up live sync',
+																			variant: 'tertiary',
+																			onPress:
+																				InventoryMessage.StartedLiveSetup(),
 																		})
 																)
 														),
@@ -330,6 +596,7 @@ export const Inventory = Html.component({
 																					QtyInput(h, {
 																						label: `${item} inventory`,
 																						value: saved.inventory[item] ?? 0,
+																						disabled: !!model.live,
 																						onInput: (value) =>
 																							InventoryMessage.UpdatedOwned({
 																								item,
@@ -380,19 +647,20 @@ export const Inventory = Html.component({
 																			})
 																		)
 																),
-															ItemPicker(h, {
-																key: 'add-inventory',
-																props: {
-																	gameId: h.props.gameId,
-																	scope: 'all',
-																	label: 'Add an inventory item',
-																},
-																onEmit: {
-																	Added: () => undefined,
-																	Picked: ({ item }) =>
-																		InventoryMessage.PickedItem({ item }),
-																},
-															})
+															!model.live &&
+																ItemPicker(h, {
+																	key: 'add-inventory',
+																	props: {
+																		gameId: h.props.gameId,
+																		scope: 'all',
+																		label: 'Add an inventory item',
+																	},
+																	onEmit: {
+																		Added: () => undefined,
+																		Picked: ({ item }) =>
+																			InventoryMessage.PickedItem({ item }),
+																	},
+																})
 														)
 												)
 									)
