@@ -3,7 +3,7 @@ import type { Recipe } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
 import { isEmptyPlan } from '#state/planLink'
-import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
+import { NodePosition, type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { Duration, Effect, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -68,6 +68,8 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	ClickedUsesItem: { item: Schema.String },
 	ClickedPlanFromUses: { item: Schema.String },
 	RequestedUsesInGraph: { item: Schema.String },
+	MovedGraphNode: { item: Schema.String, position: NodePosition },
+	ResetGraphLayout: {},
 })
 
 type SavedPlanMessage = Exclude<
@@ -97,6 +99,18 @@ const addTarget = (saved: SavedPlan, item: string, qty: number): SavedPlan => ({
 /** Applies a change to the saved plan and returns the new value. */
 function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 	switch (message._tag) {
+		case 'MovedGraphNode':
+			return {
+				...saved,
+				nodePositions: {
+					...saved.nodePositions,
+					[message.item]: message.position,
+				},
+			}
+		case 'ResetGraphLayout': {
+			const { nodePositions: _, ...automatic } = saved
+			return automatic
+		}
 		case 'PickedCraftItem':
 			return addTarget(saved, message.item, message.qty)
 		case 'UpdatedTargetQty':
@@ -498,6 +512,10 @@ export const Planner = Html.component({
 													PlannerMessage.PickedRecipe({ item, recipeId }),
 												RequestedUses: ({ item }) =>
 													PlannerMessage.RequestedUsesInGraph({ item }),
+												RequestedMoveNode: ({ item, position }) =>
+													PlannerMessage.MovedGraphNode({ item, position }),
+												RequestedResetLayout: () =>
+													PlannerMessage.ResetGraphLayout(),
 											},
 										})
 									: StepItems(

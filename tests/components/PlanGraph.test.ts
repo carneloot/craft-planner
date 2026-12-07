@@ -23,7 +23,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				yield* p
 					.expect(graph)
 					.toHaveAccessibleName(
-						'Crafting graph with 3 items. Drag to pan, scroll to zoom.'
+						'Crafting graph with 3 items. Drag nodes to move, empty space to pan, scroll to zoom.'
 					)
 				yield* p.keydown(bars, 'Enter')
 				yield* p.expect(HtmlLocator.role('dialog', { name: 'Bars' })).toExist()
@@ -71,7 +71,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 			expect(p.root.get(camera).attrs?.transform).toContain('scale(1.25)')
 			yield* p.click(HtmlLocator.role('button', { name: 'Zoom out' }))
 			expect(p.root.get(camera).attrs?.transform).toBe(fitted)
-			yield* p.fire(bars, 'pointerdown', {
+			yield* p.fire(graph, 'pointerdown', {
 				pointerId: 1,
 				x: 100,
 				y: 100,
@@ -85,6 +85,89 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 			yield* p.click(HtmlLocator.role('button', { name: 'Fit to view' }))
 			expect(p.root.get(camera).attrs?.transform).toBe(fitted)
 		})
+	)
+
+	it.effect(
+		'moves a node at the zoom scale and cancels unfinished gestures',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet'],
+				})
+				yield* p.mounted(TrackViewport, {
+					_tag: 'Resized',
+					left: 0,
+					top: 0,
+					width: 1000,
+					height: 600,
+				})
+				yield* p.click(HtmlLocator.role('button', { name: 'Zoom in' }))
+				const camera = Locator.attr('transform', /^translate\(.+ scale\(/)
+				const beforeCamera = p.root.get(camera).attrs!.transform
+				const before = p.root
+					.get(bars)
+					.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+					.map(Number)
+				const paths = () =>
+					p.root.all(Locator.tag('polyline')).map((node) => node.attrs!.points)
+				const originalPaths = paths()
+				yield* p.fire(bars, 'pointerdown', {
+					pointerId: 1,
+					x: 100,
+					y: 100,
+					button: 0,
+					pointerType: 'mouse',
+				})
+				yield* p.fire(graph, 'pointermove', { pointerId: 1, x: 150, y: 125 })
+				expect(p.root.get(bars).attrs!.transform).toBe(
+					`translate(${before[0]! + 40} ${before[1]! + 20})`
+				)
+				expect(p.root.get(camera).attrs!.transform).toBe(beforeCamera)
+				expect(paths()).not.toEqual(originalPaths)
+				expect(p.root.emitted).toEqual([])
+				yield* p.fire(graph, 'pointerup', { pointerId: 1 })
+				expect(p.root.emitted).toEqual([
+					{
+						_tag: 'RequestedMoveNode',
+						item: 'Bars',
+						position: { x: before[0]! + 40, y: before[1]! + 20 },
+					},
+				])
+				yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
+
+				for (const cancel of ['pointercancel', 'pinch'] as const) {
+					yield* p.fire(bars, 'pointerdown', {
+						pointerId: 2,
+						x: 100,
+						y: 100,
+						button: 0,
+						pointerType: 'touch',
+					})
+					yield* p.fire(graph, 'pointermove', { pointerId: 2, x: 120, y: 110 })
+					if (cancel === 'pointercancel')
+						yield* p.fire(graph, 'pointercancel', { pointerId: 2 })
+					else {
+						yield* p.fire(graph, 'pointerdown', {
+							pointerId: 3,
+							x: 200,
+							y: 100,
+							button: 0,
+							pointerType: 'touch',
+						})
+						yield* p.fire(graph, 'pointermove', {
+							pointerId: 3,
+							x: 230,
+							y: 100,
+						})
+						yield* p.fire(graph, 'pointerup', { pointerId: 3 })
+					}
+					yield* p.fire(graph, 'pointerup', { pointerId: 2 })
+				}
+				expect(p.root.emitted).toHaveLength(1)
+				expect(paths()).toEqual(originalPaths)
+				yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
+			})
 	)
 })
 
@@ -184,7 +267,7 @@ layer(
 				yield* p
 					.expect(graph)
 					.toHaveAccessibleName(
-						'Crafting graph with 5 items. Drag to pan, scroll to zoom.'
+						'Crafting graph with 5 items. Drag nodes to move, empty space to pan, scroll to zoom.'
 					)
 			})
 	)

@@ -18,11 +18,15 @@ const plan: SavedPlan = {
 }
 
 describe('PlanCode', () => {
-	it('round-trips a plan, dropping owned counts of 0', () => {
-		const code = encode(plan)
+	it('round-trips a plan and arranged nodes, dropping owned counts of 0', () => {
+		const arranged = {
+			...plan,
+			nodePositions: { 'Copper Bars': { x: -120.5, y: 84 } },
+		}
+		const code = encode(arranged)
 		expect(code).toMatch(/^1[A-Za-z0-9_-]+$/)
 		expect(Option.getOrThrow(decode(code))).toEqual({
-			...plan,
+			...arranged,
 			inventory: { Coal: 15 },
 		})
 	})

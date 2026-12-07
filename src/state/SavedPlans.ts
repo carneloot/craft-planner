@@ -4,6 +4,11 @@ import { KeyValueStore } from 'effect/persistence'
 import { Atom } from 'effect/reactivity'
 import { UiAtom } from 'effect/ui'
 
+export const NodePosition = Schema.Struct({
+	x: Schema.Number,
+	y: Schema.Number,
+})
+
 /** What the user plans for one game: targets and how to make them. */
 export const SavedPlan = Schema.Struct({
 	targets: Schema.Array(Stack),
@@ -13,6 +18,8 @@ export const SavedPlan = Schema.Struct({
 	gather: Schema.Array(Schema.String),
 	/** Items already owned. */
 	inventory: Schema.Record(Schema.String, Schema.Number),
+	/** Absolute graph positions for manually arranged items; absent in older plans. */
+	nodePositions: Schema.optionalKey(Schema.Record(Schema.String, NodePosition)),
 })
 export type SavedPlan = Schema.Schema.Type<typeof SavedPlan>
 

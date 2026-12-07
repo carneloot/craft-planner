@@ -9,6 +9,7 @@ import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { Planner } from '../../src/components/Planner.ts'
+import { TrackViewport } from '../../src/components/TrackViewport.ts'
 import { AppRoute } from '../../src/routes.ts'
 import { emptyPlan, game, helmetPlan, uiLayer } from '../fixtures.ts'
 
@@ -60,6 +61,70 @@ layer(uiLayer(), { buildPerTest: true })('Planner targets', (it) => {
 })
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
+	it.effect(
+		'saves arranged nodes across mounts and edits, then resets only their positions',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				const graph = HtmlLocator.role('img')
+				const bars = HtmlLocator.role('button', { name: /^Bars,/ })
+				const position = () =>
+					p.root
+						.get(bars)
+						.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+						.map(Number)
+				const original = position()
+				yield* p.mounted(TrackViewport, {
+					_tag: 'Resized',
+					left: 0,
+					top: 0,
+					width: 1000,
+					height: 600,
+				})
+				yield* p.fire(bars, 'pointerdown', {
+					pointerId: 1,
+					x: 100,
+					y: 100,
+					button: 0,
+					pointerType: 'mouse',
+				})
+				yield* p.fire(graph, 'pointermove', { pointerId: 1, x: -350, y: 40 })
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(helmetPlan)
+				yield* p.fire(graph, 'pointerup', { pointerId: 1 })
+				const moved = { x: original[0]! - 450, y: original[1]! - 60 }
+				expect(registry.get(SavedPlans.family(game.id)).nodePositions).toEqual({
+					Bars: moved,
+				})
+				expect(position()).toEqual([moved.x, moved.y])
+				yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
+				yield* p.click(HtmlLocator.role('button', { name: 'Fit to view' }))
+				expect(position()).toEqual([moved.x, moved.y])
+				const camera = p.root
+					.get(Locator.attr('transform', /^translate\(.+ scale\(/))
+					.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+					.map(Number)
+				expect(camera[0]! + moved.x * camera[2]!).toBeGreaterThanOrEqual(0)
+				expect(camera[1]! + moved.y * camera[2]!).toBeGreaterThanOrEqual(0)
+				const remounted = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				expect(remounted.root.get(bars).attrs!.transform).toBe(
+					`translate(${moved.x} ${moved.y})`
+				)
+				yield* p.type(
+					HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }),
+					'3'
+				)
+				expect(position()).toEqual([moved.x, moved.y])
+				yield* p.keydown(bars, 'ArrowDown')
+				expect(position()).toEqual([moved.x, moved.y + 16])
+				const beforeReset = registry.get(SavedPlans.family(game.id))
+				yield* p.click(HtmlLocator.role('button', { name: 'Reset layout' }))
+				const { nodePositions: _, ...automatic } = beforeReset
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(automatic)
+				expect(position()).toEqual(original)
+			})
+	)
+
 	it.effect(
 		'keeps fully owned materials and crafts editable in the left list',
 		() =>
