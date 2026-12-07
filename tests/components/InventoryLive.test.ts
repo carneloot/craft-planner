@@ -430,7 +430,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					)
 					.toExist()
 				yield* p.click(button('Close'))
-				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
 				const helmetNotice = HtmlLocator.role('note', {
 					name: 'Helmet collection needed',
 				})
@@ -609,7 +609,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 						HtmlLocator.role('group', { name: 'Barstool workstation activity' })
 					)
 					.toBeAbsent()
-				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
 				yield* p.expect(Locator.text('Crafting at Base smelter')).toExist()
 				yield* p.expect(Locator.text('Progress unknown')).toBeAbsent()
 				yield* p.expect(Locator.text('Paused at Backup smelter')).toExist()
@@ -899,7 +899,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p.expect(Locator.text('Shared smelter')).toExist()
 				yield* p.expect(Locator.text('Crafting Bars · In this plan')).toExist()
 				yield* p.click(button('Close inventory'))
-				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
 				yield* p.expect(button('Record Bars')).toBeDisabled()
 				const status = registry.get(roomState(game.id)).inventorySync
 				if (!status) throw new Error('Expected shared workstations')
@@ -1213,7 +1213,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p
 					.expect(HtmlLocator.role('spinbutton', { name: 'Ore owned' }))
 					.toBeDisabled()
-				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
 				yield* p.expect(button('Record Bars')).toBeDisabled()
 				current = {
 					...current,
@@ -1428,7 +1428,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					})
 				)
 				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
 				yield* p.click(button('Record Bars'))
 				yield* p.click(button(/^Record$/))
 				yield* p.expect(button('Undo')).toExist()

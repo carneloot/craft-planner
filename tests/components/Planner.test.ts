@@ -216,12 +216,25 @@ layer(uiLayer(groupedPlan, '/', groupedGame), { buildPerTest: true })(
 						Teeth: 0,
 						Dust: 3,
 					})
+					yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+					yield* p.expect(group).toBeAbsent()
+					yield* p.expect(scales).toBeAbsent()
+					yield* p
+						.expect(HtmlLocator.role('button', { name: /^Fish Teeth,/ }))
+						.toBeAbsent()
+					yield* p
+						.expect(
+							HtmlLocator.role('button', { name: /^Fish Bones, 3 needed/ })
+						)
+						.toExist()
 					yield* p.click(HtmlLocator.role('button', { name: 'Undo' }))
 					expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
 						Bones: 5,
 						Teeth: 4,
 						Dust: 0,
 					})
+					yield* p.expect(group).toHaveAccessibleName(/Covered by inventory$/)
+					yield* p.expect(scales).toBeAbsent()
 				})
 		)
 	}
@@ -558,7 +571,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 				const position = () =>
 					p.root
 						.get(bars)
-						.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+						.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
 						.map(Number)
 				const original = position()
 				yield* p.mounted(TrackViewport, {
@@ -593,8 +606,8 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 				expect(camera[0]! + moved.x * camera[2]!).toBeGreaterThanOrEqual(0)
 				expect(camera[1]! + moved.y * camera[2]!).toBeGreaterThanOrEqual(0)
 				const remounted = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				expect(remounted.root.get(bars).attrs!.transform).toBe(
-					`translate(${moved.x} ${moved.y})`
+				expect(remounted.root.get(bars).attrs!.style).toBe(
+					`translate:${moved.x}px ${moved.y}px`
 				)
 				yield* p.type(
 					HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }),
@@ -924,6 +937,37 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 	)
 
 	it.effect(
+		'clears completed targets without clearing stock or saved positions',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const saved = {
+					...helmetPlan,
+					inventory: { Helmet: 2, Ore: 9, Wood: 13 },
+					recipeChoice: { Bars: 'bars' },
+					gather: ['Wood'],
+					nodePositions: { Helmet: { x: 130, y: 75 } },
+				}
+				registry.set(SavedPlans.family(game.id), saved)
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p.expect(Locator.text('✓ Plan complete')).toExist()
+				yield* p.click(HtmlLocator.role('button', { name: 'Clear targets' }))
+				expect(registry.get(SavedPlans.family(game.id))).toEqual({
+					...saved,
+					targets: [],
+					recipeChoice: {},
+					gather: [],
+				})
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Clear targets' }))
+					.toBeAbsent()
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Inventory (3)' }))
+					.toExist()
+			})
+	)
+
+	it.effect(
 		'records crafts from steps and the graph and undoes them newest first',
 		() =>
 			Effect.gen(function* () {
@@ -961,11 +1005,29 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 				)
 				yield* p.click(record.pipe(Locator.inside(HtmlLocator.role('dialog'))))
 				expect(inventory()).toEqual({ Ore: 3, Bars: 0, Helmet: 2 })
-				// The Bars the Helmets used up stay visible.
+				// The Bars and Ore the Helmets used up fold away until asked for.
+				const usedBars = HtmlLocator.role('button', { name: /^Bars, / })
+				yield* p.expect(usedBars).toBeAbsent()
 				yield* p
-					.expect(HtmlLocator.role('button', { name: /^Bars, 0 needed/ }))
+					.expect(HtmlLocator.role('button', { name: /^Ore, / }))
+					.toBeAbsent()
+				yield* p
+					.expect(
+						Locator.text('✓ Plan complete').pipe(
+							Locator.inside(HtmlLocator.role('status'))
+						)
+					)
+					.toExist()
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Show finished (2)' })
+				)
+				yield* p
+					.expect(usedBars)
 					.toHaveAccessibleName('Bars, 0 needed. Done. No more needed')
-				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (0)' }))
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Done (2)' }))
+					.toHaveAttribute('aria-expanded', 'true')
 				yield* p.expect(Locator.tag('ol')).toHaveText(/Bars: no more needed/)
 				yield* p
 					.expect(Locator.text('Recorded '))

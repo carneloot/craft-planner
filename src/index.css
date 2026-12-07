@@ -41,6 +41,76 @@ body {
 	display: none;
 }
 
+/* Graph cards glide to new layout positions. A finished card shrinks into the
+ * card it fed and fades; Undo or Show finished grows it back out. */
+.graph-node {
+	transform-box: fill-box;
+	transform-origin: center;
+	transition:
+		translate 420ms cubic-bezier(0.22, 1, 0.36, 1),
+		scale 420ms cubic-bezier(0.22, 1, 0.36, 1),
+		opacity 160ms ease,
+		visibility 0s;
+}
+
+.graph-node-dimmed {
+	opacity: 0.25;
+}
+
+.graph-node.graph-node-folded {
+	opacity: 0;
+	visibility: hidden;
+	pointer-events: none;
+	scale: 0.6;
+	transition:
+		translate 420ms cubic-bezier(0.22, 1, 0.36, 1),
+		scale 420ms cubic-bezier(0.22, 1, 0.36, 1),
+		opacity 320ms ease-in,
+		visibility 0s 420ms;
+}
+
+.graph-node.graph-node-dragged {
+	transition: none;
+}
+
+@starting-style {
+	.graph-node:not(.graph-node-folded) {
+		opacity: 0;
+	}
+}
+
+.graph-camera-glide {
+	transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Connections are redrawn for the new layout, so they wait for the cards. */
+.graph-edges {
+	animation: graph-edges-in 200ms ease-out 320ms backwards;
+}
+
+@keyframes graph-edges-in {
+	from {
+		opacity: 0;
+	}
+}
+
+.graph-complete {
+	animation: graph-edges-in 200ms ease-out 320ms backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.graph-node,
+	.graph-node.graph-node-folded,
+	.graph-camera-glide {
+		transition: none;
+	}
+
+	.graph-edges,
+	.graph-complete {
+		animation: none;
+	}
+}
+
 /* Touch keeps every action available without a hover gesture. */
 @media (hover: hover) and (pointer: fine) {
 	.craft-target {

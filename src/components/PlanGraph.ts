@@ -233,6 +233,45 @@ function choiceGraph(
 	return graph
 }
 
+interface Finished {
+	/** Items with nothing more needed that are not targets. */
+	readonly items: ReadonlySet<string>
+	/** The graph without finished items. */
+	readonly open: GraphPlan
+}
+
+const finishedGraphs = new WeakMap<GraphPlan, Finished>()
+
+/**
+ * The finished part of a plan. An unused group option is finished with the
+ * junctions it feeds, so it folds away with them.
+ */
+function finishedOf(plan: GraphPlan, targets: ReadonlySet<string>): Finished {
+	const cached = finishedGraphs.get(plan)
+	if (cached) return cached
+	const items = new Set<string>()
+	for (const node of plan.nodes)
+		if (!targets.has(node.item) && !node.spare && node.needed === 0)
+			items.add(node.item)
+	for (const node of plan.nodes)
+		if (
+			node.spare &&
+			plan.edges.every((edge) => edge.from !== node.item || items.has(edge.to))
+		)
+			items.add(node.item)
+	const finished: Finished = {
+		items,
+		open: {
+			nodes: plan.nodes.filter((node) => !items.has(node.item)),
+			edges: plan.edges.filter(
+				(edge) => !items.has(edge.from) && !items.has(edge.to)
+			),
+		},
+	}
+	finishedGraphs.set(plan, finished)
+	return finished
+}
+
 const layouts = new WeakMap<GraphPlan, Laid>()
 
 function routingInput(laid: Laid): RoutingInput {
@@ -247,8 +286,6 @@ function layoutPlan(plan: GraphPlan): Laid {
 	const cached = layouts.get(plan)
 	if (cached) return cached
 	// Stable insertion order keeps target selection order out of the layout.
-	// Items no longer needed stay, so crafting a target doesn't hide the
-	// ingredients it used up.
 	const shown = [...plan.nodes].sort((a, b) => a.item.localeCompare(b.item))
 	const shownEdges = [...plan.edges].sort(
 		(a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to)
@@ -540,6 +577,8 @@ const PlanGraphMessage = UiSchema.TaggedEnum({
 	ClickedCraft: { item: Schema.String },
 	PickedRecipe: { item: Schema.String, recipeId: Schema.String },
 	ClickedSeeUses: { item: Schema.String },
+	ClickedShowFinished: {},
+	ClickedClearTargets: {},
 })
 
 /** Plan edits and graph presentation changes reported to the planner. */
@@ -557,6 +596,8 @@ export const PlanGraphEvents = UiSchema.TaggedEnum({
 	RequestedUses: { item: Schema.String },
 	RequestedMoveNode: { item: Schema.String, position: NodePosition },
 	RequestedResetLayout: {},
+	RequestedShowFinished: { show: Schema.Boolean },
+	RequestedClearTargets: {},
 })
 
 const collapsedGraphs = new WeakMap<
@@ -586,17 +627,30 @@ function ingredientNodes(
 	return visible
 }
 
-function graphFor(
-	game: GameData,
-	saved: SavedPlan,
-	collapsed: ReadonlyArray<string> = []
-) {
+/** The whole graph, and what of it is finished. */
+function fullGraphFor(game: GameData, saved: SavedPlan) {
+	const targets = new Set(saved.targets.map((target) => target.item))
 	const plan = choiceGraph(
 		planFor(indexFor(game), saved),
 		game.ingredientGroups ?? {},
 		saved.inventory,
-		new Set(saved.targets.map((target) => target.item))
+		targets
 	)
+	return { plan, finished: finishedOf(plan, targets) }
+}
+
+/**
+ * The graph to show. Finished items are left out unless they are asked for;
+ * collapsed branches are then hidden from what remains.
+ */
+function graphFor(
+	game: GameData,
+	saved: SavedPlan,
+	showFinished: boolean,
+	collapsed: ReadonlyArray<string> = []
+) {
+	const { plan: full, finished } = fullGraphFor(game, saved)
+	const plan = showFinished ? full : finished.open
 	if (collapsed.length === 0) return plan
 	const cached = collapsedGraphs.get(plan)
 	if (cached?.collapsed === collapsed) return cached.graph
@@ -628,18 +682,22 @@ function graphItem(laid: Laid, item: string) {
 function layoutOf(
 	game: AsyncResult.AsyncResult<GameData, unknown>,
 	saved: SavedPlan,
+	showFinished: boolean,
 	dragged: typeof DraggedNode.Type | null = null,
 	routed: typeof RoutedGraph.Type | null = null,
 	collapsed: ReadonlyArray<string> = []
 ) {
 	if (!AsyncResult.isSuccess(game)) return undefined
-	let laid = layoutPlan(graphFor(game.value, saved))
+	// Finishing items lays the smaller graph out again; collapsing a branch
+	// hides it without moving the cards the user is looking at.
+	let laid = layoutPlan(graphFor(game.value, saved, showFinished))
 	if (collapsed.length > 0) {
 		const visible = new Set(
-			graphFor(game.value, saved, collapsed).nodes.map((node) => node.item)
+			graphFor(game.value, saved, showFinished, collapsed).nodes.map(
+				(node) => node.item
+			)
 		)
 		const folded = new Set(collapsed)
-		// Hide branches without moving the nodes the user is looking at.
 		laid = {
 			nodes: laid.nodes.filter(({ node }) => visible.has(node.item)),
 			edges: laid.edges.filter(
@@ -683,6 +741,8 @@ export const PlanGraph = Html.component({
 		),
 		/** An item to select and centre; a new `seq` asks again. */
 		focus: Schema.optional(Focus),
+		/** Shows items with nothing more needed instead of folding them away. */
+		showFinished: Schema.optionalKey(Schema.Boolean),
 	}),
 	model: Schema.Struct({
 		camera: Camera,
@@ -700,6 +760,8 @@ export const PlanGraph = Html.component({
 		selected: Schema.NullOr(Schema.String),
 		/** Presentation only; the crafting plan and its totals stay unchanged. */
 		collapsed: Schema.Array(Schema.String),
+		/** Preserve the camera for this layout's manual collapse, not later plan edits. */
+		collapsedLayout: Schema.NullOr(Schema.String),
 		routed: Schema.NullOr(RoutedGraph),
 		/** A node to centre once the box is measured. */
 		pending: Schema.NullOr(Schema.String),
@@ -726,6 +788,7 @@ export const PlanGraph = Html.component({
 		hovered: null,
 		routed: null,
 		collapsed: $.props.initialCollapsed ?? [],
+		collapsedLayout: null,
 		selected: $.props.focus?.item ?? null,
 		pending: $.props.focus?.item ?? null,
 	}),
@@ -735,10 +798,24 @@ export const PlanGraph = Html.component({
 			: undefined,
 	update: ($, message) => {
 		const { camera, box } = $.model
+		const showFinished = $.props.showFinished ?? false
+		// Leave room for manually hidden branches to expand without moving the
+		// camera. Finished branches are already absent from this layout.
+		const expandedLayout = (routed: typeof RoutedGraph.Type | null = null) =>
+			layoutOf($.queries.game, $.reads.saved, showFinished, null, routed)
+		const layoutKey = () => {
+			const current = expandedLayout()
+			return current ? JSON.stringify(routingInput(current)) : null
+		}
+		const refit = () =>
+			$.model.fitted &&
+			($.model.collapsedLayout === null ||
+				$.model.collapsedLayout !== layoutKey())
 		const laid = () =>
 			layoutOf(
 				$.queries.game,
 				$.reads.saved,
+				showFinished,
 				$.model.draggedNode,
 				$.model.routed,
 				$.model.collapsed
@@ -747,19 +824,20 @@ export const PlanGraph = Html.component({
 			const current = layoutOf(
 				$.queries.game,
 				$.reads.saved,
+				showFinished,
 				null,
 				null,
 				collapsed
 			)
 			return $.evolve({
 				collapsed,
+				collapsedLayout: layoutKey(),
 				hovered: null,
 				routed: null,
 				selected:
 					current && $.model.selected && graphItem(current, $.model.selected)
 						? $.model.selected
 						: null,
-				fitted: false,
 			}).emit(PlanGraphEvents.ChangedCollapsed({ items: collapsed }))
 		}
 		const zoomCentre = (factor: number) =>
@@ -781,25 +859,20 @@ export const PlanGraph = Html.component({
 				const current = layoutOf(
 					$.queries.game,
 					$.reads.saved,
+					showFinished,
 					null,
 					null,
 					$.model.collapsed
 				)
 				if (!current || result.key !== JSON.stringify(routingInput(current)))
 					return $.model
-				const routed = layoutOf(
-					$.queries.game,
-					$.reads.saved,
-					$.model.draggedNode,
-					result,
-					$.model.collapsed
-				)!
 				return $.evolve({
 					routed: result,
-					...(box &&
-					$.model.fitted &&
-					Object.keys($.model.pointers).length === 0
-						? { camera: fitCamera(box, routed) }
+					...(box && refit() && Object.keys($.model.pointers).length === 0
+						? {
+								camera: fitCamera(box, expandedLayout(result)!),
+								collapsedLayout: null,
+							}
 						: {}),
 				})
 			},
@@ -814,7 +887,9 @@ export const PlanGraph = Html.component({
 					: $.evolve({
 							box,
 							camera: (camera) =>
-								$.model.fitted && current ? fitCamera(box, current) : camera,
+								refit() && current
+									? fitCamera(box, expandedLayout($.model.routed)!)
+									: camera,
 						})
 			},
 			FocusedItem: ({ item: requested }) => {
@@ -824,6 +899,7 @@ export const PlanGraph = Html.component({
 				const current = layoutOf(
 					$.queries.game,
 					$.reads.saved,
+					showFinished,
 					null,
 					$.model.routed,
 					collapsed
@@ -984,13 +1060,18 @@ export const PlanGraph = Html.component({
 			ClickedFit: () => {
 				const current = laid()
 				return box && current
-					? $.evolve({ camera: fitCamera(box, current), fitted: true })
+					? $.evolve({
+							camera: fitCamera(box, current),
+							fitted: true,
+							collapsedLayout: null,
+						})
 					: $.model
 			},
 			ClickedResetLayout: () => {
 				const current = layoutOf(
 					$.queries.game,
 					{ ...$.reads.saved, nodePositions: {} },
+					showFinished,
 					null,
 					null,
 					$.model.collapsed
@@ -1016,6 +1097,10 @@ export const PlanGraph = Html.component({
 				$.emit(PlanGraphEvents.RequestedRecipe({ item, recipeId })),
 			ClickedSeeUses: ({ item }) =>
 				$.emit(PlanGraphEvents.RequestedUses({ item })),
+			ClickedShowFinished: () =>
+				$.emit(PlanGraphEvents.RequestedShowFinished({ show: !showFinished })),
+			ClickedClearTargets: () =>
+				$.emit(PlanGraphEvents.RequestedClearTargets()),
 		})
 	},
 	view: (h, model) => {
@@ -1024,14 +1109,23 @@ export const PlanGraph = Html.component({
 		const nameOf = (item: string) =>
 			itemName(game.value, item.split('\u0000')[0]!)
 		const index = indexFor(game.value)
-		const fullPlan = graphFor(game.value, h.reads.saved)
-		const plan = graphFor(game.value, h.reads.saved, model.collapsed)
+		const showFinished = h.props.showFinished ?? false
+		const full = fullGraphFor(game.value, h.reads.saved)
+		const shown = graphFor(game.value, h.reads.saved, showFinished)
+		const plan = graphFor(
+			game.value,
+			h.reads.saved,
+			showFinished,
+			model.collapsed
+		)
 		const visible = new Set(plan.nodes.map((node) => node.item))
-		const collapsible = new Set(fullPlan.edges.map((edge) => edge.to))
+		// Count and offer only what expanding would show: finished items
+		// stay folded until Show finished.
+		const collapsible = new Set(shown.edges.map((edge) => edge.to))
 		const hidden = new Map(
 			model.collapsed.map((item) => [
 				item,
-				[...ingredientNodes(fullPlan, [item], new Set())].filter(
+				[...ingredientNodes(shown, [item], new Set())].filter(
 					(ingredient) => !visible.has(ingredient)
 				).length,
 			])
@@ -1044,13 +1138,54 @@ export const PlanGraph = Html.component({
 		const laid = layoutOf(
 			game,
 			h.reads.saved,
+			showFinished,
 			model.moved >= CLICK_SLOP ? model.draggedNode : null,
 			model.routed,
 			model.collapsed
 		)!
 		const graph = routingInput(
-			layoutOf(game, h.reads.saved, null, null, model.collapsed)!
+			layoutOf(game, h.reads.saved, showFinished, null, null, model.collapsed)!
 		)
+		// Hidden cards stay drawn, invisible, on the nearest shown card they
+		// feed: finishing an item or collapsing a branch shrinks the cards into
+		// it, and Undo or Expand grows them back out.
+		const placed = new Map(laid.nodes.map((entry) => [entry.node.item, entry]))
+		const anchorOf = (item: string) => {
+			const seen = new Set([item])
+			for (const queue = [item]; queue.length > 0;) {
+				const current = queue.shift()!
+				for (const edge of full.plan.edges)
+					if (edge.from === current && !seen.has(edge.to)) {
+						const anchor = placed.get(edge.to)
+						if (anchor) return anchor
+						seen.add(edge.to)
+						queue.push(edge.to)
+					}
+			}
+			return undefined
+		}
+		const folded = full.plan.nodes.flatMap((node) => {
+			const anchor = placed.has(node.item) ? undefined : anchorOf(node.item)
+			return anchor ? [{ node, x: anchor.x, y: anchor.y, folded: true }] : []
+		})
+		const cards = [
+			...folded,
+			...laid.nodes.map((entry) => ({ ...entry, folded: false })),
+		]
+		const finishedCount = full.plan.nodes.filter(
+			(node) =>
+				full.finished.items.has(node.item) && !node.spare && !node.choice
+		).length
+		const complete = full.plan.nodes.every(
+			(node) =>
+				!h.props.targets.includes(node.item) ||
+				(node.needed > 0 &&
+					node.fromInventory >= node.needed &&
+					!h.props.collections?.[node.item])
+		)
+		// Connections fade back in once the cards finish moving, whenever the
+		// set of cards or connections changes.
+		const shape = `${laid.nodes.map(({ node }) => node.item).join('\u0001')}\u0002${laid.edges.map((edge) => `${edge.from}\u0003${edge.to}`).join('\u0001')}`
 		const routing = model.routed?.key !== JSON.stringify(graph)
 		const targets = new Set(h.props.targets)
 		const focus = model.hovered ?? model.selected
@@ -1145,48 +1280,57 @@ export const PlanGraph = Html.component({
 						),
 						h.g
 							.attr('transform', `translate(${x} ${y}) scale(${scale})`)
+							// Refitting follows the cards; the user's pans and zooms don't wait.
+							.class(
+								model.fitted &&
+									Object.keys(model.pointers).length === 0 &&
+									'graph-camera-glide'
+							)
 							.children(
+								h.g
+									.key(shape)
+									.class('graph-edges')
+									.children(
+										laid.edges.map((edge) => {
+											const mid = routeMidpoint(edge.points)
+											const lit =
+												chain !== undefined &&
+												chain.has(edge.from) &&
+												chain.has(edge.to)
+											return h.g
+												.attr(
+													'opacity',
+													chain === undefined || lit ? '1' : '0.15'
+												)
+												.children(
+													h.path.attrs({
+														d: roundedPath(edge.points),
+														fill: 'none',
+														stroke: lit
+															? 'var(--color-ember)'
+															: 'color-mix(in oklab, var(--foreground) 35%, transparent)',
+														'stroke-width': lit ? '2' : '1.5',
+														'stroke-dasharray': edge.qty > 0 ? 'none' : '4 4',
+														'marker-end': 'url(#arrow)',
+													}),
+													mid &&
+														(edge.qty > 0 || edge.note) &&
+														h.svgText
+															.attrs({
+																x: String(mid.x),
+																y: String(mid.y - 4),
+																'text-anchor': 'middle',
+																'font-size': '11',
+																fill: lit
+																	? 'var(--foreground)'
+																	: 'var(--muted-foreground)',
+															})
+															.children(edge.note ?? formatQty(edge.qty))
+												)
+										})
+									),
 								h.g.children(
-									laid.edges.map((edge) => {
-										const mid = routeMidpoint(edge.points)
-										const lit =
-											chain !== undefined &&
-											chain.has(edge.from) &&
-											chain.has(edge.to)
-										return h.g
-											.attr(
-												'opacity',
-												chain === undefined || lit ? '1' : '0.15'
-											)
-											.children(
-												h.path.attrs({
-													d: roundedPath(edge.points),
-													fill: 'none',
-													stroke: lit
-														? 'var(--color-ember)'
-														: 'color-mix(in oklab, var(--foreground) 35%, transparent)',
-													'stroke-width': lit ? '2' : '1.5',
-													'stroke-dasharray': edge.qty > 0 ? 'none' : '4 4',
-													'marker-end': 'url(#arrow)',
-												}),
-												mid &&
-													(edge.qty > 0 || edge.note) &&
-													h.svgText
-														.attrs({
-															x: String(mid.x),
-															y: String(mid.y - 4),
-															'text-anchor': 'middle',
-															'font-size': '11',
-															fill: lit
-																? 'var(--foreground)'
-																: 'var(--muted-foreground)',
-														})
-														.children(edge.note ?? formatQty(edge.qty))
-											)
-									})
-								),
-								h.g.children(
-									laid.nodes.map(({ node, x, y }) => {
+									cards.map(({ node, x, y, folded }) => {
 										const isSelected = node.item === selected?.item
 										const canCollapse = collapsible.has(node.item)
 										const owned = node.inventoryUsed
@@ -1218,17 +1362,25 @@ export const PlanGraph = Html.component({
 										return (
 											h.g
 												.key(node.item)
-												.attrs({
-													transform: `translate(${x} ${y})`,
-													opacity: dimmed(node.item) ? '0.25' : '1',
-													role: 'button',
-													tabindex: '0',
-													'aria-label': `${nameOf(node.item)}${node.choice ? ` for ${node.choice.consumers.map(nameOf).join(', ')}` : ''}, ${node.spare ? `${formatQty(owned)} owned` : `${formatQty(node.needed)} needed`}. ${done ? 'Done. ' : ''}${subtitle(node)}${activity ? `. ${activity.label}` : ''}${collection ? `. ${collection.label}` : ''}`,
-													'aria-pressed': isSelected ? 'true' : 'false',
-													'aria-description': `Drag or use arrow keys to move. Press Enter to edit.${activity ? ` ${activity.detail}` : ''}${collection ? ` ${collection.detail}` : ''}`,
-												})
+												.style({ translate: `${x}px ${y}px` })
+												.attrs(
+													folded
+														? { 'aria-hidden': 'true' }
+														: {
+																role: 'button',
+																tabindex: '0',
+																'aria-label': `${nameOf(node.item)}${node.choice ? ` for ${node.choice.consumers.map(nameOf).join(', ')}` : ''}, ${node.spare ? `${formatQty(owned)} owned` : `${formatQty(node.needed)} needed`}. ${done ? 'Done. ' : ''}${subtitle(node)}${activity ? `. ${activity.label}` : ''}${collection ? `. ${collection.label}` : ''}`,
+																'aria-pressed': isSelected ? 'true' : 'false',
+																'aria-description': `Drag or use arrow keys to move. Press Enter to edit.${activity ? ` ${activity.detail}` : ''}${collection ? ` ${collection.detail}` : ''}`,
+															}
+												)
 												.class(
-													'outline-none focus-visible:[&>rect]:stroke-foreground focus-visible:[&>rect]:stroke-2',
+													'graph-node outline-none focus-visible:[&>rect]:stroke-foreground focus-visible:[&>rect]:stroke-2',
+													folded
+														? 'graph-node-folded'
+														: dimmed(node.item) && 'graph-node-dimmed',
+													node.item === model.draggedNode?.item &&
+														'graph-node-dragged',
 													dragging ? 'cursor-grabbing' : 'cursor-grab'
 												)
 												// A node's handler takes the press, so the graph's doesn't run:
@@ -1373,47 +1525,65 @@ export const PlanGraph = Html.component({
 									})
 								),
 								h.g.children(
-									laid.nodes
+									cards
 										.filter(({ node }) => collapsible.has(node.item))
-										.map(({ node, x, y }) => {
+										.map(({ node, x, y, folded }) => {
 											const collapsed = model.collapsed.includes(node.item)
 											const label = `${collapsed ? 'Expand' : 'Collapse'} ingredients for ${nameOf(node.item)}${node.choice ? ` for ${node.choice.consumers.map(nameOf).join(', ')}` : ''}`
 											const count = hidden.get(node.item) ?? 0
-											return h.foreignObject
+											// Moves and folds with its card, drawn above every card.
+											return h.g
 												.key(node.item)
-												.attrs({
-													x: String(x + WIDTH - 46),
-													y: String(y + 10),
-													width: '44',
-													height: '44',
-													opacity: dimmed(node.item) ? '0.25' : '1',
-												})
+												.style({ translate: `${x}px ${y}px` })
+												.attrs(folded ? { 'aria-hidden': 'true' } : {})
+												.class(
+													'graph-node',
+													folded
+														? 'graph-node-folded'
+														: dimmed(node.item) && 'graph-node-dimmed',
+													node.item === model.draggedNode?.item &&
+														'graph-node-dragged'
+												)
 												.children(
-													h.button
+													h.foreignObject
 														.attrs({
-															type: 'button',
-															'aria-label': label,
-															'aria-expanded': collapsed ? 'false' : 'true',
-															title: `${label}${count ? ` (${count} hidden items)` : ''}`,
+															x: String(WIDTH - 46),
+															y: '10',
+															width: '44',
+															height: '44',
 														})
-														.class(
-															'grid size-11 cursor-pointer place-items-center rounded-md text-xs tabular-nums text-muted-foreground hover:bg-hover hover:text-foreground active:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember'
-														)
-														// Consume the press without starting the canvas pan gesture.
-														.on('pointerdown', () => undefined)
-														.on(
-															'click',
-															PlanGraphMessage.ClickedToggleIngredients({
-																item: node.item,
-															})
-														)
 														.children(
-															h.span
+															h.button
+																.attrs({
+																	type: 'button',
+																	'aria-label': label,
+																	'aria-expanded': collapsed ? 'false' : 'true',
+																	title: `${label}${count ? ` (${count} hidden items)` : ''}`,
+																	...(folded ? { tabindex: '-1' } : {}),
+																})
 																.class(
-																	'grid min-h-6 min-w-6 place-items-center rounded border border-border bg-surface-4 px-1'
+																	'grid size-11 cursor-pointer place-items-center rounded-md text-xs tabular-nums text-muted-foreground hover:bg-hover hover:text-foreground active:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember'
+																)
+																// Consume the press without starting the canvas pan gesture.
+																.on('pointerdown', () => undefined)
+																.on(
+																	'click',
+																	PlanGraphMessage.ClickedToggleIngredients({
+																		item: node.item,
+																	})
 																)
 																.children(
-																	collapsed ? (count ? `+${count}` : '+') : '−'
+																	h.span
+																		.class(
+																			'grid min-h-6 min-w-6 place-items-center rounded border border-border bg-surface-4 px-1'
+																		)
+																		.children(
+																			collapsed
+																				? count
+																					? `+${count}`
+																					: '+'
+																				: '−'
+																		)
 																)
 														)
 												)
@@ -1421,11 +1591,26 @@ export const PlanGraph = Html.component({
 								)
 							)
 					),
+				complete &&
+					h.div
+						.attr('role', 'status')
+						.class(
+							'graph-complete absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-moss/50 bg-surface-3 py-1.5 pr-1.5 pl-4 text-sm shadow-xl'
+						)
+						.children(
+							h.span.class('text-moss').children('✓ Plan complete'),
+							Button(
+								h,
+								'Clear targets',
+								PlanGraphMessage.ClickedClearTargets(),
+								'ghost'
+							)
+						),
 				selected &&
 					NodePanel(
 						h,
 						selected,
-						fullPlan,
+						full.plan,
 						index,
 						h.reads.saved,
 						h.reads.settings.productionSpeed,
@@ -1476,24 +1661,40 @@ export const PlanGraph = Html.component({
 										? 'Connection routing unavailable'
 										: 'Drag nodes to arrange'
 							),
-						h.button
-							.attrs({ type: 'button' })
-							.disabled(model.collapsed.length === 0)
-							.class(
-								'min-h-11 shrink-0 cursor-pointer rounded-md px-3 text-xs text-muted-foreground hover:bg-hover hover:text-foreground active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember disabled:cursor-default disabled:text-muted-foreground disabled:hover:bg-transparent'
-							)
-							.on('click', PlanGraphMessage.ClickedExpandAll())
-							.children('Expand all'),
-						h.button
-							.attrs({
-								type: 'button',
-								title: 'Restore automatic positions for this plan',
-							})
-							.class(
-								'min-h-11 shrink-0 cursor-pointer rounded-md px-3 text-xs text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember'
-							)
-							.on('click', PlanGraphMessage.ClickedResetLayout())
-							.children('Reset layout')
+						h.div.class('flex shrink-0 flex-wrap items-center').children(
+							h.button
+								.attrs({ type: 'button' })
+								.disabled(shown.nodes.length === plan.nodes.length)
+								.class(
+									'min-h-11 shrink-0 cursor-pointer rounded-md px-3 text-xs text-muted-foreground hover:bg-hover hover:text-foreground active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember disabled:cursor-default disabled:text-muted-foreground disabled:hover:bg-transparent'
+								)
+								.on('click', PlanGraphMessage.ClickedExpandAll())
+								.children('Expand all'),
+							finishedCount > 0 &&
+								h.button
+									.attrs({
+										type: 'button',
+										'aria-pressed': showFinished ? 'true' : 'false',
+										title: showFinished
+											? 'Fold finished items into what they made'
+											: 'Show items with nothing more needed',
+									})
+									.class(
+										'min-h-11 shrink-0 cursor-pointer rounded-md px-3 text-xs text-muted-foreground tabular-nums hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember aria-pressed:text-foreground'
+									)
+									.on('click', PlanGraphMessage.ClickedShowFinished())
+									.children(`Show finished (${finishedCount})`),
+							h.button
+								.attrs({
+									type: 'button',
+									title: 'Restore automatic positions for this plan',
+								})
+								.class(
+									'min-h-11 shrink-0 cursor-pointer rounded-md px-3 text-xs text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember'
+								)
+								.on('click', PlanGraphMessage.ClickedResetLayout())
+								.children('Reset layout')
+						)
 					)
 			)
 	},

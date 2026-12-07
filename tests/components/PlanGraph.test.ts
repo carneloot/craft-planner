@@ -1,5 +1,7 @@
+import { SavedPlans } from '#state/SavedPlans'
 import { expect, layer } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
+import { AtomRegistry } from 'effect/reactivity'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
@@ -22,6 +24,142 @@ const pointsOf = (path: string) => {
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 	it.effect(
+		'refits after crafting following collapse, but respects manual zoom',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet'],
+				})
+				yield* p.mounted(TrackViewport, {
+					_tag: 'Resized',
+					left: 0,
+					top: 0,
+					width: 1000,
+					height: 600,
+				})
+				const camera = Locator.attr('transform', /^translate\(.+ scale\(/)
+				const before = p.root.get(camera).attrs!.transform
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Collapse ingredients for Bars' })
+				)
+				const route = () =>
+					p.mounted(RouteGraph, {
+						key: JSON.stringify({
+							nodes: p.root
+								.all(Locator.attr('role', 'button'))
+								.filter((node) => node.attrs?.style)
+								.map((node) => {
+									const [x, y] = node
+										.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
+										.map(Number)
+									return {
+										item: node.attrs!['aria-label']!.split(',')[0]!,
+										x: x!,
+										y: y!,
+									}
+								}),
+							edges: [{ from: 'Bars', to: 'Helmet' }],
+						}),
+						routes: null,
+					})
+				yield* route()
+				expect(p.root.get(graph).attrs!['aria-busy']).toBe('false')
+				expect(p.root.get(camera).attrs!.transform).toBe(before)
+				registry.set(SavedPlans.family(game.id), {
+					...helmetPlan,
+					inventory: { Bars: 8 },
+				})
+				yield* p.expect(bars).toHaveAccessibleName(/Covered by inventory$/)
+				yield* route()
+				expect(p.root.get(graph).attrs!['aria-busy']).toBe('false')
+				const [cx, cy, scale] = p.root
+					.get(camera)
+					.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+					.map(Number)
+				const positions = ['Bars', 'Helmet'].map((item) =>
+					p.root
+						.get(HtmlLocator.role('button', { name: new RegExp(`^${item},`) }))
+						.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
+						.map(Number)
+				)
+				expect(
+					cx! +
+						((Math.min(...positions.map((p) => p[0]!)) +
+							Math.max(...positions.map((p) => p[0]!)) +
+							220) /
+							2) *
+							scale!
+				).toBeCloseTo(500)
+				expect(
+					cy! +
+						((Math.min(...positions.map((p) => p[1]!)) +
+							Math.max(...positions.map((p) => p[1]!)) +
+							64) /
+							2) *
+							scale!
+				).toBeCloseTo(300)
+				// Undo while still collapsed must leave room for the restored branch.
+				registry.set(SavedPlans.family(game.id), helmetPlan)
+				yield* p.expect(bars).toHaveAccessibleName(/Craft 2× · Smelter$/)
+				yield* route()
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Expand ingredients for Bars' })
+				)
+				const [undoX, , undoScale] = p.root
+					.get(camera)
+					.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+					.map(Number)
+				const ore = p.root.get(
+					HtmlLocator.role('button', { name: /^Ore, 6 needed/ })
+				)
+				const [oreX] = ore.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+				expect(undoX! + oreX! * undoScale!).toBeGreaterThanOrEqual(0)
+				yield* p.click(HtmlLocator.role('button', { name: 'Zoom in' }))
+				const zoomed = p.root.get(camera).attrs!.transform
+				registry.set(SavedPlans.family(game.id), {
+					...helmetPlan,
+					inventory: { Bars: 8 },
+				})
+				yield* p.expect(bars).toHaveAccessibleName(/Covered by inventory$/)
+				yield* route()
+				expect(p.root.get(graph).attrs!['aria-busy']).toBe('false')
+				expect(p.root.get(camera).attrs!.transform).toBe(zoomed)
+			})
+	)
+
+	it.effect(
+		'enables Expand all only while manual collapse hides revealable items',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet'],
+				})
+				const expand = HtmlLocator.role('button', { name: 'Expand all' })
+				yield* p.expect(expand).toBeDisabled()
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Collapse ingredients for Bars' })
+				)
+				yield* p.expect(expand).toBeDisabled(false)
+				registry.set(SavedPlans.family(game.id), {
+					...helmetPlan,
+					inventory: { Bars: 8 },
+				})
+				yield* p.expect(expand).toBeDisabled()
+				registry.set(SavedPlans.family(game.id), helmetPlan)
+				yield* p.expect(expand).toBeDisabled(false)
+				yield* p.click(expand)
+				yield* p
+					.expect(HtmlLocator.role('button', { name: /^Ore, 6 needed/ }))
+					.toExist()
+				yield* p.expect(expand).toBeDisabled()
+			})
+	)
+
+	it.effect(
 		'preserves zoom and pan when collapsing and expanding ingredients',
 		() =>
 			Effect.gen(function* () {
@@ -41,7 +179,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				const positions = new Map(
 					p.root
 						.all(Locator.attr('role', 'button'))
-						.map((node) => [node.attrs?.['aria-label'], node.attrs?.transform])
+						.map((node) => [node.attrs?.['aria-label'], node.attrs?.style])
 				)
 				for (const adjusted of [false, true]) {
 					if (adjusted) {
@@ -72,7 +210,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 						yield* p.mounted(TrackViewport, viewport)
 						expect(p.root.get(camera).attrs!.transform).toBe(before)
 						for (const node of p.root.all(Locator.attr('role', 'button')))
-							expect(node.attrs?.transform).toBe(
+							expect(node.attrs?.style).toBe(
 								positions.get(node.attrs?.['aria-label'])
 							)
 					}
@@ -151,7 +289,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 						HtmlLocator.role('button', { name: new RegExp(`^${item},`) })
 					)
 					const [x, y] = card
-						.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+						.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
 						.map(Number)
 					return { item, x: x!, y: y! }
 				})
@@ -266,7 +404,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				const beforeCamera = p.root.get(camera).attrs!.transform
 				const before = p.root
 					.get(bars)
-					.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+					.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
 					.map(Number)
 				const paths = () => p.root.all(connections).map((node) => node.attrs!.d)
 				const originalPaths = paths()
@@ -278,8 +416,8 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 					pointerType: 'mouse',
 				})
 				yield* p.fire(graph, 'pointermove', { pointerId: 1, x: 150, y: 125 })
-				expect(p.root.get(bars).attrs!.transform).toBe(
-					`translate(${before[0]! + 40} ${before[1]! + 20})`
+				expect(p.root.get(bars).attrs!.style).toBe(
+					`translate:${before[0]! + 40}px ${before[1]! + 20}px`
 				)
 				expect(p.root.get(camera).attrs!.transform).toBe(beforeCamera)
 				expect(paths()).not.toEqual(originalPaths)
@@ -287,10 +425,10 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				// connections at the new centres, not stretch their old bends.
 				const centres = p.root
 					.all(Locator.attr('role', 'button'))
-					.filter((node) => node.attrs?.transform)
+					.filter((node) => node.attrs?.style)
 					.map((node) => {
 						const [x, y] = node
-							.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+							.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
 							.map(Number)
 						return { x: x! + 110, y: y! + 32 }
 					})
@@ -637,7 +775,7 @@ layer(
 					const node = p.root.get(
 						HtmlLocator.role('button', { name: new RegExp(`^${item},`) })
 					)
-					return node.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+					return node.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
 				}
 				const helmet = position('Helmet')
 				const stool = position('Barstool')
@@ -652,5 +790,37 @@ layer(
 						'Crafting graph with 5 items. Drag nodes to move, empty space to pan, scroll to zoom.'
 					)
 			})
+	)
+})
+
+layer(uiLayer({ ...helmetPlan, inventory: { Bars: 8 } }), {
+	buildPerTest: true,
+})('PlanGraph with finished ingredients', (it) => {
+	it.effect('offers and counts only collapsible items still shown', () =>
+		Effect.gen(function* () {
+			const p = yield* HtmlPlay.make(PlanGraph, {
+				gameId: game.id,
+				targets: ['Helmet'],
+			})
+			const ore = HtmlLocator.role('button', { name: /^Ore, / })
+			// Owned Bars fold the Ore away, so Bars has nothing to collapse.
+			yield* p.expect(ore).toBeAbsent()
+			yield* p.expect(bars).toExist()
+			yield* p
+				.expect(
+					HtmlLocator.role('button', { name: 'Collapse ingredients for Bars' })
+				)
+				.toBeAbsent()
+			yield* p.click(
+				HtmlLocator.role('button', { name: 'Collapse ingredients for Helmet' })
+			)
+			yield* p.expect(bars).toBeAbsent()
+			// Expanding would show Bars only, not the folded Ore.
+			yield* p
+				.expect(
+					HtmlLocator.role('button', { name: 'Expand ingredients for Helmet' })
+				)
+				.toHaveText('+1')
+		})
 	)
 })
