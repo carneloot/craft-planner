@@ -237,7 +237,7 @@ export const PlanWorkspace = Html.component({
 										tabs
 											.list(
 												h.div
-													.class('flex min-w-0 gap-1 overflow-x-auto')
+													.class('-mb-px flex min-w-0 gap-1 overflow-x-auto')
 													.attr('aria-label', 'Crafting plans')
 											)
 											.children(
