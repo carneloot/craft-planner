@@ -17,6 +17,7 @@ import { DateTime, Duration, Effect, Schedule, Schema, Stream } from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
+import { Dialog } from 'effect/ui/kit'
 
 import { Button as FluidButton } from '../fluid/components/button'
 import { Input } from '../fluid/components/input'
@@ -29,6 +30,7 @@ const PAGE_SIZE = 40
 const InventoryTitle = Html.ref('InventoryTitle', 'h2')
 const InventoryMessage = UiSchema.TaggedEnum({
 	Left: {},
+	ToggledLiveDetails: {},
 	Searched: { value: Schema.String },
 	Filtered: { onlyPlan: Schema.Boolean },
 	Paged: { page: Schema.Number },
@@ -128,6 +130,8 @@ const InventoryContent = Html.component({
 		),
 		confirmingClear: Schema.Boolean,
 		notice: Schema.String,
+		/** Whether the live sync details dialog is open. */
+		liveDetails: Schema.Boolean,
 	}),
 	message: InventoryMessage,
 	events: UiSchema.TaggedEnum({
@@ -160,6 +164,7 @@ const InventoryContent = Html.component({
 		history: [],
 		confirmingClear: false,
 		notice: '',
+		liveDetails: false,
 	}),
 	onPropsChange: (props, previous) =>
 		previous.shown && !props.shown ? InventoryMessage.Left() : undefined,
@@ -236,7 +241,10 @@ const InventoryContent = Html.component({
 					importing: false,
 					confirmingClear: false,
 					notice: '',
+					liveDetails: false,
 				})
+			case 'ToggledLiveDetails':
+				return $.evolve({ liveDetails: !$.model.liveDetails })
 			case 'Searched':
 				return $.evolve({ search: message.value, page: 0 })
 			case 'Filtered':
@@ -340,6 +348,7 @@ const InventoryContent = Html.component({
 					return $.model
 				return $.evolve({
 					live: null,
+					liveDetails: false,
 					generation: $.model.generation + 1,
 					sync: emptyInventorySync,
 					notice:
@@ -348,6 +357,7 @@ const InventoryContent = Html.component({
 			case 'StoppedLive':
 				return $.evolve({
 					live: null,
+					liveDetails: false,
 					generation: $.model.generation + 1,
 					sync: emptyInventorySync,
 					notice: 'Live sync disconnected. Last good inventory retained.',
@@ -657,24 +667,24 @@ const InventoryContent = Html.component({
 					onPress: InventoryMessage.StartedLiveSetup(),
 				})
 		)
-		const livePanel =
-			(model.live || shared) &&
-			h.aside
-				.attr('aria-label', 'Live sync')
-				.class(
-					'flex shrink-0 flex-col gap-3 rounded-lg border border-border bg-surface-3 p-4 lg:sticky lg:top-6 lg:w-80'
-				)
-				.children(
-					syncBadge,
-					paused &&
-						h.div
-							.attr('role', 'status')
-							.class('flex flex-col gap-1 text-sm text-ember')
-							.children(
-								h.p.children(pauseReason),
-								h.p.class('font-medium').children(recovery)
-							),
-					h.p.class('text-xs text-muted-foreground').children(liveStatus),
+		const crafting = stations.filter(
+			(station) => station.state === 'running'
+		).length
+		const summary = [
+			sync.updatedAt
+				? `Updated ${DateTime.formatLocal(DateTime.makeUnsafe(sync.updatedAt), { timeStyle: 'medium' })}`
+				: 'Waiting for the first update',
+			stations.length > 0 &&
+				`${crafting} of ${stations.length} workstation${stations.length === 1 ? '' : 's'} crafting`,
+		]
+			.filter(Boolean)
+			.join(' · ')
+		const live = model.live || shared
+		const liveDetails =
+			live &&
+			h.div.class('flex flex-col gap-5 overflow-y-auto px-5 py-4').children(
+				h.p.class('text-xs text-muted-foreground').children(liveStatus),
+				h.div.children(
 					stations.length > 0 &&
 						h.div.children(
 							h.h3
@@ -687,7 +697,7 @@ const InventoryContent = Html.component({
 										? 'Last known states. Live sync is paused.'
 										: 'Unfinished crafts do not count as owned. Plan matches use the output item, not the chosen recipe. Remaining time is unavailable.'
 								),
-							h.ul.class('mt-2 flex flex-col gap-2').children(
+							h.ul.class('mt-2 grid gap-2 sm:grid-cols-2').children(
 								workstations.map((station) =>
 									h.li
 										.key(station.id)
@@ -702,7 +712,9 @@ const InventoryContent = Html.component({
 										)
 								)
 							)
-						),
+						)
+				),
+				h.div.class('flex flex-col gap-2').children(
 					model.live &&
 						model.history.length > 0 &&
 						h.details.children(
@@ -764,6 +776,105 @@ const InventoryContent = Html.component({
 							onPress: InventoryMessage.StoppedLive(),
 						})
 				)
+			)
+		const livePanel =
+			live &&
+			Dialog(h, {
+				props: { open: model.liveDetails, modal: true },
+				onEmit: {
+					RequestedOpen: () => InventoryMessage.ToggledLiveDetails(),
+					RequestedClose: () => InventoryMessage.ToggledLiveDetails(),
+					Settled: () => undefined,
+				},
+				view: (dialog) =>
+					h.aside
+						.attr('aria-label', 'Live sync')
+						.class(
+							'flex flex-col gap-3 rounded-lg border border-border bg-surface-3 px-4 py-2'
+						)
+						.children(
+							h.div
+								.class('flex items-center gap-3')
+								.children(
+									syncBadge,
+									h.p
+										.class(
+											'hidden min-w-0 flex-1 truncate text-xs text-muted-foreground sm:block'
+										)
+										.children(summary),
+									dialog
+										.trigger(h.button)
+										.attrs({ type: 'button' })
+										.class(
+											'ml-auto min-h-11 shrink-0 cursor-pointer rounded-md px-3 text-sm text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ember'
+										)
+										.children('Details')
+								),
+							// A pause stays in view without opening the details.
+							paused &&
+								h.div
+									.attr('role', 'status')
+									.class('flex flex-col gap-1 pb-2 text-sm text-ember')
+									.children(
+										h.p.children(pauseReason),
+										h.p.class('font-medium').children(recovery)
+									),
+							dialog.portal(h.div)?.children(
+								dialog.backdrop(h.div.class('fixed inset-0 bg-black/50')),
+								dialog
+									.viewport(
+										h.div.class(
+											'fixed inset-0 grid place-items-center p-4 sm:p-8'
+										)
+									)
+									.children(
+										dialog
+											.popup(
+												h.div.class(
+													'flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl'
+												)
+											)
+											.children(
+												h.header
+													.class(
+														'flex shrink-0 items-start justify-between gap-4 border-b border-border px-5 py-4'
+													)
+													.children(
+														h.div
+															.class('flex flex-col gap-2')
+															.children(
+																dialog
+																	.title(h.h2.class('text-lg font-semibold'))
+																	.children('Live sync'),
+																syncBadge
+															),
+														dialog
+															.close(
+																h.button.class(
+																	'min-h-11 cursor-pointer rounded-md px-3 text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-ember'
+																)
+															)
+															.attrs({
+																type: 'button',
+																'aria-label': 'Close live sync details',
+															})
+															.children('Close')
+													),
+												paused &&
+													h.div
+														.class(
+															'flex flex-col gap-1 border-b border-border px-5 py-3 text-sm text-ember'
+														)
+														.children(
+															h.p.children(pauseReason),
+															h.p.class('font-medium').children(recovery)
+														),
+												liveDetails
+											)
+									)
+							)
+						),
+			})
 		return h.div
 			.class(
 				'mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:px-8 sm:py-10'
@@ -835,167 +946,163 @@ const InventoryContent = Html.component({
 								})
 							)
 						),
-				h.div
-					.class('flex flex-col-reverse gap-6 lg:flex-row lg:items-start')
-					.children(
-						h.div.class('flex min-w-0 flex-1 flex-col gap-4').children(
-							model.importing
-								? InventoryImport(h, {
-										key: 'inventory-import',
-										props: {
-											gameId: h.props.gameId,
-											live: model.liveSetup,
-										},
-										onEmit: {
-											StartedLive: ({ connection }) =>
-												InventoryMessage.StartedLive({ connection }),
-											Cancelled: () => InventoryMessage.CancelledImport(),
-											Replaced: () => InventoryMessage.Replaced(),
-										},
-									})
-								: [
-										h.div.class('flex flex-wrap items-center gap-3').children(
-											h.label
-												.attr('for', 'inventory-search')
-												.class('sr-only')
-												.children('Search inventory'),
-											h.div.class('min-w-56 flex-1').children(
-												Input(h, {
-													id: 'inventory-search',
-													type: 'search',
-													value: model.search,
-													ariaLabel: 'Search inventory',
-													placeholder: 'Filter by item name…',
-													autoComplete: 'off',
-													onInput: (value) =>
-														InventoryMessage.Searched({ value }),
-												})
-											),
-											h.div
-												.class('flex gap-1')
-												.attr('role', 'group')
-												.attr('aria-label', 'Inventory scope')
-												.children(
-													[false, true].map((onlyPlan) =>
-														FluidButton(h, {
-															children: onlyPlan ? 'In this plan' : 'All',
-															variant:
-																model.onlyPlan === onlyPlan
-																	? 'secondary'
-																	: 'ghost',
-															active: model.onlyPlan === onlyPlan,
-															onPress: InventoryMessage.Filtered({
-																onlyPlan,
-															}),
-														}).attr(
-															'aria-pressed',
-															model.onlyPlan === onlyPlan ? 'true' : 'false'
-														)
+				h.div.class('flex flex-col gap-6').children(
+					livePanel,
+					h.div.class('flex min-w-0 flex-1 flex-col gap-4').children(
+						model.importing
+							? InventoryImport(h, {
+									key: 'inventory-import',
+									props: {
+										gameId: h.props.gameId,
+										live: model.liveSetup,
+									},
+									onEmit: {
+										StartedLive: ({ connection }) =>
+											InventoryMessage.StartedLive({ connection }),
+										Cancelled: () => InventoryMessage.CancelledImport(),
+										Replaced: () => InventoryMessage.Replaced(),
+									},
+								})
+							: [
+									h.div.class('flex flex-wrap items-center gap-3').children(
+										h.label
+											.attr('for', 'inventory-search')
+											.class('sr-only')
+											.children('Search inventory'),
+										h.div.class('min-w-56 flex-1').children(
+											Input(h, {
+												id: 'inventory-search',
+												type: 'search',
+												value: model.search,
+												ariaLabel: 'Search inventory',
+												placeholder: 'Filter by item name…',
+												autoComplete: 'off',
+												onInput: (value) =>
+													InventoryMessage.Searched({ value }),
+											})
+										),
+										h.div
+											.class('flex gap-1')
+											.attr('role', 'group')
+											.attr('aria-label', 'Inventory scope')
+											.children(
+												[false, true].map((onlyPlan) =>
+													FluidButton(h, {
+														children: onlyPlan ? 'In this plan' : 'All',
+														variant:
+															model.onlyPlan === onlyPlan
+																? 'secondary'
+																: 'ghost',
+														active: model.onlyPlan === onlyPlan,
+														onPress: InventoryMessage.Filtered({
+															onlyPlan,
+														}),
+													}).attr(
+														'aria-pressed',
+														model.onlyPlan === onlyPlan ? 'true' : 'false'
 													)
 												)
-										),
-										items.length === 0 &&
-											h.p
-												.class('py-8 text-sm text-muted-foreground')
-												.children(
-													model.search
-														? 'No inventory items match your search.'
-														: model.onlyPlan
-															? 'No items in this plan yet.'
-															: 'No inventory yet. Import a snapshot or add an item below.'
-												),
-										h.ul
-											.attr('aria-label', 'Inventory items')
-											.class('grid gap-x-8 md:grid-cols-2')
-											.children(
-												items
-													.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
-													.map((item) =>
-														h.li
-															.key(item)
-															.class(
-																'flex min-h-14 items-center justify-between gap-3 border-b border-border py-2'
-															)
-															.children(
-																h.div
-																	.class('min-w-0')
-																	.children(
-																		h.p
-																			.class('text-sm break-words')
-																			.children(nameOf(item)),
-																		planItems.has(item) &&
-																			h.span
-																				.class('text-xs text-muted-foreground')
-																				.children('In this plan')
-																	),
-																QtyInput(h, {
-																	label: `${nameOf(item)} inventory`,
-																	value: saved.inventory[item] ?? 0,
-																	readOnly,
-																	disabled: !!model.live || room.liveSync,
-																	onInput: (value) =>
-																		InventoryMessage.UpdatedOwned({
-																			item,
-																			value,
-																		}),
-																})
-															)
-													)
-											),
-										h.div
-											.class(
-												'flex flex-wrap items-center justify-between gap-3'
 											)
+									),
+									items.length === 0 &&
+										h.p
+											.class('py-8 text-sm text-muted-foreground')
 											.children(
-												h.p
-													.attr('aria-live', 'polite')
-													.class('text-xs text-muted-foreground')
-													.children(
-														items.length
-															? `${page * PAGE_SIZE + 1}–${Math.min((page + 1) * PAGE_SIZE, items.length)} of ${items.length} items`
-															: '0 items'
-													),
-												items.length > PAGE_SIZE &&
-													h.div.class('flex gap-1').children(
-														FluidButton(h, {
-															children: 'Previous',
-															variant: 'ghost',
-															disabled: page === 0,
-															onPress: InventoryMessage.Paged({
-																page: page - 1,
-															}),
+												model.search
+													? 'No inventory items match your search.'
+													: model.onlyPlan
+														? 'No items in this plan yet.'
+														: 'No inventory yet. Import a snapshot or add an item below.'
+											),
+									h.ul
+										.attr('aria-label', 'Inventory items')
+										.class('grid gap-x-8 md:grid-cols-2')
+										.children(
+											items
+												.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
+												.map((item) =>
+													h.li
+														.key(item)
+														.class(
+															'flex min-h-14 items-center justify-between gap-3 border-b border-border py-2'
+														)
+														.children(
+															h.div
+																.class('min-w-0')
+																.children(
+																	h.p
+																		.class('text-sm break-words')
+																		.children(nameOf(item)),
+																	planItems.has(item) &&
+																		h.span
+																			.class('text-xs text-muted-foreground')
+																			.children('In this plan')
+																),
+															QtyInput(h, {
+																label: `${nameOf(item)} inventory`,
+																value: saved.inventory[item] ?? 0,
+																readOnly,
+																disabled: !!model.live || room.liveSync,
+																onInput: (value) =>
+																	InventoryMessage.UpdatedOwned({
+																		item,
+																		value,
+																	}),
+															})
+														)
+												)
+										),
+									h.div
+										.class('flex flex-wrap items-center justify-between gap-3')
+										.children(
+											h.p
+												.attr('aria-live', 'polite')
+												.class('text-xs text-muted-foreground')
+												.children(
+													items.length
+														? `${page * PAGE_SIZE + 1}–${Math.min((page + 1) * PAGE_SIZE, items.length)} of ${items.length} items`
+														: '0 items'
+												),
+											items.length > PAGE_SIZE &&
+												h.div.class('flex gap-1').children(
+													FluidButton(h, {
+														children: 'Previous',
+														variant: 'ghost',
+														disabled: page === 0,
+														onPress: InventoryMessage.Paged({
+															page: page - 1,
 														}),
-														FluidButton(h, {
-															children: 'Next',
-															variant: 'ghost',
-															disabled: (page + 1) * PAGE_SIZE >= items.length,
-															onPress: InventoryMessage.Paged({
-																page: page + 1,
-															}),
-														})
-													)
-											),
-										!readOnly &&
-											!model.live &&
-											h.div.class('max-w-md').children(
-												ItemPicker(h, {
-													key: 'add-inventory',
-													props: {
-														gameId: h.props.gameId,
-														scope: 'all',
-														label: 'Add an inventory item',
-													},
-													onEmit: {
-														Added: () => undefined,
-														Picked: ({ item }) =>
-															InventoryMessage.PickedItem({ item }),
-													},
-												})
-											),
-									]
-						),
-						livePanel
+													}),
+													FluidButton(h, {
+														children: 'Next',
+														variant: 'ghost',
+														disabled: (page + 1) * PAGE_SIZE >= items.length,
+														onPress: InventoryMessage.Paged({
+															page: page + 1,
+														}),
+													})
+												)
+										),
+									!readOnly &&
+										!model.live &&
+										h.div.class('max-w-md').children(
+											ItemPicker(h, {
+												key: 'add-inventory',
+												props: {
+													gameId: h.props.gameId,
+													scope: 'all',
+													label: 'Add an inventory item',
+												},
+												onEmit: {
+													Added: () => undefined,
+													Picked: ({ item }) =>
+														InventoryMessage.PickedItem({ item }),
+												},
+											})
+										),
+								]
 					)
+				)
 			)
 	},
 })
