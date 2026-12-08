@@ -1,4 +1,5 @@
-import { SavedPlans } from '#state/SavedPlans'
+import { emptyRoom, roomState } from '#state/Rooms'
+import { localPlans, PlanTabs, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { expect, layer } from '@effect/vitest'
 import { Effect } from 'effect'
@@ -25,6 +26,77 @@ layer(
 	),
 	{ buildPerTest: true }
 )('App plan tabs', (it) => {
+	it.effect.each(['solo', 'room'] as const)(
+		'marks only inventory-affected background plans until viewed (%s)',
+		(source) =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				registry.set(PlanTabs.family(game.id), {
+					activeId: 'third',
+					tabs: [
+						{ id: 'default', name: 'Plan 1' },
+						{
+							id: 'second',
+							name: 'Plan 2',
+							plan: { ...emptyPlan, targets: [{ item: 'Barstool', qty: 6 }] },
+						},
+						{ id: 'third', name: 'Plan 3', plan: emptyPlan },
+					],
+				})
+				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+				const changed = (name: string) =>
+					Locator.and(
+						HtmlLocator.role('tab', { name }),
+						Locator.attr(
+							'aria-description',
+							'Plan changed after inventory update'
+						)
+					)
+				const updates = Locator.attr(
+					'aria-description',
+					'Plan changed after inventory update'
+				)
+				if (source === 'room')
+					registry.set(roomState(game.id), {
+						...emptyRoom,
+						id: 'shared-stock',
+						status: 'connected',
+						inventory: { Wood: 7 },
+					})
+				const stock = (inventory: Readonly<Record<string, number>>) => {
+					if (source === 'room')
+						registry.set(roomState(game.id), {
+							...registry.get(roomState(game.id)),
+							inventory,
+						})
+					else
+						registry.set(localPlans(game.id), {
+							...registry.get(localPlans(game.id)),
+							inventory,
+						})
+				}
+				yield* p.expect(updates).toBeAbsent()
+				stock({ Wood: 3, Bars: 2, Coal: 5 })
+				yield* p.expect(changed('Plan 1')).toExist()
+				yield* p.expect(changed('Plan 2')).toExist()
+				yield* p.expect(changed('Plan 3')).toBeAbsent()
+				yield* p.click(HtmlLocator.role('tab', { name: 'Plan 1' }))
+				yield* p.expect(changed('Plan 1')).toBeAbsent()
+				yield* p.expect(changed('Plan 2')).toExist()
+				stock({ Wood: 4, Bars: 3, Coal: 5 })
+				yield* p.expect(changed('Plan 1')).toBeAbsent()
+				yield* p.expect(changed('Plan 2')).toExist()
+				yield* p.click(HtmlLocator.role('tab', { name: 'Plan 2' }))
+				yield* p.click(HtmlLocator.role('tab', { name: 'Plan 3' }))
+				stock({ Wood: 4, Bars: 3, Coal: 5 })
+				yield* p.expect(updates).toBeAbsent()
+				stock({ Wood: 4, Bars: 3, Coal: 99 })
+				yield* p.expect(updates).toBeAbsent()
+				stock({ Wood: 2, Coal: 99 })
+				yield* p.expect(changed('Plan 1')).toExist()
+				yield* p.expect(changed('Plan 2')).toExist()
+			})
+	)
 	it.effect(
 		'keeps plans independent, shares stock, and confirms deletion',
 		() =>

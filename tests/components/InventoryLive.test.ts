@@ -281,7 +281,13 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* TestClock.adjust('2 seconds')
 					yield* p.expect(Locator.text('Live sync connected')).toExist()
 					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(1)
+					const changed = Locator.attr(
+						'aria-description',
+						'Plan changed after inventory update'
+					)
+					yield* p.expect(changed).toHaveText('Plan 1')
 					yield* p.click(HtmlLocator.role('tab', { name: 'Plan 1' }))
+					yield* p.expect(changed).toBeAbsent()
 					yield* p
 						.expect(HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }))
 						.toHaveValue('2')

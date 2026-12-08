@@ -1,6 +1,8 @@
-import { PlanTabs } from '#state/SavedPlans'
+import { GetGame } from '#queries/GetGame'
+import { localPlans, PlanTabs, SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Effect, Schema, Stream } from 'effect'
-import { Command, Component, Mount, UiSchema } from 'effect/ui'
+import { AsyncResult } from 'effect/reactivity'
+import { Command, Component, Mount, UiAtom, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
 import { Sortable, SortableList, Tabs } from 'effect/ui/kit'
 
@@ -8,9 +10,11 @@ import { Button as FluidButton } from '../fluid/components/button'
 import { Icon } from '../fluid/components/icons'
 import { Input } from '../fluid/components/input'
 import { Planner } from './Planner.ts'
+import { indexFor, planFor } from './plans.ts'
 import { Button } from './ui.ts'
 
 const Message = UiSchema.TaggedEnum({
+	ChangedPlans: {},
 	Selected: { id: Schema.String },
 	Reordered: { from: Schema.Number, to: Schema.Number },
 	RequestedAdd: {},
@@ -54,18 +58,71 @@ export const PlanWorkspace = Html.component({
 		editing: Schema.Boolean,
 		name: Schema.String,
 		closing: Schema.NullOr(Schema.String),
+		inventory: Schema.NullOr(SavedPlan.fields.inventory),
+		/** Session-only notifications, acknowledged when a plan is viewed. */
+		changed: Schema.Array(Schema.String),
 	}),
 	restore: false,
 	message: Message,
 	reads: {
 		plans: { provider: PlanTabs, select: (_model, props) => props.gameId },
+		local: {
+			provider: UiAtom.family(localPlans, {
+				name: 'LocalPlans',
+				schema: SavedPlan,
+			}),
+			select: (_model, props) => props.gameId,
+		},
+		saved: {
+			provider: SavedPlans,
+			select: (_model, props) => props.gameId,
+			onChange: () => Message.ChangedPlans(),
+		},
+	},
+	queries: {
+		game: {
+			query: GetGame,
+			args: ({ props }) => ({ id: props.gameId }),
+			onChange: () => Message.ChangedPlans(),
+		},
 	},
 }).make({
-	init: () => ({ editing: false, name: '', closing: null }),
+	init: () => ({
+		editing: false,
+		name: '',
+		closing: null,
+		inventory: null,
+		changed: [],
+	}),
 	update: ($, message) => {
 		const plans = $.reads.plans
 		const closed = $.evolve({ editing: false, closing: null })
 		switch (message._tag) {
+			case 'ChangedPlans': {
+				if (!AsyncResult.isSuccess($.queries.game)) return $.model
+				const inventory = $.reads.saved.inventory
+				const previous = $.model.inventory
+				const index = indexFor($.queries.game.value)
+				const inventoryChanged =
+					previous !== null &&
+					JSON.stringify(previous) !== JSON.stringify(inventory)
+				return $.evolve({
+					inventory,
+					changed: plans.tabs
+						.filter((tab) => {
+							if (tab.id === plans.activeId) return false
+							if ($.model.changed.includes(tab.id)) return true
+							if (!inventoryChanged) return false
+							const plan = tab.plan ?? $.reads.local
+							return (
+								JSON.stringify(
+									planFor(index, { ...plan, inventory: previous })
+								) !== JSON.stringify(planFor(index, { ...plan, inventory }))
+							)
+						})
+						.map((tab) => tab.id),
+				})
+			}
 			case 'Selected':
 				return closed.run(
 					PlanTabs.set($.props.gameId, { ...plans, activeId: message.id })
@@ -214,7 +271,11 @@ export const PlanWorkspace = Html.component({
 																	element: h.button
 																		.attrs({
 																			type: 'button',
-																			title: `${tab.name} · Drag or Ctrl+Shift+Left/Right to reorder · Double-click or F2 to rename`,
+																			title: `${tab.name}${model.changed.includes(tab.id) ? ' · Plan changed after inventory update' : ''} · Drag or Ctrl+Shift+Left/Right to reorder · Double-click or F2 to rename`,
+																			'aria-description':
+																				model.changed.includes(tab.id)
+																					? 'Plan changed after inventory update'
+																					: undefined,
 																			'aria-keyshortcuts':
 																				'F2 Control+Shift+ArrowLeft Control+Shift+ArrowRight',
 																			[Sortable.handle]: '',
@@ -224,7 +285,7 @@ export const PlanWorkspace = Html.component({
 																			userSelect: 'none',
 																		})
 																		.class(
-																			'min-h-11 w-full cursor-grab truncate rounded-t-lg pr-11 pl-4 text-left text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember active:cursor-grabbing aria-selected:text-foreground'
+																			'flex min-h-11 w-full cursor-grab items-center gap-2 rounded-t-lg pr-11 pl-4 text-left text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember active:cursor-grabbing aria-selected:text-foreground'
 																		),
 																})
 																.on(
@@ -253,7 +314,15 @@ export const PlanWorkspace = Html.component({
 																			})
 																	}
 																)
-																.children(tab.name),
+																.children(
+																	h.span.class('truncate').children(tab.name),
+																	model.changed.includes(tab.id) &&
+																		h.span
+																			.attr('aria-hidden', 'true')
+																			.class(
+																				'size-2 shrink-0 rounded-full bg-ember'
+																			)
+																),
 															h.button
 																.attrs({
 																	type: 'button',
