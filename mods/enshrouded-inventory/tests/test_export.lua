@@ -4,10 +4,13 @@ local original_print = print
 local utc_date = os.date
 local command, output, reply, opens, reads, current, files, last_path
 local tick, in_callback, scans, logs = nil, false, 0, {}
+local callback_generation, callback_reads, read_limit = 0, 0, nil
 local world_data, data_pending, key_pressed, window_def, window_click
 local altar_command, replies = nil, {}
 local now = 1798761599
+local cpu_clock = 0
 os.time = function() return now end
+os.clock = function() return cpu_clock end
 local timestamp = "2026-12-31T23:59:59Z"
 os.date = function(format)
   assert(format == "!%Y-%m-%dT%H:%M:%SZ", "export timestamps must use UTC")
@@ -37,12 +40,17 @@ end
 local function readonly(value)
   if type(value) ~= "table" then return value end
   local proxy = {}
+  local generation = callback_generation
   return setmetatable(proxy, {
     __index = function(_, key)
+      assert(generation == callback_generation, "ECS proxy retained across callbacks")
       assert(value[key] ~= nil, "unknown ECS field " .. tostring(key))
       return readonly(value[key])
     end,
-    __len = function() return #value end,
+    __len = function()
+      assert(generation == callback_generation, "ECS proxy retained across callbacks")
+      return #value
+    end,
     __newindex = function() error("GAME MUTATION") end,
   })
 end
@@ -118,6 +126,9 @@ local world = {}
 function world:is_server() assert(in_callback, "world read outside callback"); return current.server end
 function world:get(component, id)
   assert(in_callback, "world read outside callback")
+  callback_reads = callback_reads + 1
+  cpu_clock = cpu_clock + (current.read_cpu_seconds or 0)
+  assert(not read_limit or callback_reads <= read_limit, "unbounded ECS work in one callback")
   if component == "Inventory" then
     assert(current.allowed[id], "Read a forbidden inventory: " .. tostring(id))
     reads[id] = (reads[id] or 0) + 1
@@ -629,3 +640,152 @@ for _, restriction in ipairs({"chat", "client", "arguments"}) do
   assert(not table.concat(replies):find("entity=", 1, true), "diagnostics must reject " .. restriction)
 end
 io.stderr:write("Lua altar diagnostics passed: zero bounds, live trigger fields, missing components, read-only host-local access\n")
+
+-- Exercise public commands/ticks on a world too large for one callback. Proxies
+-- and the world handle expire after each callback, as they do in EMF.
+local function large_fixture(base)
+  local f = fixture()
+  local original = f.entities
+  f.entities = {}
+  for id = 10000, 14095 do
+    f.entities[#f.entities + 1] = id
+    f.positions[id] = {1000, 2000, 3000}
+  end
+  -- Read real storage in separate batches, not just at the end of the scan.
+  for i, qty in ipairs({31, 37}) do
+    local id = 20000 + i
+    f.entities[i == 1 and 1 or 2048] = id
+    f.positions[id] = {10, 20, 30}
+    f.components[id] = {InventorySetup = setup({id + 1000}), UsedItem = {itemId = 800}}
+    f.components[id + 1000] = {Inventory = inventory({{101, qty}})}
+    f.templates[id] = {UpgradeStorage = {}}
+    f.allowed[id], f.allowed[id + 1000] = true, true
+  end
+  for _, id in ipairs(original) do f.entities[#f.entities + 1] = id end
+  if base then
+    f.entities[#f.entities + 1] = 60
+    f.positions[60] = {10, 20, 30}
+    f.components[60] = {BaseIdComponent = {baseId = base_id, wasAbandoned = false},
+      TriggerShape = {shape = 1, rangeX = 5, rangeY = 5, rangeZ = 5,
+        offset = {localOffset = {x = 0, y = 0, z = 0}, worldOffset = {x = 0, y = 0, z = 0}}}}
+    f.world_data = "altar:" .. base_id .. "\n"
+    -- Keep chest 22 outside the box as well as the sphere.
+    f.positions[22] = {10, 26, 30}
+  end
+  return f
+end
+local function bounded_call(fn, ...)
+  callback_generation, callback_reads = callback_generation + 1, 0
+  local generation = callback_generation
+  local fresh_world = setmetatable({}, {__index = function(_, name)
+    return function(_, ...)
+      assert(generation == callback_generation, "world retained across callbacks")
+      return world[name](world, ...)
+    end
+  end})
+  output, reply, opens, reads = nil, nil, 0, {}
+  in_callback = true
+  if data_pending then world_data(fresh_world, current.world_data or ""); data_pending = false end
+  local ok, why = pcall(fn, fresh_world, ...)
+  in_callback = false
+  assert(ok, why)
+end
+local function finish_bounded(path)
+  for _ = 1, 300 do
+    bounded_call(tick)
+    if files[path] and files[path] ~= tombstone then return files[path] end
+    assert(not output or output == tombstone, "published a partial scan")
+  end
+  error("bounded scan never completed: " .. tostring(logs[#logs]))
+end
+local manual_path = emf.dir .. "\\export\\inventory-20261231T235959Z.json"
+timestamp, read_limit = "2026-12-31T23:59:59Z", 3000
+for _, base in ipairs({false, true}) do
+  current, files = large_fixture(base), {}
+  reload()
+  bounded_call(command, {})
+  assert(not output and opens == 0 and reply:find("started", 1, true), reply)
+  bounded_call(command, {})
+  assert(not output and reply:find("already", 1, true), reply)
+  timestamp = "2027-01-01T00:00:03Z"
+  local complete = finish_bounded(manual_path)
+  assert(complete:find('"exportedAt":"2026-12-31T23:59:59Z"', 1, true), "must retain scan start time")
+  timestamp = "2026-12-31T23:59:59Z"
+  assert(complete:find('"chest:20"', 1, true) and complete:find('"chest:21"', 1, true))
+  assert(complete:find('"chest:20001"', 1, true) and complete:find('"chest:20002"', 1, true))
+  assert(complete:find('"qty":31', 1, true) and complete:find('"qty":37', 1, true))
+  assert(not complete:find('"chest:22"', 1, true))
+  assert(complete:find('"id":"101","name":', 1, true) and complete:find('"qty":9', 1, true))
+  assert((complete:find('"base":', 1, true) ~= nil) == base)
+end
+
+-- A slow ECS must yield on the CPU budget before reaching the entity cap.
+current, files = large_fixture(false), {}
+current.read_cpu_seconds = 0.003
+reload(); bounded_call(command, {})
+assert(not output and callback_reads < 100, "CPU budget did not bound the command")
+bounded_call(tick)
+assert(not files[manual_path] and callback_reads < 100, "CPU budget did not bound a resumed scan")
+current.read_cpu_seconds = nil
+finish_bounded(manual_path)
+
+current, files = large_fixture(true), {}
+current.live_export = true
+reload()
+bounded_call(tick)
+assert(files[live_path] == tombstone, "live scan must not publish its first batch")
+local complete = finish_bounded(live_path)
+assert(complete:find('"sequence":0', 1, true) and complete:find('"chest:20"', 1, true))
+-- Retain the last complete heartbeat while the next scan is running.
+now = now + 2
+bounded_call(tick)
+assert(files[live_path] == complete)
+-- A destination switch must discard the in-progress folder scan.
+current.live_transport = "api"
+bounded_call(tick)
+assert(files[live_path] == tombstone and files[api_path] == tombstone)
+local api_complete = finish_bounded(api_path)
+assert(api_complete:find('"transport":"api"', 1, true))
+now = now + 2
+bounded_call(tick)
+current.live_export = false
+bounded_call(tick)
+for _ = 1, 100 do bounded_call(tick) end
+assert(files[live_path] == tombstone and files[api_path] == tombstone)
+
+-- Never finish a manual job using another world's/source's IDs or old radius.
+for _, change in ipairs({"world", "source", "host", "radius"}) do
+  current, files, logs = large_fixture(false), {}, {}
+  reload(); bounded_call(command, {})
+  if change == "world" then current.session = 2
+  elseif change == "source" then
+    in_callback = true; world_data(world, ""); in_callback = false
+  elseif change == "host" then current.host = 8
+  else current.radius = 6 end
+  for _ = 1, 100 do bounded_call(tick) end
+  assert(not files[manual_path], "published an invalidated " .. change .. " scan")
+  assert(table.concat(logs, "\n"):find("cancelled", 1, true), "missing cancellation diagnostic")
+end
+-- The same invalidation applies to live scans, which can retry with fresh context.
+current, files, logs = large_fixture(false), {}, {}
+current.live_export = true
+reload(); bounded_call(tick)
+current.session = 2
+bounded_call(tick)
+assert(files[live_path] == tombstone, "published a mixed-world live scan")
+assert(table.concat(logs, "\n"):find("cancelled", 1, true))
+now = now + 2
+local restarted = finish_bounded(live_path)
+assert(restarted:find('"sequence":0', 1, true) and restarted:find('world%-1:2:'))
+
+-- A missing inventory late in the scan must discard earlier batches and recover.
+current, files, logs = large_fixture(false), {}, {}
+current.components[1020].Inventory = nil
+reload(); bounded_call(command, {})
+for _ = 1, 20 do bounded_call(tick) end
+assert(not files[manual_path] and table.concat(logs, "\n"):find("Inventory 1020 is unavailable", 1, true))
+current.components[1020].Inventory = inventory({{202, 17}})
+bounded_call(command, {})
+finish_bounded(manual_path)
+read_limit = nil
+io.stderr:write("Lua bounded scan checks passed: large manual/live worlds, late altar, expiring proxies/worlds, no partial publication, destination/disable and context cancellation\n")

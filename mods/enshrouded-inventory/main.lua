@@ -7,7 +7,7 @@ local API_PATH = EXPORT_DIR .. "inventory-api.json"
 local GENERATION_PATH = EXPORT_DIR .. "inventory-live-generation.txt"
 local MAX_SAFE_INTEGER = 9007199254740991
 
--- Only a saved base GUID crosses callbacks, never an ECS proxy or session entity ID.
+-- Selection persists as a GUID. Pending scans keep plain IDs only within one session.
 local selected_base, selection_error, world_data_ready
 local selection_generation = 0
 emf.on_world_data(function(_, text)
@@ -219,6 +219,19 @@ local function encode_snapshot(snapshot)
 end
 
 local function snapshot_of(world)
+  -- Resume with a fresh callback world. Never suspend with an ECS proxy alive:
+  -- checkpoints belong before an iteration's reads, not inside inventory traversal.
+  local steps, deadline = 0, os.clock() + 0.005
+  local function checkpoint()
+    if steps >= 1024 or os.clock() >= deadline then
+      world = nil
+      world = coroutine.yield()
+      steps, deadline = 0, os.clock() + 0.005
+    end
+    steps = steps + 1
+  end
+  -- Use the scan's start time, so a slow scan cannot advertise old counts as fresh.
+  local exported_at = os.date("!%Y-%m-%dT%H:%M:%SZ")
   if not world:is_server() then error("Export requires a world you host") end
   if not world_data_ready then error("Waiting for this world's altar selection") end
   if selection_error then error(selection_error) end
@@ -235,6 +248,7 @@ local function snapshot_of(world)
   local entities, base, base_entity = world:entities(), nil, nil
   if selected_base then
     for _, id in ipairs(entities) do
+      checkpoint()
       local altar = altar_of(world, id)
       if altar and altar.id == selected_base then base, base_entity = altar, id; break end
     end
@@ -254,14 +268,18 @@ local function snapshot_of(world)
     base.size = {x = shape.rangeX * 2, y = shape.rangeY * 2, z = shape.rangeZ * 2}
     x, y, z = base.x, base.y, base.z
   end
-  local setup = world:get("InventorySetup", host)
-  if not setup or not setup.isInitialized then error("Host inventory is not initialized") end
-  local containers = {{id = "backpack:" .. tostring(host), name = "Host backpack and action bar",
-    kind = "backpack", craftingAccessible = true, items = items_of(world, host, setup, true)}}
-  local diagnostics = {exporterVersion = "0.5.1", scanned = 0, no_position = 0,
+  local containers = {}
+  do
+    local setup = world:get("InventorySetup", host)
+    if not setup or not setup.isInitialized then error("Host inventory is not initialized") end
+    containers[1] = {id = "backpack:" .. tostring(host), name = "Host backpack and action bar",
+      kind = "backpack", craftingAccessible = true, items = items_of(world, host, setup, true)}
+  end
+  local diagnostics = {exporterVersion = "0.5.2", scanned = 0, no_position = 0,
     outside_radius = 0, nearby = 0, accepted = 0, rejected = {}, candidates = {}, serverProgress = {}}
   local seen = {[host] = true}
   for _, id in ipairs(entities) do
+    checkpoint()
     -- World progression is not storage: it can be on the host, outside the storage
     -- radius, or on an entity without a position. Export raw readings so the
     -- planner can sync world flame strength independently of selected containers.
@@ -313,9 +331,27 @@ local function snapshot_of(world)
   end
   table.sort(containers, function(a, b) return a.id < b.id end)
   local language = emf.language()
-  return {version = 1, game = "enshrouded", exportedAt = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+  return {version = 1, game = "enshrouded", exportedAt = exported_at,
     language = language and language ~= "" and language or "unknown", radius = radius,
     containers = containers, diagnostics = diagnostics, base = base}
+end
+
+local function start_scan()
+  return {thread = coroutine.create(snapshot_of), token = emf.session_token(),
+    world_session = emf.session(), source = selection_generation,
+    host = emf.local_player(), radius = emf.setting("radius")}
+end
+
+local function resume_scan(scan, world)
+  if scan.started and (scan.token ~= emf.session_token() or scan.world_session ~= emf.session()
+    or scan.source ~= selection_generation or scan.host ~= emf.local_player()
+    or scan.radius ~= emf.setting("radius")) then
+    error("Inventory world or source changed; export cancelled")
+  end
+  scan.started = true
+  local ok, snapshot = coroutine.resume(scan.thread, world)
+  if not ok then error(snapshot) end
+  return snapshot
 end
 
 local function write_file(path, text)
@@ -329,12 +365,7 @@ local function write_file(path, text)
   end
 end
 
-local function export(world, args)
-  -- Default EMF commands allow chat admins. Explicitly reject ALL chat senders, even admins.
-  local sender = emf.sender()
-  if not sender or sender.chat then error("Use the hosting game's local EMF console, not chat") end
-  if #args ~= 0 then error("This command takes no arguments; set radius in the mod settings") end
-  local snapshot = snapshot_of(world)
+local function export(snapshot, report)
   -- Derive the filename from the same UTC timestamp stored inside the snapshot.
   -- Read and encode everything before opening any export file. Never accept a caller's path.
   local json = encode_snapshot(snapshot)
@@ -348,13 +379,25 @@ local function export(world, args)
     path = stem .. "-" .. tostring(suffix) .. ".json"
   end
   write_file(path, json)
-  emf.reply(string.format("Exported host bag and %d loaded placed storage containers (chests/workstations) %s to %s. Scanned %d entities; %d nearby. Scan diagnostics included.%s",
+  report(string.format("Exported host bag and %d loaded placed storage containers (chests/workstations) %s to %s. Scanned %d entities; %d nearby. Scan diagnostics included.%s",
     #snapshot.containers - 1, snapshot.base and ("in " .. snapshot.base.name) or string.format("within %.1f m", snapshot.radius), path, snapshot.diagnostics.scanned, snapshot.diagnostics.nearby,
     snapshot.language == "unknown" and " Game language unavailable; item names may be internal debug names requiring manual matches." or ""))
 end
 
+local manual_scan, live_scan
 emf.command("export", ": write a timestamped host inventory snapshot to the mod's export folder", function(world, args)
-  local ok, why = pcall(export, world, args)
+  local ok, why = pcall(function()
+    -- Default EMF commands allow chat admins. Reject ALL chat senders, even admins.
+    local sender = emf.sender()
+    if not sender or sender.chat then error("Use the hosting game's local EMF console, not chat") end
+    if #args ~= 0 then error("This command takes no arguments; set radius in the mod settings") end
+    if manual_scan then error("An inventory export is already running") end
+    local scan = start_scan()
+    local snapshot = resume_scan(scan, world)
+    if snapshot then return export(snapshot, emf.reply) end
+    manual_scan, live_scan = scan, nil
+    emf.reply("Inventory export started; completion or failure will appear in the EMF log/console")
+  end)
   if not ok then emf.reply("Inventory export failed: " .. tostring(why)) end
 end)
 
@@ -382,11 +425,12 @@ end
 
 local session, sequence, next_at, last_at, last_error, published_mode, retry_at, last_interval
 local last_transport, transport_generation = nil, 0
-local function live_tick(world)
+local function live_tick(world, manual_work)
   local now = os.time()
   local mode = emf.setting("live_export") == true and emf.setting("live_transport") or "disabled"
   if mode ~= "folder" and mode ~= "api" then mode = "disabled" end
   if mode ~= published_mode then
+    live_scan = nil
     if retry_at and now >= retry_at - 2 and now < retry_at then return end
     retry_at = now + 2
     -- Invalidate BOTH old destinations before publishing the new mode. A failed clear
@@ -406,18 +450,24 @@ local function live_tick(world)
   if type(interval) ~= "number" or interval ~= interval or interval < 1 or interval > 60 or interval % 1 ~= 0 then
     error("Set the live sync interval to 1-60 whole seconds in the mod settings")
   end
-  -- Publish a changed interval immediately without changing the connected session.
-  if interval ~= last_interval then next_at, last_interval = nil, interval end
+  -- Start a fresh scan for a changed interval without changing the connected session.
+  if interval ~= last_interval then next_at, last_interval, live_scan = nil, interval, nil end
   -- os.time is wall time, not CPU time or the game's variable tick rate. Rebase after a clock rollback.
-  if last_at and now < last_at then next_at = now + interval end
+  if last_at and now < last_at then next_at, live_scan = now + interval, nil end
   last_at = now
-  if next_at and now < next_at then return end
-  next_at = now + interval -- throttle failures too; never catch up by scanning repeatedly
+  if manual_work then return end
+  if not live_scan and next_at and now < next_at then return end
   local token, world_session = emf.session_token(), emf.session()
   if type(token) ~= "string" or token == "" or type(world_session) ~= "number" or world_session <= 0 then
     error("No active hosted session")
   end
-  local snapshot = snapshot_of(world)
+  if not live_scan then
+    next_at = now + interval -- throttle failures too; never catch up by scanning repeatedly
+    live_scan = start_scan()
+  end
+  local snapshot = resume_scan(live_scan, world)
+  if not snapshot then return end
+  live_scan, next_at = nil, now + interval
   local identity = token .. ":" .. tostring(world_session) .. ":" .. string.format("%.0f", reload_generation())
     .. ":" .. mode .. ":" .. tostring(transport_generation) .. ":source:" .. tostring(selection_generation)
   if identity ~= session then session, sequence = identity, -1 end
@@ -432,7 +482,24 @@ local function live_tick(world)
 end
 
 emf.on_tick(function(world)
-  local ok, why = pcall(live_tick, world)
+  local manual_work = manual_scan and world and world:is_server()
+  if manual_work then
+    local ok, why = pcall(function()
+      local snapshot = resume_scan(manual_scan, world)
+      if snapshot then
+        manual_scan = nil
+        export(snapshot, emf.log)
+      end
+    end)
+    if not ok then
+      manual_scan = nil
+      pcall(emf.log, "Inventory export failed: " .. tostring(why))
+    end
+  end
+  local ok, why = pcall(live_tick, world, manual_work)
+  if not ok then
+    live_scan, next_at = nil, os.time() + (last_interval or 2)
+  end
   if not ok and tostring(why) ~= last_error then
     last_error = tostring(why)
     -- Logging must not let an export failure escape and pause the entire Lua mod.

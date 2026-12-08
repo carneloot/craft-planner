@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "main.lua").read_text()
 manifest = json.loads((ROOT / "mod.json").read_text())
 assert manifest["id"] == "planner_inventory"
-assert manifest["version"] == "0.5.1"
-assert 'VERSION = "0.5.1"' in (ROOT / "companion.py").read_text()
+assert manifest["version"] == "0.5.2"
+assert 'VERSION = "0.5.2"' in (ROOT / "companion.py").read_text()
 assert (ROOT / "start-companion.cmd").is_file()
 assert manifest["emf"] >= 29 and manifest["depends"]["lua"] == ">=1.21"
 assert (ROOT / manifest["main"]).is_file()
@@ -38,7 +38,7 @@ assert set(re.findall(r"emf\.(\w+)\s*\(", source)) <= {
 assert set(re.findall(r"world:(\w+)\s*\(", source)) <= {
     "get", "template", "is_server", "position", "entities",
 }
-assert set(re.findall(r"os\.(\w+)\s*\(", source)) == {"date", "time"}
+assert set(re.findall(r"os\.(\w+)\s*\(", source)) == {"date", "time", "clock"}
 print("Static manifest, fixed-folder, private-command, and read-only API checks passed")
 
 lua = shutil.which("lua5.4") or shutil.which("lua")

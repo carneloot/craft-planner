@@ -40,7 +40,7 @@ If the picker or boundary scan fails, run `planner_inventory.altars` in the host
    planner_inventory.export
    ```
 
-6. Check the console's success message. It reports the storage container count, radius, and exact output path.
+6. Wait for the console's success message. Large scans first report `Inventory export started` and finish over subsequent server callbacks. The completion message reports the storage container count, radius, and exact output path. Do not run another export while one is pending.
 7. Open this file in Craft Planner's inventory importer:
 
    ```text
@@ -54,6 +54,14 @@ The exporter prefers the game's localized item name, then the debug name, then `
 Each export creates a timestamped file such as `inventory-20261207T034215Z.json`. The timestamp is UTC and matches `exportedAt` inside the file. If that name already exists, the exporter adds `-2`, `-3`, and so on, including after restarting the game. Older exports remain in the folder; choose the exact file named in the success message. The command accepts no output path and no player selector. Nothing uploads automatically.
 
 If the command reports a write failure, do not import that file. A failed write can leave a partial file. If the command reports a read or encoding failure, it has not opened an output file. Check the next success message and the `exportedAt` timestamp before importing.
+
+### Recover from a scan timeout
+
+Version 0.5.2 splits both the altar lookup and inventory scan across server callbacks instead of scanning the whole world at once. Each batch stops at 1,024 entities or a checked 5 ms CPU-time budget. The mod publishes only completed scans. A world, selected source, host, or radius change cancels a pending scan. Manual exports take priority over live scans.
+
+To update a paused script without closing the game, disconnect live sync and replace the installed `main.lua` and `mod.json` with version 0.5.2. Keep the `export` folder and its generation file. EMF reloads changed Lua files automatically. Run `lua.status` to confirm that `planner_inventory` is running, then reconnect and review your containers.
+
+Scans now read containers over multiple callbacks, not at one instant. Avoid moving items during a manual scan. The UTC timestamp records when the scan started, so a long scan cannot make old readings look fresh. Live counts can expire while a slow scan finishes. Individual framework calls, JSON encoding, and file writes still run synchronously; the batch budget cannot interrupt a single slow native call.
 
 ## Keep inventory counts live
 
@@ -93,7 +101,7 @@ Press Ctrl+C in the companion console to stop it. The launcher then waits for a 
 
 ### Review live counts and mode changes
 
-The mod overwrites the selected mode's file on its first eligible server callback, then at the configured interval in wall-clock seconds. It writes heartbeats even when counts have not changed. Changing the interval publishes a heartbeat immediately without changing the session. The browser adopts the new interval on its next poll, which can still wait for the old interval. Failed reads retry after two seconds. The selected altar or player radius applies to live and manual exports. The private `planner_inventory.export` command still creates a separate timestamped snapshot and never overwrites an older manual export.
+The mod starts a scan on its first eligible server callback and overwrites the selected mode's file only when that scan completes. It waits the configured interval in wall-clock seconds after completion before starting another scan. It writes heartbeats even when counts have not changed. Changing the interval starts a fresh scan without changing the session. The browser adopts the new interval on its next poll, which can still wait for the old interval. Failed reads retry after two seconds. The selected altar or player radius applies to live and manual exports. The private `planner_inventory.export` command still creates a separate timestamped snapshot and never overwrites an older manual export.
 
 On the first tick after a Lua load or an effective mode change, the mod replaces **both** live JSON files with `{"disabled":true}` before publishing another heartbeat. This includes disabling live export. This invalid document prevents a recently written other-mode file from remaining usable. A failure to clear either file blocks publication in the new mode and retries after two seconds. A locked old file can remain readable until it expires, but the mod never publishes a new-mode heartbeat while that clear has failed. Closing the game without another tick cannot clear files; the last heartbeat expires after three configured intervals, with a minimum of 10 seconds.
 

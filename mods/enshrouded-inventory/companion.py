@@ -14,7 +14,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 MAX_BODY = 5 * 1024 * 1024
 MAX_INTEGER = 2**53 - 1
 EXPORT_PATH = Path(__file__).resolve().parent / "export" / "inventory-api.json"
