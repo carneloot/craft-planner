@@ -1,11 +1,18 @@
 import * as popupStyle from './classes';
-import { weightClass } from '../icons/classes';
+import { Check } from 'lucide';
 import type { View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { domMount } from '../dom-mount';
 import { KeyCaps } from '../key-cap';
-import { path, svg } from '../svg';
+import { Icon } from '../icons';
 import { mountPopup } from './behaviour';
+
+/** Lucide's check with a unit path length, so CSS can draw it in. Its path
+ * runs right to left, so `popupStyle.check` hides it at offset -1 to draw
+ * it in from the left. */
+const drawnCheck = Check.map(
+  ([tag, attrs]) => [tag, { ...attrs, pathLength: 1 }] as (typeof Check)[number],
+);
 
 /** Scroll tracks, hover, selection and focus ring on a popup's viewport. */
 export const PopupVisuals = domMount('PopupVisuals', mountPopup);
@@ -36,7 +43,7 @@ export function RowContent<Msg>(h: Html.H<Msg>, props: RowContentProps<Msg>) {
       props.icon
         ? h.span
             .attr('data-popup-row-icon', '')
-            .class(`${popupStyle.icon(props.destructive)} ${weightClass.popupIcon}`)
+            .class(popupStyle.icon(props.destructive))
             .attr('aria-hidden', 'true')
             .children(props.icon)
         : null,
@@ -55,7 +62,7 @@ export function RowContent<Msg>(h: Html.H<Msg>, props: RowContentProps<Msg>) {
         ? h.span
             .attr('data-popup-row-icon', '')
             .attr('data-popup-row-trailing', '')
-            .class(popupStyle.icon(), weightClass.popupIcon)
+            .class(popupStyle.icon())
             .attr('aria-hidden', 'true')
             .children(props.trailing)
         : null,
@@ -65,16 +72,7 @@ export function RowContent<Msg>(h: Html.H<Msg>, props: RowContentProps<Msg>) {
             .class(popupStyle.check)
             .attr('aria-hidden', 'true')
             .children(
-              svg<Msg>()
-                .attrs({
-                  viewBox: '0 0 24 24',
-                  fill: 'none',
-                  stroke: 'currentColor',
-                  'stroke-width': '2',
-                  'stroke-linecap': 'round',
-                  'stroke-linejoin': 'round',
-                })
-                .children(path<Msg>().attrs({ d: 'M4 12L9 17L20 6', pathLength: '1' })),
+              Icon<Msg>(drawnCheck).attr('stroke-width', '2'),
             )
         : null,
       props.shortcut?.length

@@ -1090,7 +1090,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 				}
 				registry.set(SavedPlans.family(game.id), saved)
 				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				yield* p.expect(Locator.text('✓ Plan complete')).toExist()
+				yield* p.expect(Locator.text('Plan complete')).toExist()
 				yield* p.click(HtmlLocator.role('button', { name: 'Clear targets' }))
 				expect(registry.get(SavedPlans.family(game.id))).toEqual({
 					...saved,
@@ -1154,7 +1154,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 					.toBeAbsent()
 				yield* p
 					.expect(
-						Locator.text('✓ Plan complete').pipe(
+						Locator.text('Plan complete').pipe(
 							Locator.inside(HtmlLocator.role('status'))
 						)
 					)

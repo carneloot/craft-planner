@@ -1,9 +1,11 @@
 import { type GameData, itemName } from '#domain/Recipe'
 import { Duration } from 'effect'
 import type { Html } from 'effect/ui/html'
+import { Check, Circle } from 'lucide'
 
 import { Button as FluidButton } from '../fluid/components/button'
 import type { Variant } from '../fluid/components/button/classes'
+import { Icon } from '../fluid/components/icons'
 import { Input } from '../fluid/components/input'
 
 const numbers = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
@@ -111,7 +113,11 @@ export function DoneMark<M>(h: Html.H<M>, done: boolean) {
 			'grid size-5 shrink-0 place-items-center text-sm',
 			done ? 'text-moss' : 'text-muted-foreground'
 		)
-		.children(done ? '✓' : '○')
+		.children(
+			Icon(done ? Check : Circle, {
+				className: done ? 'size-4 stroke-2' : 'size-3.5',
+			})
+		)
 }
 
 /** Owned against needed, as "7 / 9" over a bar. */

@@ -7,7 +7,8 @@ import { domMount } from '../dom-mount';
 import { PopupVisuals, RowContent } from '../popup';
 import * as classes from './classes';
 import { mountSelectKeys } from './behaviour';
-import { path, svg } from '../svg';
+import { ChevronDown } from 'lucide';
+import { Icon } from '../icons';
 
 export const SelectItem = Schema.Struct({
   value: Schema.String,
@@ -131,19 +132,9 @@ export interface SelectOptions<Msg> {
 }
 
 const chevron = <Msg>(props: Parameters<typeof classes.chevron>[0]) =>
-  svg<Msg>()
-    .class(classes.chevron(props))
+  Icon<Msg>(ChevronDown, { className: classes.chevron(props) })
     .attr('data-slot', 'select-chevron')
-    .attrs({
-      'aria-hidden': 'true',
-      viewBox: '0 0 24 24',
-      fill: 'none',
-      stroke: 'currentColor',
-      'stroke-width': '2',
-      'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
-    })
-    .children(path<Msg>().attr('d', 'm6 9 6 6 6-6'));
+    .attr('stroke-width', '2');
 
 function layout<Msg>(h: Html.H<Msg>, select: SelectParts, options: SelectOptions<Msg>) {
   const { props } = options;

@@ -12,6 +12,7 @@ import { Duration, Effect, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { ChevronRight, Ellipsis, LocateFixed, Timer, X } from 'lucide'
 
 import { Button as FluidButton } from '../fluid/components/button'
 import { Icon } from '../fluid/components/icons'
@@ -523,7 +524,7 @@ export const Planner = Html.component({
 				const ShowButton = (item: string) =>
 					plan.nodes.some((node) => node.item === item) &&
 					FluidButton(h, {
-						children: Icon('search'),
+						children: Icon(LocateFixed),
 						label: `Show ${nameOf(item)} in ${where}`,
 						variant: 'ghost',
 						size: 'icon-compact',
@@ -576,6 +577,7 @@ export const Planner = Html.component({
 										gameId: h.props.gameId,
 										scope: 'craftable',
 										label: 'Search an item to craft',
+										placeholder: 'Search items…',
 									},
 									onEmit: {
 										Picked: () => undefined,
@@ -637,7 +639,7 @@ export const Planner = Html.component({
 																	.class(
 																		'grid size-8 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
 																	)
-																	.children('✕')
+																	.children(Icon(X, { className: 'size-4' }))
 															)
 													)
 											)
@@ -935,7 +937,7 @@ function StepItems<M extends PlannerMessage>(
 									'inline-block transition-transform duration-150',
 									showFinished && 'rotate-90'
 								)
-								.children('▸'),
+								.children(Icon(ChevronRight, { className: 'size-4' })),
 							`Done (${finished.length})`
 						),
 					showFinished &&
@@ -1012,8 +1014,11 @@ function StepItems<M extends PlannerMessage>(
 				),
 				Duration.isPositive(duration) &&
 					h.span
-						.class('text-sm text-ember')
-						.children(`⏱ ${formatCraftTime(duration)}`),
+						.class('inline-flex items-center gap-1 text-sm text-ember')
+						.children(
+							Icon(Timer, { className: 'size-4' }),
+							formatCraftTime(duration)
+						),
 				Progress(h, owned, step.needed),
 				FluidButton(h, {
 					children: 'Record',
@@ -1025,10 +1030,10 @@ function StepItems<M extends PlannerMessage>(
 					onPress: message(PlannerMessage.ClickedRecord({ item: step.item })),
 				}),
 				FluidButton(h, {
-					children: '⋯',
+					children: Icon(Ellipsis),
 					label: `More for ${nameOf(step.item)}`,
 					variant: 'ghost',
-					size: 'compact',
+					size: 'icon-compact',
 					'aria-expanded': panel === 'more',
 					onPress: message(PlannerMessage.ClickedMore({ item: step.item })),
 				}),

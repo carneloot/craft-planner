@@ -1,15 +1,14 @@
 import * as styles from './classes';
 import * as popupStyle from '../popup/classes';
-import { weightClass } from '../icons/classes';
 import { Component, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Combobox as KitCombobox } from 'effect/ui/kit';
 import { ComboboxChangeReason } from 'effect/ui/kit/Combobox';
 import { Schema } from 'effect';
+import { ChevronDown, Plus, X } from 'lucide';
 import { Icon } from '../icons';
 import { createCandidate } from '../options';
 import { PopupVisuals, RowContent } from '../popup';
-import { path, svg } from '../svg';
 import { domMount } from '../dom-mount';
 import { mountCaretAfterInsert } from './behaviour';
 import { matches, type Filter } from './filter';
@@ -233,25 +232,13 @@ export interface ComboboxOptions<Msg> {
   /** Hears the list open and close. */
   readonly onOpenChange?: (open: boolean, reason?: ComboboxChangeReason) => Msg | undefined;
   readonly icon?: View.Content<Msg>;
-  readonly icons?: string;
   readonly itemIcon?: (item: ComboboxItem) => View.Content<Msg> | undefined;
   readonly createLabel?: (query: string) => string;
   readonly createIcon?: View.Content<Msg>;
   readonly footer?: View.Content<Msg>;
 }
 
-const chevron = <Msg>() =>
-  svg<Msg>()
-    .attrs({
-      viewBox: '0 0 24 24',
-      fill: 'none',
-      stroke: 'currentColor',
-      'stroke-width': '2',
-      'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
-      'aria-hidden': 'true',
-    })
-    .children(path<Msg>().attr('d', 'm6 9 6 6 6-6'));
+const chevron = <Msg>() => Icon<Msg>(ChevronDown).attr('stroke-width', '2');
 
 /** Keeps the caret after typed text; see `mountCaretAfterInsert`. */
 export const CaretAfterInsert = domMount('CaretAfterInsert', mountCaretAfterInsert);
@@ -317,7 +304,7 @@ function layout<Msg>(h: Html.H<Msg>, combobox: ComboboxParts, options: ComboboxO
                       }),
                     value,
                   })
-                  .children(Icon<Msg>('x', options.icons).attr('stroke-width', '2')),
+                  .children(Icon<Msg>(X).attr('stroke-width', '2')),
               );
           }),
           h.span
@@ -386,7 +373,7 @@ function layout<Msg>(h: Html.H<Msg>, combobox: ComboboxParts, options: ComboboxO
                                 ? ''
                                 : undefined,
                             )
-                            .children(Icon<Msg>('x', options.icons))
+                            .children(Icon<Msg>(X))
                         : null,
                     )
                 : null,
@@ -394,7 +381,7 @@ function layout<Msg>(h: Html.H<Msg>, combobox: ComboboxParts, options: ComboboxO
                 .trigger(
                   h.button
                     .attr('data-slot', 'combobox-toggle')
-                    .class(styles.toggle(props), weightClass.regular)
+                    .class(styles.toggle(props))
                     .attrs({ 'aria-label': 'Open', tabindex: '-1' }),
                 )
                 .children(chevron<Msg>()),
@@ -456,7 +443,7 @@ function layout<Msg>(h: Html.H<Msg>, combobox: ComboboxParts, options: ComboboxO
                             ? (options.createLabel?.(item.label) ?? `Create “${item.label}”`)
                             : item.label,
                           icon: create
-                            ? (options.createIcon ?? Icon<Msg>('plus', options.icons))
+                            ? (options.createIcon ?? Icon<Msg>(Plus))
                             : options.itemIcon?.(item),
                           check: true,
                         }),

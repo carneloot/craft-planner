@@ -23,7 +23,9 @@ import { Duration, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { Check, type IconNode, Maximize, Minus, Plus, Timer, X } from 'lucide'
 
+import { Icon } from '../fluid/components/icons'
 import { Select } from '../fluid/components/select'
 import { CollectionNotice, CollectionWarning } from './CollectionNotice.ts'
 import { ActivityBar, CraftingActivity } from './CraftingActivity.ts'
@@ -1632,21 +1634,33 @@ export const PlanGraph = Html.component({
 																				true
 																			)
 																)
-														: h.svgText
-																.attrs({
-																	x: '12',
-																	y: '46',
-																	'font-size': '11',
-																	fill: done
-																		? 'var(--color-moss)'
-																		: 'var(--muted-foreground)',
-																})
-																.children(
-																	truncate(
-																		`${done ? '✓ Done · ' : ''}${subtitle(node, index)}`,
-																		canCollapse ? 26 : 34
-																	)
-																)
+														: [
+																done &&
+																	Icon(Check)
+																		.attrs({
+																			x: '12',
+																			y: '37',
+																			width: '12',
+																			height: '12',
+																			'stroke-width': '2',
+																		})
+																		.style({ color: 'var(--color-moss)' }),
+																h.svgText
+																	.attrs({
+																		x: done ? '28' : '12',
+																		y: '46',
+																		'font-size': '11',
+																		fill: done
+																			? 'var(--color-moss)'
+																			: 'var(--muted-foreground)',
+																	})
+																	.children(
+																		truncate(
+																			`${done ? 'Done · ' : ''}${subtitle(node, index)}`,
+																			(canCollapse ? 26 : 34) - (done ? 3 : 0)
+																		)
+																	),
+															]
 												)
 										)
 									})
@@ -1708,8 +1722,10 @@ export const PlanGraph = Html.component({
 																			collapsed
 																				? count
 																					? `+${count}`
-																					: '+'
-																				: '−'
+																					: Icon(Plus, {
+																							className: 'size-3.5',
+																						})
+																				: Icon(Minus, { className: 'size-3.5' })
 																		)
 																)
 														)
@@ -1725,7 +1741,12 @@ export const PlanGraph = Html.component({
 							'graph-complete absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-moss/50 bg-surface-3 py-1.5 pr-1.5 pl-4 text-sm shadow-xl'
 						)
 						.children(
-							h.span.class('text-moss').children('✓ Plan complete'),
+							h.span
+								.class('inline-flex items-center gap-1.5 text-moss')
+								.children(
+									Icon(Check, { className: 'size-4' }),
+									'Plan complete'
+								),
 							Button(
 								h,
 								'Clear targets',
@@ -1769,14 +1790,24 @@ export const PlanGraph = Html.component({
 								'flex overflow-hidden rounded-md border border-border bg-surface-3'
 							)
 							.children(
-								ZoomButton(h, '+', 'Zoom in', PlanGraphMessage.ClickedZoomIn()),
 								ZoomButton(
 									h,
-									'−',
+									Plus,
+									'Zoom in',
+									PlanGraphMessage.ClickedZoomIn()
+								),
+								ZoomButton(
+									h,
+									Minus,
 									'Zoom out',
 									PlanGraphMessage.ClickedZoomOut()
 								),
-								ZoomButton(h, '⤢', 'Fit to view', PlanGraphMessage.ClickedFit())
+								ZoomButton(
+									h,
+									Maximize,
+									'Fit to view',
+									PlanGraphMessage.ClickedFit()
+								)
 							),
 						h.span
 							.attr('role', 'status')
@@ -1827,14 +1858,19 @@ export const PlanGraph = Html.component({
 	},
 })
 
-function ZoomButton<M>(h: Html.H<M>, text: string, label: string, message: M) {
+function ZoomButton<M>(
+	h: Html.H<M>,
+	icon: IconNode,
+	label: string,
+	message: M
+) {
 	return h.button
 		.attrs({ type: 'button', 'aria-label': label, title: label })
 		.on('click', message)
 		.class(
 			'grid size-11 cursor-pointer place-items-center border-r border-border text-sm text-muted-foreground last:border-0 hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember'
 		)
-		.children(text)
+		.children(Icon<M>(icon, { className: 'size-4' }))
 }
 
 type PlanGraphMessage = typeof PlanGraphMessage.Type
@@ -1868,20 +1904,18 @@ function NodePanel<M extends PlanGraphMessage>(
 				'absolute top-3 right-3 flex w-72 max-w-[calc(100%-1.5rem)] flex-col gap-3 rounded-lg border border-border bg-surface-3 p-4 shadow-xl'
 			)
 			.children(
-				h.div
-					.class('flex items-start justify-between gap-2')
-					.children(
-						h.h3
-							.class('text-sm font-semibold', kindClass(kindOf(node.item)))
-							.children(name),
-						h.button
-							.attrs({ type: 'button', 'aria-label': 'Close' })
-							.on('click', message(PlanGraphMessage.ClickedClosePanel()))
-							.class(
-								'grid size-7 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
-							)
-							.children('✕')
-					),
+				h.div.class('flex items-start justify-between gap-2').children(
+					h.h3
+						.class('text-sm font-semibold', kindClass(kindOf(node.item)))
+						.children(name),
+					h.button
+						.attrs({ type: 'button', 'aria-label': 'Close' })
+						.on('click', message(PlanGraphMessage.ClickedClosePanel()))
+						.class(
+							'grid size-7 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
+						)
+						.children(Icon(X, { className: 'size-4' }))
+				),
 				h.p
 					.class('text-xs text-muted-foreground')
 					.children(
@@ -1938,27 +1972,25 @@ function NodePanel<M extends PlanGraphMessage>(
 			'absolute top-3 right-3 flex w-72 max-w-[calc(100%-1.5rem)] flex-col gap-3 rounded-lg border border-border bg-surface-3 p-4 shadow-xl'
 		)
 		.children(
-			h.div
-				.class('flex items-start justify-between gap-2')
-				.children(
-					h.div.children(
-						h.h3
-							.class('text-sm font-semibold', kindClass(kindOf(node.item)))
-							.children(name),
-						h.p
-							.class('text-xs text-muted-foreground')
-							.children(
-								`${formatQty(node.needed)} needed${choice ? ` for ${choice.consumers.map((item) => itemName(game, item)).join(', ')}` : ''} · ${subtitle(node, index)}`
-							)
-					),
-					h.button
-						.attrs({ type: 'button', 'aria-label': 'Close' })
-						.on('click', message(PlanGraphMessage.ClickedClosePanel()))
-						.class(
-							'grid size-7 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
+			h.div.class('flex items-start justify-between gap-2').children(
+				h.div.children(
+					h.h3
+						.class('text-sm font-semibold', kindClass(kindOf(node.item)))
+						.children(name),
+					h.p
+						.class('text-xs text-muted-foreground')
+						.children(
+							`${formatQty(node.needed)} needed${choice ? ` for ${choice.consumers.map((item) => itemName(game, item)).join(', ')}` : ''} · ${subtitle(node, index)}`
 						)
-						.children('✕')
 				),
+				h.button
+					.attrs({ type: 'button', 'aria-label': 'Close' })
+					.on('click', message(PlanGraphMessage.ClickedClosePanel()))
+					.class(
+						'grid size-7 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
+					)
+					.children(Icon(X, { className: 'size-4' }))
+			),
 			Progress(h, owned, node.needed),
 			ActivityBar(h, name, activity),
 			CollectionWarning(h, name, collection),
@@ -1979,8 +2011,11 @@ function NodePanel<M extends PlanGraphMessage>(
 				}),
 			Duration.isPositive(duration) &&
 				h.p
-					.class('text-xs text-ember')
-					.children(`⏱ ${formatCraftTime(duration)}`),
+					.class('flex items-center gap-1 text-xs text-ember')
+					.children(
+						Icon(Timer, { className: 'size-3.5' }),
+						formatCraftTime(duration)
+					),
 			choice && ChoiceDetails(h, node, choice, game, saved, inventoryReadOnly),
 			choice &&
 				craftable.length > 1 &&

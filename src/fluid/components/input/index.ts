@@ -2,6 +2,7 @@ import { Component, Mount } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Input as KitInput, type InputElement } from 'effect/ui/kit';
 import { Effect, Schema } from 'effect';
+import { File, Minus, Plus } from 'lucide';
 import { Icon } from '../icons';
 import { mountInputEnhancements } from './behaviour';
 import * as classes from './classes';
@@ -30,7 +31,6 @@ export interface InputProps<Msg> {
   readonly multiple?: boolean;
   readonly size?: 'default' | 'compact';
   readonly radius?: 'rounded' | 'pill' | 'sharp';
-  readonly icons?: string;
   /** Another part's builder, such as `field.control(h.input)`. */
   readonly element?: InputElement<Msg>;
 }
@@ -115,7 +115,7 @@ export function Input<Msg>(h: Html.H<Msg>, props: InputProps<Msg>) {
             .class(classes.fileIcon(props))
             .attr('data-slot', 'input-file-icon')
             .attr('aria-hidden', 'true')
-            .children(Icon<Msg>('file', props.icons))
+            .children(Icon<Msg>(File))
         : null,
       control,
       type === 'number'
@@ -137,7 +137,7 @@ export function Input<Msg>(h: Html.H<Msg>, props: InputProps<Msg>) {
                     'aria-label': direction === 1 ? 'Increase' : 'Decrease',
                   })
                   .disabled(!!props.disabled || !!props.readOnly)
-                  .children(Icon<Msg>(direction === 1 ? 'plus' : 'minus', props.icons)),
+                  .children(Icon<Msg>(direction === 1 ? Plus : Minus)),
               ),
             )
         : null,

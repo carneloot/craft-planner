@@ -5,7 +5,9 @@ import type { Plan } from '#domain/plan'
 import { type GameData, itemName } from '#domain/Recipe'
 import { Schema } from 'effect'
 import type { Html } from 'effect/ui/html'
+import { ArrowUpToLine } from 'lucide'
 
+import { Icon } from '../fluid/components/icons'
 import { formatQty } from './ui.ts'
 
 export const CollectionNotice = Schema.Struct({
@@ -99,7 +101,12 @@ export function CollectionWarning<M>(
 		})
 		.class('text-ember', compact ? 'truncate text-[10px] leading-3' : 'text-xs')
 		.children(
-			h.p.children(`↥ ${notice.label}`),
+			h.p
+				.class('flex items-center gap-1')
+				.children(
+					Icon(ArrowUpToLine, { className: 'size-[1.2em] shrink-0' }),
+					h.span.class('truncate').children(notice.label)
+				),
 			!compact &&
 				h.p
 					.class('mt-1 break-words text-muted-foreground')

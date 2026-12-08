@@ -2,9 +2,11 @@ import { Theme } from '#state/Settings'
 import { Schema } from 'effect'
 import { Command, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { ArrowRight } from 'lucide'
 
 import { ApplyTheme } from './components/ApplyTheme.ts'
 import { GamePage } from './components/GamePage.ts'
+import { Icon } from './fluid/components/icons'
 import { AppRoute } from './routes.ts'
 
 /** Games with an imported recipe file under `public/games/`. */
@@ -125,10 +127,9 @@ export const App = Html.component({
 															)
 															.children(
 																'Open planner',
-																h.span
-																	.attr('aria-hidden', 'true')
-																	.class('text-ember')
-																	.children('→')
+																Icon(ArrowRight, {
+																	className: 'size-4 text-ember',
+																})
 															)
 													)
 											)
