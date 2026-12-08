@@ -54,7 +54,7 @@ const RevealActivePlan = Mount.make(
 /** One planner stays mounted so switching plans does not disconnect live stock. */
 export const PlanWorkspace = Html.component({
 	name: 'PlanWorkspace',
-	props: Schema.Struct({ gameId: Schema.String }),
+	props: Schema.Struct({ gameId: Schema.String, gameName: Schema.String }),
 	model: Schema.Struct({
 		editing: Schema.Boolean,
 		name: Schema.String,
@@ -235,6 +235,9 @@ export const PlanWorkspace = Html.component({
 										)
 									)
 									.children(
+										h.p
+											.class('mb-3 shrink-0 px-2 text-sm font-semibold')
+											.children(h.props.gameName),
 										tabs
 											.list(
 												h.div

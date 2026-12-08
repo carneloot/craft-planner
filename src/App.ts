@@ -5,6 +5,7 @@ import { Html } from 'effect/ui/html'
 import { ArrowRight } from 'lucide'
 
 import { ApplyTheme } from './components/ApplyTheme.ts'
+import { AppRail } from './components/AppRail.ts'
 import { GamePage } from './components/GamePage.ts'
 import { Icon } from './fluid/components/icons'
 import { AppRoute } from './routes.ts'
@@ -59,20 +60,11 @@ export const App = Html.component({
 							key: game.id,
 							props: { gameId: game.id, name: game.name, route },
 						})
-					: h.div.class('flex min-h-full flex-col').children(
-							h.header
-								.class('border-b border-border px-6 py-4')
-								.children(
-									h.a
-										.attr('href', AppRoute.Home.href())
-										.class(
-											'font-semibold hover:text-ember focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember'
-										)
-										.children('Craft Planner')
-								),
+					: h.div.class('flex min-h-0 flex-1').children(
+							AppRail(h, { home: route._tag === 'Home' }),
 							h.main
 								.class(
-									'mx-auto flex w-full max-w-3xl flex-1 flex-col gap-10 px-6 py-12 sm:py-20'
+									'mx-auto flex w-full max-w-3xl flex-col gap-10 px-6 py-12 sm:py-20'
 								)
 								.children(
 									h.div

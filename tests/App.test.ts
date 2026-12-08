@@ -315,9 +315,6 @@ layer(uiLayer(undefined, '/enshrouded'), { buildPerTest: true })(
 						.expect(HtmlLocator.role('dialog', { name: 'Settings' }))
 						.toExist()
 					expect(router.location().url).toBe('/enshrouded')
-					yield* p
-						.expect(HtmlLocator.role('link', { name: 'Planner' }))
-						.toHaveAttributes({ href: '/enshrouded' })
 					yield* p.click(HtmlLocator.role('button', { name: 'Close settings' }))
 					yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
 					yield* p.expect(Locator.text('Nothing planned yet.')).toExist()

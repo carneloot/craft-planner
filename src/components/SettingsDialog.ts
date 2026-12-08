@@ -5,7 +5,9 @@ import { type View, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Dialog } from 'effect/ui/kit'
 
+import { Icon } from '../fluid/components/icons'
 import { Select } from '../fluid/components/select'
+import { railButton } from './AppRail.ts'
 import { SectionTitle } from './ui.ts'
 
 const SettingsMessage = UiSchema.TaggedEnum({
@@ -126,11 +128,13 @@ export const SettingsDialog = Html.component({
 				h.div.children(
 					dialog
 						.trigger(h.button)
-						.attr('type', 'button')
-						.class(
-							'min-h-11 cursor-pointer rounded-md px-2 text-sm text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember'
-						)
-						.children('Settings'),
+						.attrs({
+							type: 'button',
+							'aria-label': 'Settings',
+							title: 'Settings',
+						})
+						.class(railButton)
+						.children(Icon('settings').class('size-5')),
 					dialog.portal(h.div)?.children(
 						dialog.backdrop(h.div.class('fixed inset-0 bg-black/50')),
 						dialog

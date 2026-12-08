@@ -5,10 +5,13 @@ import * as Clipboard from '@effect/platform-browser/Clipboard'
 import { Effect, Schema } from 'effect'
 import { Command, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { Popover } from 'effect/ui/kit'
 
 import { Button } from '../fluid/components/button'
+import { Icon } from '../fluid/components/icons'
 import { Input } from '../fluid/components/input'
 import { AppRoute } from '../routes.ts'
+import { railButton } from './AppRail.ts'
 
 const Message = UiSchema.TaggedEnum({
 	ClickedCreate: {},
@@ -23,6 +26,8 @@ const Message = UiSchema.TaggedEnum({
 	ClickedReconnect: {},
 	ClickedCopy: {},
 	Copied: { ok: Schema.Boolean },
+	RequestedOpen: {},
+	RequestedClose: {},
 })
 
 const Events = UiSchema.TaggedEnum({
@@ -65,6 +70,7 @@ export const RoomPanel = Html.component({
 		error: Schema.NullOr(Schema.String),
 		copied: Schema.Boolean,
 		attempt: Schema.Number,
+		open: Schema.Boolean,
 	}),
 	message: Message,
 	events: Events,
@@ -80,6 +86,7 @@ export const RoomPanel = Html.component({
 		error: null,
 		copied: false,
 		attempt: 0,
+		open: false,
 	}),
 	subscriptions: ({ props, model }) => [
 		props.roomId !== null &&
@@ -147,6 +154,10 @@ export const RoomPanel = Html.component({
 							}).pipe(Command.map((ok) => Message.Copied({ ok })))
 						)
 					: $.model
+			case 'RequestedOpen':
+				return $.evolve({ open: true })
+			case 'RequestedClose':
+				return $.evolve({ open: false })
 			case 'Copied':
 				return $.evolve({
 					copied: message.ok,
@@ -206,71 +217,111 @@ export const RoomPanel = Html.component({
 						onPress: Message.ClickedJoin(),
 					}),
 				]
-		return h.section
-			.attr('aria-label', 'Inventory room')
-			.class(
-				'flex shrink-0 flex-col gap-3 border-b border-border bg-surface-3 px-4 py-3'
-			)
-			.children(
-				h.div
-					.class('flex flex-wrap items-center justify-between gap-x-6 gap-y-2')
-					.children(
-						h.div.class('flex flex-col gap-1').children(
-							h.p
-								.class('text-sm font-medium')
-								.children(active ? 'Shared inventory' : 'Solo inventory'),
-							h.p
-								.attr('role', 'status')
-								.class('text-xs text-muted-foreground')
-								.children(
-									active
-										? room.status === 'connected'
-											? room.liveSync
-												? room.hosting
-													? 'You host live sync · Manual edits locked for everyone'
-													: 'Live sync active · Manual edits locked for everyone'
-												: room.pending
-													? 'Saving shared counts…'
-													: 'Connected · Everyone in this room can edit stock'
-											: room.status === 'disconnected'
-												? 'Disconnected · Showing last known counts'
-												: 'Connecting to room…'
-										: 'Share stock with friends. Your crafting targets stay personal.'
+		const status = active
+			? room.status === 'connected'
+				? room.liveSync
+					? room.hosting
+						? 'You host live sync · Manual edits locked for everyone'
+						: 'Live sync active · Manual edits locked for everyone'
+					: room.pending
+						? 'Saving shared counts…'
+						: 'Connected · Everyone in this room can edit stock'
+				: room.status === 'disconnected'
+					? 'Disconnected · Showing last known counts'
+					: 'Connecting to room…'
+			: 'Share stock with friends. Your crafting targets stay personal.'
+		const title = active ? 'Shared inventory' : 'Solo inventory'
+		return Popover(h, {
+			props: { open: model.open, side: 'right', align: 'end', sideOffset: 8 },
+			onEmit: {
+				RequestedOpen: () => Message.RequestedOpen(),
+				RequestedClose: () => Message.RequestedClose(),
+				Settled: () => undefined,
+			},
+			view: (popover) =>
+				h.div.children(
+					popover
+						.trigger({ element: h.button })
+						.attrs({
+							type: 'button',
+							'aria-label': `Inventory room: ${title}`,
+							title,
+						})
+						.class('relative', railButton)
+						.children(
+							Icon(active ? 'users' : 'user').class('size-5'),
+							(active || error) &&
+								h.span
+									.attr('aria-hidden', 'true')
+									.class(
+										'absolute top-1.5 right-1.5 size-2 rounded-full',
+										error || room.status === 'disconnected'
+											? 'bg-ember'
+											: room.status === 'connected'
+												? 'bg-moss'
+												: 'bg-muted-foreground'
+									)
+						),
+					popover.portal(h.div)?.children(
+						popover.positioner(h.div).children(
+							popover
+								.popup(
+									h.div.class(
+										'flex w-80 max-w-[calc(100vw-5rem)] flex-col gap-3 rounded-lg border border-border bg-background p-4 shadow-xl'
+									)
 								)
-						),
-						h.div.class('flex flex-wrap items-center gap-2').children(actions)
-					),
-				!active &&
-					model.joining &&
-					h.form
-						.class('flex max-w-xl flex-col gap-2')
-						.on('submit', Message.SubmittedJoin(), { preventDefault: true })
-						.children(
-							h.label
-								.attr('for', 'room-invite')
-								.class('text-sm')
-								.children('Room invite link or code'),
-							h.div.class('flex items-center gap-2').children(
-								h.div.class('min-w-0 flex-1').children(inviteInput),
-								Button<typeof Message.Type>(h, {
-									children: 'Join',
-									type: 'submit',
-									size: 'compact',
-								})
-							)
-						),
-				error &&
-					h.p
-						.id('room-error')
-						.attr('role', 'alert')
-						.class('text-sm text-ember')
-						.children(error),
-				active &&
-					h.p
-						.class('text-xs text-muted-foreground')
-						.children(
-							'Only share this invite with people you trust. Leaving restores your solo stock.'
+								.children(
+									h.div
+										.class('flex flex-col gap-1')
+										.children(
+											popover
+												.title(h.h2.class('text-sm font-medium'))
+												.children(title),
+											popover
+												.description(h.p.class('text-xs text-muted-foreground'))
+												.attr('role', 'status')
+												.children(status)
+										),
+									h.div
+										.class('flex flex-wrap items-center gap-2')
+										.children(actions),
+									!active &&
+										model.joining &&
+										h.form
+											.class('flex flex-col gap-2')
+											.on('submit', Message.SubmittedJoin(), {
+												preventDefault: true,
+											})
+											.children(
+												h.label
+													.attr('for', 'room-invite')
+													.class('text-sm')
+													.children('Room invite link or code'),
+												h.div.class('flex items-center gap-2').children(
+													h.div.class('min-w-0 flex-1').children(inviteInput),
+													Button<typeof Message.Type>(h, {
+														children: 'Join',
+														type: 'submit',
+														size: 'compact',
+													})
+												)
+											),
+									error &&
+										h.p
+											.id('room-error')
+											.attr('role', 'alert')
+											.class('text-sm text-ember')
+											.children(error),
+									active &&
+										h.p
+											.class('text-xs text-muted-foreground')
+											.children(
+												'Only share this invite with people you trust. Leaving restores your solo stock.'
+											)
+								)
 						)
-			)
+					)
+				),
+		})
 	},
 })

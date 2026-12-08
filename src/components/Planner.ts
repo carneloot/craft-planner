@@ -732,6 +732,18 @@ export const Planner = Html.component({
 											)
 									)
 								)
+							),
+							h.p.class('mt-auto text-xs text-muted-foreground').children(
+								`${formatQty(game.recipes.length)} recipes from the `,
+								h.a
+									.attrs({
+										href: game.source.url,
+										target: '_blank',
+										rel: 'noreferrer',
+									})
+									.class('underline hover:text-foreground')
+									.children(game.source.name),
+								` (${game.source.license}), ${game.importedAt}`
 							)
 						),
 					h.main.class('flex min-h-[70vh] flex-1 flex-col lg:min-h-0').children(
