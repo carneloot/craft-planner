@@ -1419,6 +1419,9 @@ export const PlanGraph = Html.component({
 									.children(
 										laid.edges.map((edge) => {
 											const mid = routeMidpoint(edge.points)
+											const label = edge.note ?? formatQty(edge.qty)
+											// SVG text can't be measured before render; ~6.5px per 11px glyph.
+											const labelWidth = label.length * 6.5 + 10
 											const lit =
 												chain !== undefined &&
 												chain.has(edge.from) &&
@@ -1441,17 +1444,32 @@ export const PlanGraph = Html.component({
 													}),
 													mid &&
 														(edge.qty > 0 || edge.note) &&
-														h.svgText
-															.attrs({
-																x: String(mid.x),
-																y: String(mid.y - 4),
-																'text-anchor': 'middle',
-																'font-size': '11',
-																fill: lit
-																	? 'var(--foreground)'
-																	: 'var(--muted-foreground)',
-															})
-															.children(edge.note ?? formatQty(edge.qty))
+														h.g.children(
+															h.rect.attrs({
+																x: String(mid.x - labelWidth / 2),
+																y: String(mid.y - 8),
+																width: String(labelWidth),
+																height: '16',
+																rx: '5',
+																fill: 'var(--surface-3)',
+																stroke: lit
+																	? 'var(--color-ember)'
+																	: 'color-mix(in oklab, var(--foreground) 20%, transparent)',
+																'stroke-width': '1',
+															}),
+															h.svgText
+																.attrs({
+																	x: String(mid.x),
+																	y: String(mid.y),
+																	'text-anchor': 'middle',
+																	'dominant-baseline': 'central',
+																	'font-size': '11',
+																	fill: lit
+																		? 'var(--foreground)'
+																		: 'var(--muted-foreground)',
+																})
+																.children(label)
+														)
 												)
 										})
 									),
