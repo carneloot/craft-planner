@@ -1,9 +1,9 @@
 import { emptyInventorySync, type InventorySnapshot } from '#domain/inventory'
 import { GetGame } from '#queries/GetGame'
-import type { InventoryFolder } from '#state/inventoryLive'
+import { readLiveInventory, type InventoryFolder } from '#state/inventoryLive'
 import { emptyRoom, roomLiveSync, roomState, roomWriter } from '#state/Rooms'
 import { localPlans, SavedPlans } from '#state/SavedPlans'
-import { afterEach, expect, layer, vi } from '@effect/vitest'
+import { afterEach, expect, it, layer, vi } from '@effect/vitest'
 import { DateTime, Deferred, Effect, Exit, Scope } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { TestClock } from 'effect/testing'
@@ -48,6 +48,44 @@ const snapshot: InventorySnapshot = {
 		},
 	],
 }
+
+it.effect.each([
+	['NotAllowedError', '', 'folder access was denied'],
+	['NotFoundError', '', 'inventory-live.json was not found'],
+	['', '{', 'incomplete or invalid'],
+	['', '{"disabled":true}', 'disabled or restarting'],
+	[
+		'',
+		JSON.stringify({ ...snapshot, exportedAt: 'invalid' }),
+		'incomplete or invalid',
+	],
+	['', ' '.repeat(5 * 1024 * 1024 + 1), 'exceeds 5 MB'],
+	[
+		'',
+		JSON.stringify({ ...snapshot, exportedAt: '1970-01-01T00:00:06Z' }),
+		'ahead of this PC',
+	],
+	[
+		'',
+		JSON.stringify({ ...snapshot, exportedAt: '1969-12-31T23:59:49Z' }),
+		'No fresh game update',
+	],
+] as const)('explains live export failures: case %#', ([name, body, reason]) =>
+	Effect.gen(function* () {
+		const folder: InventoryFolder = {
+			name: 'export',
+			getFileHandle: async () => {
+				if (name) throw new DOMException('test failure', name)
+				return { getFile: async () => new File([body], 'inventory-live.json') }
+			},
+		}
+		const error = yield* readLiveInventory(
+			{ kind: 'folder', folder },
+			game.id
+		).pipe(Effect.flip)
+		expect(error).toContain(reason)
+	})
+)
 
 layer(uiLayer(saved), { buildPerTest: true })(
 	'Altar-wide live inventory',
@@ -928,11 +966,26 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 					.toBeAbsent()
 				registry.set(roomState(game.id), {
 					...registry.get(roomState(game.id)),
-					inventorySync: { ...status, paused: true },
+					inventorySync: {
+						...status,
+						paused: true,
+						error: 'The host cannot read its export folder.',
+					},
 				})
 				yield* p
 					.expect(Locator.text('Sync paused · Last known craft'))
 					.toExist()
+				yield* p
+					.expect(Locator.text('The host cannot read its export folder.'))
+					.toExist()
+				yield* p.click(button('View sync issue'))
+				yield* p
+					.expect(Locator.text('The room host manages this connection.'))
+					.toExist()
+				yield* p
+					.expect(Locator.text('Retrying automatically.', { exact: true }))
+					.toBeAbsent()
+				yield* p.click(button('Close inventory'))
 				registry.set(roomState(game.id), {
 					...registry.get(roomState(game.id)),
 					inventorySync: {
@@ -1263,8 +1316,25 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				malformed = true
 				yield* TestClock.adjust('2 seconds')
 				yield* p.expect(Locator.text('Live sync paused')).toExist()
+				yield* p
+					.expect(Locator.text('The live export is incomplete or invalid.'))
+					.toExist()
+				yield* p.click(button('View sync issue'))
+				yield* p.expect(Locator.text('Retrying automatically.')).toExist()
+				yield* p.expect(Locator.text('Last accepted update')).toExist()
+				yield* p.click(button('Close inventory'))
 				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(5)
 				malformed = false
+				// Reading the same still-fresh heartbeat again must clear a transient pause.
+				yield* TestClock.adjust('2 seconds')
+				yield* p.expect(Locator.text('Live sync connected')).toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(5)
+				malformed = true
+				yield* TestClock.adjust('2 seconds')
+				yield* p.expect(Locator.text('Live sync paused')).toExist()
+				malformed = false
+				yield* TestClock.adjust('2 seconds')
+				yield* p.expect(Locator.text('Live sync connected')).toExist()
 				current = {
 					...good,
 					exportedAt: '1970-01-01T00:00:10Z',
@@ -1285,6 +1355,14 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				yield* p.expect(Locator.text('Live sync paused')).toExist()
 				yield* p.click(button('Inventory (1)'))
 				yield* p.expect(Locator.text('The game session changed.')).toExist()
+				yield* p.expect(Locator.text('Reconnect required.')).toExist()
+				yield* p.click(Locator.tag('summary'))
+				yield* p
+					.expect(Locator.inside(Locator.tag('details'), Locator.tag('li')))
+					.toHaveCount(5)
+				yield* p
+					.expect(Locator.text('Retrying automatically.', { exact: true }))
+					.toBeAbsent()
 				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
 					'progress:flame:3': 1,
 				})
@@ -1296,6 +1374,80 @@ layer(uiLayer(saved), { buildPerTest: true })('Live inventory', (it) => {
 				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
 					'progress:flame:3': 1,
 				})
+			})
+	)
+
+	it.effect(
+		'times out a stalled folder read, retries, and ignores its late result',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				let current = snapshot
+				let pending: Promise<File> | null = null
+				vi.stubGlobal(
+					'showDirectoryPicker',
+					async (): Promise<InventoryFolder> => ({
+						name: 'export',
+						getFileHandle: async () => ({
+							getFile: async () =>
+								pending ??
+								new File([JSON.stringify(current)], 'inventory-live.json'),
+						}),
+					})
+				)
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p.click(button('Inventory (2)'))
+				yield* p.click(button('Set up live sync'))
+				yield* p.click(button('Choose export folder'))
+				yield* p.click(button('Match items'))
+				yield* p.click(button('Review replacement'))
+				yield* p.click(button('Start live sync'))
+				yield* p.click(button('Close inventory'))
+				const result = yield* Deferred.make<File>()
+				pending = Effect.runPromise(Deferred.await(result))
+				yield* TestClock.adjust('7 seconds')
+				yield* p
+					.expect(Locator.text('Reading the export folder timed out'))
+					.toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(109)
+				pending = null
+				current = {
+					...snapshot,
+					exportedAt: '1970-01-01T00:00:07Z',
+					live: { session: 'world-a:load-1', sequence: 2 },
+				}
+				yield* TestClock.adjust('2 seconds')
+				yield* p.expect(Locator.text('Live sync connected')).toExist()
+				yield* Deferred.succeed(
+					result,
+					new File(
+						[JSON.stringify({ ...current, containers: [] })],
+						'inventory-live.json'
+					)
+				)
+				yield* Effect.yieldNow
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(109)
+				yield* p.expect(Locator.text('Live sync connected')).toExist()
+				yield* p.click(button('Inventory (2)'))
+				yield* p.click(Locator.tag('summary'))
+				const events = Locator.inside(Locator.tag('details'), Locator.tag('li'))
+				yield* p.expect(events).toHaveCount(2)
+				yield* p
+					.expect(
+						Locator.inside(
+							Locator.tag('details'),
+							Locator.text('Live sync resumed.')
+						)
+					)
+					.toExist()
+				yield* p
+					.expect(
+						Locator.inside(
+							Locator.tag('details'),
+							Locator.text('Reading the export folder timed out')
+						)
+					)
+					.toExist()
 			})
 	)
 

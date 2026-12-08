@@ -54,6 +54,7 @@ const InventoryMessage = UiSchema.TaggedEnum({
 		generation: Schema.Number,
 		snapshot: Schema.NullOr(InventorySnapshot),
 		error: Schema.String,
+		checkedAt: Schema.String,
 	},
 	CancelledImport: {},
 	Replaced: {},
@@ -78,6 +79,9 @@ const InventoryContent = Html.component({
 		selectionChanged: Schema.Boolean,
 		blocked: Schema.Boolean,
 		sync: InventorySync,
+		history: Schema.Array(
+			Schema.Struct({ at: Schema.String, message: Schema.String })
+		),
 		confirmingClear: Schema.Boolean,
 		notice: Schema.String,
 	}),
@@ -111,6 +115,7 @@ const InventoryContent = Html.component({
 		selectionChanged: false,
 		blocked: false,
 		sync: emptyInventorySync,
+		history: [],
 		confirmingClear: false,
 		notice: '',
 	}),
@@ -134,20 +139,19 @@ const InventoryContent = Html.component({
 				Subscription.make('inventory-live', model.generation, () =>
 					Stream.fromEffectSchedule(
 						readLiveInventory(live.source, props.gameId).pipe(
-							Effect.map((snapshot) =>
-								InventoryMessage.Polled({
-									generation: model.generation,
-									snapshot,
-									error: '',
-								})
-							),
-							Effect.catch((error) =>
-								Effect.succeed(
-									InventoryMessage.Polled({
-										generation: model.generation,
-										snapshot: null,
-										error,
-									})
+							Effect.match({
+								onSuccess: (snapshot) => ({ snapshot, error: '' }),
+								onFailure: (error) => ({ snapshot: null, error }),
+							}),
+							Effect.flatMap((result) =>
+								DateTime.now.pipe(
+									Effect.map((now) =>
+										InventoryMessage.Polled({
+											...result,
+											generation: model.generation,
+											checkedAt: DateTime.formatIso(now),
+										})
+									)
 								)
 							)
 						),
@@ -287,6 +291,7 @@ const InventoryContent = Html.component({
 					selectionChanged: false,
 					blocked: false,
 					sync: emptyInventorySync,
+					history: [],
 					notice: '',
 				}).emit({ _tag: 'SyncChanged', active: true })
 			case 'RoomChanged':
@@ -351,9 +356,23 @@ const InventoryContent = Html.component({
 					message.generation !== $.model.generation
 				)
 					return $.model
-				const pause = (error: string, blocked = false) => {
-					const sync = { ...$.model.sync, error, paused: true }
-					const step = $.evolve({ sync, blocked }).emit({
+				const historyFor = (sync: InventorySync) =>
+					sync.paused === $.model.sync.paused &&
+					sync.error === $.model.sync.error
+						? $.model.history
+						: [
+								...$.model.history,
+								{
+									at: message.checkedAt,
+									message: sync.error || 'Live sync resumed.',
+								},
+							].slice(-5)
+				const setStatus = (sync: InventorySync, blocked = false) => {
+					const step = $.evolve({
+						sync,
+						blocked,
+						history: historyFor(sync),
+					}).emit({
 						_tag: 'InventorySyncChanged',
 						state: sync,
 					})
@@ -368,6 +387,8 @@ const InventoryContent = Html.component({
 								})
 							)
 				}
+				const pause = (error: string, blocked = false) =>
+					setStatus({ ...$.model.sync, error, paused: true }, blocked)
 				if (!message.snapshot) return pause(message.error)
 				const snapshot = message.snapshot
 				if (!snapshot.live || snapshot.live.session !== live.session)
@@ -398,7 +419,9 @@ const InventoryContent = Html.component({
 					snapshot.live.sequence === $.model.sequence &&
 					!$.model.selectionChanged
 				)
-					return $.model
+					return $.model.sync.paused
+						? setStatus({ ...$.model.sync, error: '', paused: false })
+						: $.model
 				if (!AsyncResult.isSuccess($.queries.game)) return $.model
 				const selected = snapshot.base
 					? [
@@ -447,6 +470,7 @@ const InventoryContent = Html.component({
 					sequence: snapshot.live.sequence,
 					selectionChanged: false,
 					sync,
+					history: historyFor(sync),
 				})
 					.emit({
 						_tag: 'InventorySyncChanged',
@@ -542,11 +566,19 @@ const InventoryContent = Html.component({
 			? h.queries.game.value
 			: undefined
 		const nameOf = (item: string) => itemName(game, item)
-		const liveStatus =
-			sync.error ||
-			(sync.updatedAt
-				? `Live sync · ${shared ? 'Shared by room host' : model.live?.source.kind === 'api' ? 'Companion API' : 'Export folder'} · ${model.live?.base ? `${model.live.base.name} · ` : ''}Updated ${DateTime.formatLocal(DateTime.makeUnsafe(sync.updatedAt), { timeStyle: 'medium' })}${model.live ? ` · ${model.live.selected.length} selected container${model.live.selected.length === 1 ? '' : 's'}` : ''} · ${sync.unknown} unmapped item types skipped`
-				: 'Live sync · Waiting for a fresh game update…')
+		const pauseReason = disconnected
+			? 'Room disconnected. Last known counts are retained.'
+			: sync.error || 'The room host has paused live sync.'
+		const recovery = disconnected
+			? 'Reconnect to the room before restarting live sync.'
+			: shared
+				? 'The room host manages this connection.'
+				: model.blocked
+					? 'Reconnect required. Automatic retries are stopped.'
+					: 'Retrying automatically.'
+		const liveStatus = sync.updatedAt
+			? `${shared ? 'Shared by room host' : model.live?.source.kind === 'api' ? 'Companion API' : 'Export folder'} · ${model.live?.base ? `${model.live.base.name} · ` : ''}Last accepted update ${DateTime.formatLocal(DateTime.makeUnsafe(sync.updatedAt), { timeStyle: 'medium' })}${model.live ? ` · ${model.live.selected.length} selected container${model.live.selected.length === 1 ? '' : 's'}` : ''} · ${sync.unknown} unmapped item types skipped`
+			: 'Waiting for the first accepted game update…'
 		const canClear =
 			!readOnly &&
 			Object.entries(saved.inventory).some(
@@ -610,7 +642,28 @@ const InventoryContent = Html.component({
 							'min-h-11 cursor-pointer rounded-md px-2 text-sm text-ember hover:bg-hover focus-visible:outline-2 focus-visible:outline-ember'
 						)
 						.children(`Inventory (${formatQty(count)})`),
-					(model.live || shared) && !h.props.open && syncBadge,
+					(model.live || shared) &&
+						!h.props.open &&
+						(paused
+							? h.button
+									.attrs({
+										type: 'button',
+										'aria-label': 'View sync issue',
+										'aria-haspopup': 'dialog',
+									})
+									.class(
+										'min-h-11 cursor-pointer rounded-md hover:bg-hover focus-visible:outline-2 focus-visible:outline-ember'
+									)
+									.on('click', InventoryMessage.Opened())
+									.children(syncBadge)
+							: syncBadge),
+					(model.live || shared) &&
+						!h.props.open &&
+						paused &&
+						h.p
+							.attr('role', 'status')
+							.class('basis-full text-right text-xs text-ember')
+							.children(pauseReason),
 					(model.live || shared) &&
 						!h.props.open &&
 						sync.updatedAt &&
@@ -681,20 +734,58 @@ const InventoryContent = Html.component({
 										(model.live || shared) &&
 											h.section
 												.class(
-													'flex shrink-0 flex-col gap-2 border-b border-border px-5 py-3'
+													'flex min-h-0 max-h-[40dvh] flex-col gap-2 overflow-y-auto border-b border-border px-5 py-3 [&>*]:shrink-0'
 												)
 												.children(
 													syncBadge,
+													paused &&
+														h.div
+															.attr('role', 'status')
+															.class('flex flex-col gap-1 text-sm text-ember')
+															.children(
+																h.p.children(pauseReason),
+																h.p.class('font-medium').children(recovery)
+															),
 													h.p
-														.attr('role', 'status')
-														.class(
-															'text-sm',
-															paused ? 'text-ember' : 'text-muted-foreground'
-														)
-														.children(
-															disconnected
-																? 'Last known states. Room disconnected.'
-																: liveStatus
+														.class('text-xs text-muted-foreground')
+														.children(liveStatus),
+													model.live &&
+														model.history.length > 0 &&
+														h.details.children(
+															h.summary
+																.class(
+																	'min-h-11 cursor-pointer content-center rounded px-2 text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-ember'
+																)
+																.children('Recent sync events'),
+															h.p
+																.class('mb-2 text-xs text-muted-foreground')
+																.children(
+																	'Last 5 status changes on this browser. Cleared when you reconnect or reload.'
+																),
+															h.ol
+																.class(
+																	'flex max-h-24 flex-col gap-2 overflow-y-auto text-xs'
+																)
+																.children(
+																	[...model.history]
+																		.reverse()
+																		.map((event, index) =>
+																			h.li.key(String(index)).children(
+																				h.time
+																					.attr('datetime', event.at)
+																					.class(
+																						'mr-2 text-muted-foreground tabular-nums'
+																					)
+																					.children(
+																						DateTime.formatLocal(
+																							DateTime.makeUnsafe(event.at),
+																							{ timeStyle: 'medium' }
+																						)
+																					),
+																				event.message
+																			)
+																		)
+																)
 														),
 													stations.length > 0 &&
 														h.div.class('max-h-36 overflow-y-auto').children(

@@ -1,8 +1,4 @@
-import {
-	InventoryBase,
-	InventorySnapshot,
-	readInventorySnapshot,
-} from '#domain/inventory'
+import { InventoryBase, InventorySnapshot } from '#domain/inventory'
 import { DateTime, Effect, Predicate, Schema } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import {
@@ -74,24 +70,60 @@ export const InventoryLiveSelection = Schema.Struct({
 	aliases: Schema.Record(Schema.String, Schema.String),
 })
 
+const invalidExport =
+	'The live export is incomplete or invalid. If this continues, update the inventory mod.'
+
+const folderReadError = (error: unknown) => {
+	if (Predicate.hasProperty(error, 'name')) {
+		if (error.name === 'NotAllowedError' || error.name === 'SecurityError')
+			return 'Export folder access was denied. Disconnect and choose the folder again to allow read access.'
+		if (error.name === 'NotFoundError')
+			return 'inventory-live.json was not found. Enable Live inventory export with Folder mode in the mod, and check the chosen export folder.'
+	}
+	return 'Cannot read inventory-live.json. Check that the export folder is available and readable. Last good counts are retained.'
+}
+
 export const readLiveInventory = Effect.fn('readLiveInventory')(function* (
 	source: typeof InventorySource.Type,
 	gameId: string
 ) {
 	const snapshot = yield* source.kind === 'folder'
-		? Effect.tryPromise({
-				try: async () => {
-					const handle = await source.folder.getFileHandle(
-						'inventory-live.json'
+		? Effect.gen(function* () {
+				const file = yield* Effect.tryPromise({
+					try: async () => {
+						const handle = await source.folder.getFileHandle(
+							'inventory-live.json'
+						)
+						return handle.getFile()
+					},
+					catch: folderReadError,
+				})
+				if (file.size > 5 * 1024 * 1024)
+					return yield* Effect.fail(
+						'The live export exceeds 5 MB. Reduce the export radius or selected storage in the mod.'
 					)
-					const file = await handle.getFile()
-					if (file.size > 5 * 1024 * 1024)
-						throw new Error('Export exceeds 5 MB')
-					return file.text()
-				},
-				catch: () =>
-					'Cannot read inventory-live.json. Enable Live inventory export with Folder mode in the mod, choose its export folder, and allow read access. Last good counts are retained.',
-			}).pipe(Effect.flatMap((text) => readInventorySnapshot(text, gameId)))
+				const text = yield* Effect.tryPromise({
+					try: () => file.text(),
+					catch: folderReadError,
+				})
+				const value = yield* Schema.decodeUnknownEffect(
+					Schema.fromJsonString(Schema.Unknown)
+				)(text).pipe(Effect.mapError(() => invalidExport))
+				if (Predicate.hasProperty(value, 'disabled') && value.disabled === true)
+					return yield* Effect.fail(
+						'Live inventory export is disabled or restarting. Check the mod’s live export and connection method settings.'
+					)
+				return yield* Schema.decodeUnknownEffect(InventorySnapshot)(value).pipe(
+					Effect.mapError(() => invalidExport)
+				)
+			}).pipe(
+				Effect.timeout('5 seconds'),
+				Effect.catchTag('TimeoutError', () =>
+					Effect.fail(
+						'Reading the export folder timed out after five seconds. Check that the folder is available. Last good counts are retained.'
+					)
+				)
+			)
 		: Effect.gen(function* () {
 				const unavailable =
 					'The companion has no fresh API export. Enable Live inventory export and Companion API mode in the mod while hosting. Last good counts are retained.'
@@ -105,7 +137,9 @@ export const readLiveInventory = Effect.fn('readLiveInventory')(function* (
 								if (response.status !== 200) return
 								const body = yield* response.arrayBuffer
 								if (body.byteLength > 5 * 1024 * 1024)
-									return yield* Effect.fail(cannotReach)
+									return yield* Effect.fail(
+										'The live export exceeds 5 MB. Reduce the export radius or selected storage in the mod.'
+									)
 							})
 						)
 					),
@@ -126,7 +160,7 @@ export const readLiveInventory = Effect.fn('readLiveInventory')(function* (
 							case 'ServiceUnavailable':
 								return unavailable
 							case 'SchemaError':
-								return 'Not a valid version 1 inventory export. Export again with the Craft Planner mod.'
+								return invalidExport
 							case 'HttpClientError':
 								return error.response && error.response.status !== 200
 									? unavailable
@@ -168,12 +202,13 @@ export const readLiveInventory = Effect.fn('readLiveInventory')(function* (
 	const age =
 		DateTime.toEpochMillis(now) -
 		DateTime.toEpochMillis(DateTime.makeUnsafe(snapshot.exportedAt))
-	if (
-		age > Math.max(10, (snapshot.live.intervalSeconds ?? 2) * 3) * 1_000 ||
-		age < -5_000
-	)
+	if (age < -5_000)
 		return yield* Effect.fail(
-			'No fresh game update. Keep your hosted world running with Live inventory export enabled. Last good counts are retained.'
+			'The export timestamp is ahead of this PC’s clock. Check the clocks on the game PC and browser PC.'
+		)
+	if (age > Math.max(10, (snapshot.live.intervalSeconds ?? 2) * 3) * 1_000)
+		return yield* Effect.fail(
+			'No fresh game update. Keep your hosted world running with Live inventory export enabled. Check lua.status in the game console if the mod has stopped. Last good counts are retained.'
 		)
 	return snapshot
 })
