@@ -11,6 +11,167 @@ import { App } from '../src/App.ts'
 import { AppRoute } from '../src/routes.ts'
 import { emptyPlan, game, helmetPlan, uiLayer } from './fixtures.ts'
 
+layer(
+	uiLayer(
+		{
+			...helmetPlan,
+			recipeChoice: { Bars: 'bars-furnace' },
+			ingredientChoice: { Parts: 'Bones' },
+			gather: ['Bars'],
+			nodePositions: { Helmet: { x: 125, y: 230 } },
+			inventory: { Wood: 7 },
+		},
+		'/enshrouded'
+	),
+	{ buildPerTest: true }
+)('App plan tabs', (it) => {
+	it.effect(
+		'keeps plans independent, shares stock, and confirms deletion',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const router = yield* Router.Router
+				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+				const original = registry.get(SavedPlans.family(game.id))
+				const originalUrl = router.location().url
+				yield* p
+					.expect(HtmlLocator.role('tab', { name: 'Plan 1' }))
+					.toHaveAttributes({ 'aria-selected': 'true' })
+				yield* p.click(HtmlLocator.role('button', { name: 'New plan' }))
+				yield* p.expect(Locator.text('Nothing planned yet.')).toExist()
+				expect(router.location().url).toBe('/enshrouded')
+				expect(registry.get(SavedPlans.family(game.id))).toEqual({
+					...emptyPlan,
+					inventory: { Wood: 7 },
+				})
+				yield* p.fire(HtmlLocator.role('tab', { name: 'Plan 2' }), 'dblclick')
+				yield* p
+					.expect(HtmlLocator.role('textbox', { name: 'Plan name' }))
+					.toBeFocused()
+				yield* p.type(
+					HtmlLocator.role('textbox', { name: 'Plan name' }),
+					'Furniture'
+				)
+				yield* p.click(HtmlLocator.role('button', { name: 'Save name' }))
+				yield* p.type(
+					HtmlLocator.role('combobox', { name: 'Search an item to craft' }),
+					'barstool'
+				)
+				yield* p.click(HtmlLocator.role('option', { name: 'Barstool' }))
+				yield* p.click(HtmlLocator.role('button', { name: 'Add' }))
+				const furniture = {
+					...registry.get(SavedPlans.family(game.id)),
+					inventory: { Wood: 3 },
+				}
+				registry.set(SavedPlans.family(game.id), furniture)
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Barstool quantity' }))
+					.toHaveValue('1')
+				const furnitureUrl = router.location().url
+				expect(furnitureUrl).not.toBe(originalUrl)
+				yield* p.click(HtmlLocator.role('tab', { name: 'Plan 1' }))
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }))
+					.toHaveValue('2')
+				expect(registry.get(SavedPlans.family(game.id))).toEqual({
+					...original,
+					inventory: { Wood: 3 },
+				})
+				yield* p.click(HtmlLocator.role('tab', { name: 'Furniture' }))
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Barstool quantity' }))
+					.toHaveValue('1')
+				expect(router.location().url).toBe(furnitureUrl)
+				yield* p.click(HtmlLocator.role('button', { name: 'Close Furniture' }))
+				yield* p.click(HtmlLocator.role('button', { name: 'Cancel' }))
+				yield* p
+					.expect(HtmlLocator.role('tab', { name: 'Furniture' }))
+					.toExist()
+				yield* p.click(HtmlLocator.role('button', { name: 'Close Furniture' }))
+				yield* p.click(HtmlLocator.role('button', { name: 'Close this plan' }))
+				yield* p
+					.expect(HtmlLocator.role('tab', { name: 'Furniture' }))
+					.toBeAbsent()
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }))
+					.toHaveValue('2')
+				expect(registry.get(SavedPlans.family(game.id))).toEqual({
+					...original,
+					inventory: { Wood: 3 },
+				})
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Close Plan 1' }))
+					.toHaveAttributes({ disabled: '' })
+				yield* p.click(HtmlLocator.role('button', { name: 'New plan' }))
+				yield* p.click(HtmlLocator.role('button', { name: 'Close Plan 1' }))
+				yield* p
+					.expect(HtmlLocator.role('tab', { name: 'Plan 2' }))
+					.toHaveAttributes({ 'aria-selected': 'true' })
+				yield* p.click(HtmlLocator.role('button', { name: 'Close this plan' }))
+				yield* p
+					.expect(HtmlLocator.role('tab', { name: 'Plan 1' }))
+					.toBeAbsent()
+				yield* p
+					.expect(HtmlLocator.role('tab', { name: 'Plan 2' }))
+					.toHaveAttributes({ 'aria-selected': 'true' })
+				yield* p.fire(HtmlLocator.role('tab', { name: 'Plan 2' }), 'keyup', {
+					key: 'F2',
+					composing: false,
+				})
+				yield* p
+					.expect(HtmlLocator.role('textbox', { name: 'Plan name' }))
+					.toHaveValue('Plan 2')
+				yield* p.keydown(
+					HtmlLocator.role('textbox', { name: 'Plan name' }),
+					'Escape'
+				)
+				yield* p
+					.expect(HtmlLocator.role('textbox', { name: 'Plan name' }))
+					.toBeAbsent()
+			})
+	)
+	it.effect(
+		'reorders plan tabs in both directions without switching or changing plans',
+		() =>
+			Effect.gen(function* () {
+				const router = yield* Router.Router
+				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+				const strip = HtmlLocator.role('tablist', { name: 'Crafting plans' })
+				yield* p.click(HtmlLocator.role('button', { name: 'New plan' }))
+				yield* p.click(HtmlLocator.role('button', { name: 'New plan' }))
+				yield* p.click(HtmlLocator.role('tab', { name: 'Plan 1' }))
+				const url = router.location().url
+				const move = (name: string, key: 'ArrowLeft' | 'ArrowRight') =>
+					p.fire(HtmlLocator.role('tab', { name }), 'keyup', {
+						key,
+						ctrl: true,
+						shift: true,
+						composing: false,
+					})
+				yield* move('Plan 3', 'ArrowLeft')
+				yield* move('Plan 3', 'ArrowLeft')
+				yield* p.expect(strip).toHaveText('Plan 3Plan 1Plan 2')
+				yield* move('Plan 3', 'ArrowLeft')
+				yield* p.expect(strip).toHaveText('Plan 3Plan 1Plan 2')
+				yield* move('Plan 2', 'ArrowRight')
+				yield* p.expect(strip).toHaveText('Plan 3Plan 1Plan 2')
+				yield* move('Plan 3', 'ArrowRight')
+				yield* p.expect(strip).toHaveText('Plan 1Plan 3Plan 2')
+				yield* move('Plan 3', 'ArrowRight')
+				yield* p.expect(strip).toHaveText('Plan 1Plan 2Plan 3')
+				yield* p
+					.expect(HtmlLocator.role('tab', { name: 'Plan 1' }))
+					.toHaveAttributes({ 'aria-selected': 'true' })
+				yield* p
+					.expect(HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }))
+					.toHaveValue('2')
+				expect(router.location().url).toBe(url)
+				yield* p.click(HtmlLocator.role('tab', { name: 'Plan 3' }))
+				yield* p.expect(Locator.text('Nothing planned yet.')).toExist()
+			})
+	)
+})
+
 layer(uiLayer(), { buildPerTest: true })('App home', (it) => {
 	it.effect(
 		'opens a game from the selector and rejects unknown game routes',

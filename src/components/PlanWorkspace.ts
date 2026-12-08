@@ -1,0 +1,370 @@
+import { PlanTabs } from '#state/SavedPlans'
+import { Effect, Schema, Stream } from 'effect'
+import { Command, Component, Mount, UiSchema } from 'effect/ui'
+import { Html, HtmlCommand } from 'effect/ui/html'
+import { Sortable, SortableList, Tabs } from 'effect/ui/kit'
+
+import { Button as FluidButton } from '../fluid/components/button'
+import { Icon } from '../fluid/components/icons'
+import { Input } from '../fluid/components/input'
+import { Planner } from './Planner.ts'
+import { Button } from './ui.ts'
+
+const Message = UiSchema.TaggedEnum({
+	Selected: { id: Schema.String },
+	Reordered: { from: Schema.Number, to: Schema.Number },
+	RequestedAdd: {},
+	Added: { id: Schema.String },
+	RequestedRename: { id: Schema.String },
+	ChangedName: { value: Schema.String },
+	Renamed: {},
+	RequestedDelete: { id: Schema.String },
+	Deleted: {},
+	Cancelled: {},
+})
+
+const PlanName = Html.ref('PlanName', 'input')
+
+const NewPlanId = Command.make('NewPlanId', {}, () =>
+	Effect.sync(() => Message.Added({ id: crypto.randomUUID() }))
+)
+
+/** Reveal the selected tab on restore, creation, and keyboard navigation. */
+const RevealActivePlan = Mount.make(
+	'RevealActivePlan',
+	{ args: { id: Schema.String } },
+	(node: HTMLElement, _args, changes) =>
+		Stream.runForEach(changes, () =>
+			Effect.sync(() =>
+				node
+					.querySelector('[aria-selected="true"]')
+					?.parentElement?.scrollIntoView({
+						block: 'nearest',
+						inline: 'nearest',
+					})
+			)
+		).pipe(Effect.as(Component.noop))
+)
+
+/** One planner stays mounted so switching plans does not disconnect live stock. */
+export const PlanWorkspace = Html.component({
+	name: 'PlanWorkspace',
+	props: Schema.Struct({ gameId: Schema.String }),
+	model: Schema.Struct({
+		editing: Schema.Boolean,
+		name: Schema.String,
+		closing: Schema.NullOr(Schema.String),
+	}),
+	restore: false,
+	message: Message,
+	reads: {
+		plans: { provider: PlanTabs, select: (_model, props) => props.gameId },
+	},
+}).make({
+	init: () => ({ editing: false, name: '', closing: null }),
+	update: ($, message) => {
+		const plans = $.reads.plans
+		const closed = $.evolve({ editing: false, closing: null })
+		switch (message._tag) {
+			case 'Selected':
+				return closed.run(
+					PlanTabs.set($.props.gameId, { ...plans, activeId: message.id })
+				)
+			case 'Reordered': {
+				const { from, to } = message
+				if (to < 0 || to >= plans.tabs.length || from === to) return $.model
+				const tabs = [...plans.tabs]
+				tabs.splice(to, 0, ...tabs.splice(from, 1))
+				return $.run(PlanTabs.set($.props.gameId, { ...plans, tabs }))
+			}
+			case 'RequestedAdd':
+				return closed.run(NewPlanId.make())
+			case 'Added': {
+				let n = 1
+				while (plans.tabs.some((tab) => tab.name === `Plan ${n}`)) n++
+				return closed.run(
+					PlanTabs.set($.props.gameId, {
+						activeId: message.id,
+						tabs: [
+							...plans.tabs,
+							{
+								id: message.id,
+								name: `Plan ${n}`,
+								plan: {
+									targets: [],
+									recipeChoice: {},
+									gather: [],
+									inventory: {},
+								},
+							},
+						],
+					})
+				)
+			}
+			case 'RequestedRename':
+				return $.evolve({
+					editing: true,
+					closing: null,
+					name: plans.tabs.find((tab) => tab.id === message.id)?.name ?? '',
+				}).run(
+					PlanTabs.set($.props.gameId, { ...plans, activeId: message.id }),
+					HtmlCommand.focus(PlanName, () => Component.noop),
+					HtmlCommand.select(PlanName, () => Component.noop)
+				)
+			case 'ChangedName':
+				return $.evolve({ name: message.value })
+			case 'Renamed':
+				if (!$.model.name.trim()) return $.model
+				return closed.run(
+					PlanTabs.set($.props.gameId, {
+						...plans,
+						tabs: plans.tabs.map((tab) =>
+							tab.id === plans.activeId
+								? { ...tab, name: $.model.name.trim() }
+								: tab
+						),
+					})
+				)
+			case 'RequestedDelete':
+				return plans.tabs.length > 1
+					? $.evolve({ editing: false, closing: message.id })
+					: $.model
+			case 'Deleted': {
+				if (!$.model.closing || plans.tabs.length < 2) return $.model
+				const index = plans.tabs.findIndex((tab) => tab.id === $.model.closing)
+				const tabs = plans.tabs.filter((tab) => tab.id !== $.model.closing)
+				const next = tabs[Math.max(0, index - 1)]
+				return next
+					? closed.run(
+							PlanTabs.set($.props.gameId, {
+								activeId:
+									plans.activeId === $.model.closing ? next.id : plans.activeId,
+								tabs,
+							})
+						)
+					: $.model
+			}
+			case 'Cancelled':
+				return closed
+		}
+	},
+	view: (h, model) => {
+		const plans = h.reads.plans
+		const closing = plans.tabs.find((tab) => tab.id === model.closing)
+		return SortableList(h, {
+			props: {
+				items: plans.tabs.map((tab) => tab.id),
+				orientation: 'horizontal',
+				disabled: model.editing || closing !== undefined,
+			},
+			onEmit: { Reordered: ({ from, to }) => Message.Reordered({ from, to }) },
+			view: (sortable) =>
+				Tabs(h, {
+					props: {
+						value: plans.activeId,
+						tabs: plans.tabs.map((tab) => ({ value: tab.id })),
+					},
+					onEmit: { Selected: ({ value }) => Message.Selected({ id: value }) },
+					view: (tabs) =>
+						tabs
+							.root(h.div.class('flex min-h-0 flex-1 flex-col'))
+							.onMount(RevealActivePlan({ id: plans.activeId }))
+							.children(
+								sortable
+									.list(
+										h.div.class(
+											'flex shrink-0 items-end gap-1 border-b border-border bg-surface-3 px-2 pt-2'
+										)
+									)
+									.children(
+										tabs
+											.list(
+												h.div
+													.class('flex min-w-0 gap-1 overflow-x-auto')
+													.attr('aria-label', 'Crafting plans')
+											)
+											.children(
+												...plans.tabs.map((tab, index) =>
+													sortable
+														.item({ element: h.div, id: tab.id })
+														.attr('role', 'presentation')
+														.style({
+															translate:
+																sortable.dragging &&
+																sortable.moving?.id === tab.id
+																	? 'var(--sortable-drag-x, 0px) 0px'
+																	: undefined,
+														})
+														.class(
+															'group relative flex w-48 min-w-32 shrink items-center rounded-t-lg border border-b-0',
+															'data-dragging:z-10 data-dragging:border-ember data-dragging:bg-background',
+															tab.id === plans.activeId
+																? 'border-border bg-background'
+																: 'border-transparent hover:bg-hover'
+														)
+														.children(
+															h.span
+																.attr('aria-hidden', 'true')
+																.class(
+																	'pointer-events-none absolute inset-y-1 z-20 hidden w-0.5 bg-ember group-data-[drop-position=before]:left-0 group-data-[drop-position=before]:block group-data-[drop-position=after]:right-0 group-data-[drop-position=after]:block'
+																),
+															tabs
+																.tab({
+																	value: tab.id,
+																	element: h.button
+																		.attrs({
+																			type: 'button',
+																			title: `${tab.name} · Drag or Ctrl+Shift+Left/Right to reorder · Double-click or F2 to rename`,
+																			'aria-keyshortcuts':
+																				'F2 Control+Shift+ArrowLeft Control+Shift+ArrowRight',
+																			[Sortable.handle]: '',
+																		})
+																		.style({
+																			touchAction: 'pan-y',
+																			userSelect: 'none',
+																		})
+																		.class(
+																			'min-h-11 w-full cursor-grab truncate rounded-t-lg pr-11 pl-4 text-left text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember active:cursor-grabbing aria-selected:text-foreground'
+																		),
+																})
+																.on(
+																	'dblclick',
+																	Message.RequestedRename({ id: tab.id })
+																)
+																.on(
+																	'keyup',
+																	({ key, composing, ctrl, shift }) => {
+																		if (composing) return
+																		if (key === 'F2')
+																			return Message.RequestedRename({
+																				id: tab.id,
+																			})
+																		if (
+																			ctrl &&
+																			shift &&
+																			(key === 'ArrowLeft' ||
+																				key === 'ArrowRight')
+																		)
+																			return Message.Reordered({
+																				from: index,
+																				to:
+																					index +
+																					(key === 'ArrowLeft' ? -1 : 1),
+																			})
+																	}
+																)
+																.children(tab.name),
+															h.button
+																.attrs({
+																	type: 'button',
+																	'aria-label': `Close ${tab.name}`,
+																	title: `Close ${tab.name}`,
+																})
+																.disabled(plans.tabs.length < 2)
+																.class(
+																	'absolute top-0 right-0 grid size-11 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-active hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember disabled:cursor-default disabled:opacity-30'
+																)
+																.on(
+																	'click',
+																	Message.RequestedDelete({ id: tab.id })
+																)
+																.children(Icon('x').class('size-3.5'))
+														)
+												)
+											),
+										h.button
+											.attrs({
+												type: 'button',
+												'aria-label': 'New plan',
+												title: 'New plan',
+											})
+											.class(
+												'mb-px grid size-11 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember'
+											)
+											.on('click', Message.RequestedAdd())
+											.children(Icon('plus').class('size-4'))
+									),
+								sortable
+									.status(h.div.class('sr-only'))
+									.children(
+										sortable.announcement
+											? `${plans.tabs.find((tab) => tab.id === sortable.announcement?.id)?.name}, position ${sortable.announcement.position} of ${sortable.announcement.count}. ${sortable.announcement._tag === 'Cancelled' ? 'Move cancelled.' : sortable.announcement._tag === 'Dropped' ? 'Move complete.' : 'Drag to reorder. Escape cancels.'}`
+											: ''
+									),
+								model.editing &&
+									h.form
+										.class(
+											'flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-4 py-3'
+										)
+										.on('submit', Message.Renamed(), { preventDefault: true })
+										.children(
+											h.label
+												.attr('for', 'plan-name')
+												.class('text-sm')
+												.children('Plan name'),
+											h.div.class('w-full sm:w-64').children(
+												Input(h, {
+													id: 'plan-name',
+													value: model.name,
+													maxLength: 60,
+													required: true,
+													autoComplete: 'off',
+													onInput: (value) => Message.ChangedName({ value }),
+													element: h.input
+														.ref(PlanName)
+														.attr('spellcheck', 'false')
+														.on('keydown', ({ key }) =>
+															key === 'Escape' ? Message.Cancelled() : undefined
+														),
+												})
+											),
+											FluidButton(h, {
+												children: 'Save name',
+												type: 'submit',
+												size: 'compact',
+												disabled: !model.name.trim(),
+											}),
+											Button(h, 'Cancel', Message.Cancelled())
+										),
+								closing &&
+									h.div
+										.attrs({
+											role: 'group',
+											'aria-label': 'Confirm plan deletion',
+										})
+										.class(
+											'flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-4 py-3'
+										)
+										.children(
+											h.p
+												.class('text-sm')
+												.children(
+													`Close "${closing.name}"? This plan cannot be recovered. Inventory will be kept.`
+												),
+											Button(h, 'Cancel', Message.Cancelled()),
+											Button(
+												h,
+												'Close this plan',
+												Message.Deleted(),
+												'destructive'
+											)
+										),
+								tabs
+									.panel({
+										element: h.div.class(
+											'flex min-h-0 flex-1 flex-col outline-none'
+										),
+										value: plans.activeId,
+									})
+									?.key('active-plan')
+									.children(
+										Planner(h, {
+											key: h.props.gameId,
+											props: { gameId: h.props.gameId, planId: plans.activeId },
+										})
+									)
+							),
+				}),
+		})
+	},
+})
