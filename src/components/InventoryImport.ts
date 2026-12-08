@@ -184,32 +184,23 @@ export const InventoryImport = Html.component({
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
 	},
 }).make({
-	init: ($) => {
-		const chooseFolder =
-			$.props.live && typeof window.showDirectoryPicker === 'function'
-		const step = $.set({
-			stage: 'containers' as const,
-			page: 0,
-			adjustMatches: false,
-			snapshot: null,
-			selected: [],
-			aliases: {},
-			fileName: '',
-			error: '',
-			loading: !!chooseFolder,
-			request: chooseFolder ? 1 : 0,
-			fileKey: 0,
-			transport: 'folder' as const,
-			port: '43189',
-			token: '',
-			source: null,
-		})
-		return chooseFolder
-			? step.run(
-					ChooseInventoryFolder.make({ gameId: $.props.gameId, request: 1 })
-				)
-			: step
-	},
+	init: () => ({
+		stage: 'containers' as const,
+		page: 0,
+		adjustMatches: false,
+		snapshot: null,
+		selected: [],
+		aliases: {},
+		fileName: '',
+		error: '',
+		loading: false,
+		request: 0,
+		fileKey: 0,
+		transport: 'folder' as const,
+		port: '43189',
+		token: '',
+		source: null,
+	}),
 	update: ($, message) => {
 		switch (message._tag) {
 			case 'ChangedStage':

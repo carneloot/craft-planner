@@ -128,6 +128,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
 					yield* p
 						.expect(
 							HtmlLocator.role('checkbox', { name: 'Include Base chest' })
@@ -242,6 +243,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
 					yield* follow(p, link('Inventory'))
 					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					yield* p.expect(Locator.text('Live sync connected')).toExist()
 					expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
@@ -323,6 +325,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					yield* closeDetails(p)
 					yield* follow(p, link('Planner'))
@@ -446,6 +449,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 							'test-pairing-token'
 						)
 						yield* p.click(button('Connect to companion'))
+					} else {
+						yield* p.click(button('Choose export folder'))
 					}
 					expect(
 						registry.get(SavedPlans.family(game.id)).inventory[
@@ -540,6 +545,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					yield* closeDetails(p)
 					yield* follow(p, link('Planner'))
@@ -705,6 +711,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					yield* details(p)
 					yield* p
@@ -920,6 +927,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(13)
 					yield* details(p)
@@ -1001,6 +1009,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(7)
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(16)
 					yield* Scope.close(scope, Exit.void)
@@ -1194,6 +1203,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					yield* closeDetails(p)
 					yield* follow(p, link('Planner'))
@@ -1422,6 +1432,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
 					expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
 					yield* p.click(button('OK'))
 					yield* p
@@ -1613,6 +1624,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					yield* closeDetails(p)
 					yield* follow(p, link('Planner'))
@@ -1698,6 +1710,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					const backpack = HtmlLocator.role('checkbox', {
 						name: 'Include backpack',
@@ -1732,7 +1745,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 		)
 
 		it.effect(
-			'reports folder denial and ignores a folder selection completed after cancellation',
+			'waits for an explicit folder choice, reports denial and ignores selection after cancellation',
 			() =>
 				Effect.gen(function* () {
 					const registry = yield* AtomRegistry.AtomRegistry
@@ -1744,6 +1757,9 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					yield* p.expect(HtmlLocator.role('alert')).toBeAbsent()
+					yield* p.expect(button('Choose export folder')).toBeDisabled(false)
+					yield* p.click(button('Choose export folder'))
 					yield* p
 						.expect(HtmlLocator.role('alert'))
 						.toHaveText(/Folder access was not granted/)
@@ -1814,6 +1830,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('Item matches (optional)'))
 					yield* p.click(button('Adjust item matches'))
 					yield* p.type(
