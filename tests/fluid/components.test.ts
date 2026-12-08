@@ -2,6 +2,7 @@ import { expect, layer } from '@effect/vitest'
 import { Effect } from 'effect'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
+import { Minus } from 'lucide'
 
 import { Button } from '../../src/fluid/components/button'
 import { Combobox } from '../../src/fluid/components/combobox'
@@ -97,7 +98,7 @@ const Decorations = viewComponent('Decorations', (h) =>
 				check: true,
 				destructive: true,
 				shortcut: ['Ctrl', 'D'],
-				icon: Icon('minus').attr('data-testid', 'resource-icon'),
+				icon: Icon(Minus).attr('data-testid', 'resource-icon'),
 			})
 		)
 	)

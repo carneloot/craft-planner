@@ -1,6 +1,5 @@
 import { cn } from '../../lib/utils';
 import { shapeClass, type Radius } from '../shape';
-import { weightClass } from '../icons/classes';
 type Look = { size?: 'compact' | 'default'; radius?: Radius };
 export const root = (className?: string) => cn('w-full min-w-0', className);
 export const list =
@@ -25,7 +24,6 @@ export const icon = (p: Look, active: boolean) =>
     active
       ? '[&_svg]:stroke-2'
       : '[&_svg]:stroke-[1.5] group-hover/tab:[&_svg]:stroke-2 group-data-[fluid-hover-active]/tab:[&_svg]:stroke-2',
-    weightClass.tabIcon,
   );
 export const clip = 'overflow-hidden shrink-0';
 export const label = (p: Look) =>

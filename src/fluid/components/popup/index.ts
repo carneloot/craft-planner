@@ -1,5 +1,4 @@
 import * as popupStyle from './classes';
-import { weightClass } from '../icons/classes';
 import type { View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { domMount } from '../dom-mount';
@@ -36,7 +35,7 @@ export function RowContent<Msg>(h: Html.H<Msg>, props: RowContentProps<Msg>) {
       props.icon
         ? h.span
             .attr('data-popup-row-icon', '')
-            .class(`${popupStyle.icon(props.destructive)} ${weightClass.popupIcon}`)
+            .class(popupStyle.icon(props.destructive))
             .attr('aria-hidden', 'true')
             .children(props.icon)
         : null,
@@ -55,7 +54,7 @@ export function RowContent<Msg>(h: Html.H<Msg>, props: RowContentProps<Msg>) {
         ? h.span
             .attr('data-popup-row-icon', '')
             .attr('data-popup-row-trailing', '')
-            .class(popupStyle.icon(), weightClass.popupIcon)
+            .class(popupStyle.icon())
             .attr('aria-hidden', 'true')
             .children(props.trailing)
         : null,

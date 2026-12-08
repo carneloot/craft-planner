@@ -1,11 +1,11 @@
 import * as styles from './classes';
 import * as popupStyle from '../popup/classes';
-import { weightClass } from '../icons/classes';
 import { Component, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Combobox as KitCombobox } from 'effect/ui/kit';
 import { ComboboxChangeReason } from 'effect/ui/kit/Combobox';
 import { Schema } from 'effect';
+import { Plus, X } from 'lucide';
 import { Icon } from '../icons';
 import { createCandidate } from '../options';
 import { PopupVisuals, RowContent } from '../popup';
@@ -233,7 +233,6 @@ export interface ComboboxOptions<Msg> {
   /** Hears the list open and close. */
   readonly onOpenChange?: (open: boolean, reason?: ComboboxChangeReason) => Msg | undefined;
   readonly icon?: View.Content<Msg>;
-  readonly icons?: string;
   readonly itemIcon?: (item: ComboboxItem) => View.Content<Msg> | undefined;
   readonly createLabel?: (query: string) => string;
   readonly createIcon?: View.Content<Msg>;
@@ -317,7 +316,7 @@ function layout<Msg>(h: Html.H<Msg>, combobox: ComboboxParts, options: ComboboxO
                       }),
                     value,
                   })
-                  .children(Icon<Msg>('x', options.icons).attr('stroke-width', '2')),
+                  .children(Icon<Msg>(X).attr('stroke-width', '2')),
               );
           }),
           h.span
@@ -386,7 +385,7 @@ function layout<Msg>(h: Html.H<Msg>, combobox: ComboboxParts, options: ComboboxO
                                 ? ''
                                 : undefined,
                             )
-                            .children(Icon<Msg>('x', options.icons))
+                            .children(Icon<Msg>(X))
                         : null,
                     )
                 : null,
@@ -394,7 +393,7 @@ function layout<Msg>(h: Html.H<Msg>, combobox: ComboboxParts, options: ComboboxO
                 .trigger(
                   h.button
                     .attr('data-slot', 'combobox-toggle')
-                    .class(styles.toggle(props), weightClass.regular)
+                    .class(styles.toggle(props))
                     .attrs({ 'aria-label': 'Open', tabindex: '-1' }),
                 )
                 .children(chevron<Msg>()),
@@ -456,7 +455,7 @@ function layout<Msg>(h: Html.H<Msg>, combobox: ComboboxParts, options: ComboboxO
                             ? (options.createLabel?.(item.label) ?? `Create “${item.label}”`)
                             : item.label,
                           icon: create
-                            ? (options.createIcon ?? Icon<Msg>('plus', options.icons))
+                            ? (options.createIcon ?? Icon<Msg>(Plus))
                             : options.itemIcon?.(item),
                           check: true,
                         }),

@@ -6,9 +6,11 @@ import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import Fuse from 'fuse.js'
+import { Search } from 'lucide'
 
 import { Button } from '../fluid/components/button'
 import { Combobox } from '../fluid/components/combobox'
+import { Icon } from '../fluid/components/icons'
 import { Input } from '../fluid/components/input'
 
 const MAX_MATCHES = 30
@@ -92,6 +94,8 @@ export const ItemPicker = Html.component({
 		gameId: Schema.String,
 		scope: Scope,
 		label: Schema.String,
+		/** Shorter text for the empty field; defaults to the label. */
+		placeholder: Schema.optional(Schema.String),
 	}),
 	model: Schema.Struct({
 		query: Schema.String,
@@ -149,7 +153,7 @@ export const ItemPicker = Html.component({
 						open: model.open,
 						inputValue: model.query,
 						label: h.props.label,
-						placeholder: `${h.props.label}…`,
+						placeholder: h.props.placeholder ?? `${h.props.label}…`,
 						emptyLabel: model.query.trim()
 							? 'No matching items'
 							: 'Type to search',
@@ -158,6 +162,7 @@ export const ItemPicker = Html.component({
 						items: [...new Set([...matches, ...model.selected])].map(entry),
 						filteredItems: matches.map(entry),
 					},
+					icon: Icon(Search),
 					onType: (text, reason) =>
 						multiple && reason === 'input-clear'
 							? undefined
