@@ -101,14 +101,16 @@ it.effect.each([
 layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 	'Altar-wide live inventory',
 	(it) => {
-		it.effect(
-			'includes new base storage, keeps the backpack optional, and pauses incomplete or changed sources',
-			() =>
+		it.effect.each(['base', 'radius'])(
+			'automatically follows current %s storage and keeps the backpack optional without accepting changed sources',
+			(mode) =>
 				Effect.gen(function* () {
 					const registry = yield* AtomRegistry.AtomRegistry
 					let current: InventorySnapshot = {
 						...snapshot,
-						base: { id: 'main-altar', name: 'Main altar base' },
+						...(mode === 'base'
+							? { base: { id: 'main-altar', name: 'Main altar base' } }
+							: {}),
 						containers: snapshot.containers.slice(0, 2),
 					}
 					vi.stubGlobal(
@@ -126,25 +128,19 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
-					yield* p.click(button('Choose export folder'))
-					yield* p
-						.expect(Locator.text('All base storage is included'))
-						.toExist()
 					yield* p
 						.expect(
 							HtmlLocator.role('checkbox', { name: 'Include Base chest' })
 						)
-						.toBeDisabled(true)
-					yield* p
-						.expect(HtmlLocator.role('checkbox', { name: 'Include Host bag' }))
-						.toBeDisabled(false)
+						.toBeAbsent()
+					yield* p.expect(button('Match items')).toBeAbsent()
+					expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+					yield* p.click(button('OK'))
+					yield* details(p)
 					yield* p.change(
-						HtmlLocator.role('checkbox', { name: 'Include Host bag' }),
+						HtmlLocator.role('checkbox', { name: 'Include backpack' }),
 						{ checked: false }
 					)
-					yield* p.click(button('Match items'))
-					yield* p.click(button('Review replacement'))
-					yield* p.click(button('Start live sync'))
 					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(7)
 					const station: InventorySnapshot['containers'][number] = {
 						id: 'new-smelter',
@@ -164,7 +160,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					)
 					yield* details(p)
 					yield* p.expect(Locator.text('New smelter')).toExist()
-					// Keep 13 cached smelter ore out of a fresh total that may contain the same items.
+					// Missing storage leaves the totals instead of freezing the entire connection.
 					current = {
 						...current,
 						live: { session: 'world-a:load-1', sequence: 3 },
@@ -172,20 +168,31 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					}
 					yield* TestClock.adjust('2 seconds')
 					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(
-						120
+						107
 					)
-					yield* p
-						.expect(Locator.text('A selected container is no longer loaded'))
-						.toExist()
+					yield* p.expect(Locator.text('Live sync connected')).toExist()
+					yield* p.expect(Locator.text('New smelter')).toBeAbsent()
 					current = {
 						...current,
 						live: { session: 'world-a:load-1', sequence: 4 },
-						containers: [...snapshot.containers, { ...station, items: [] }],
+						containers: [
+							...snapshot.containers.map((c) =>
+								c.id === 'chest'
+									? {
+											...c,
+											id: 'replacement-chest',
+											items: [{ id: 'Ore', name: 'Ore', qty: 3 }],
+										}
+									: c
+							),
+							station,
+						],
 					}
 					yield* TestClock.adjust('2 seconds')
 					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(
-						107
+						116
 					)
+					yield* p.expect(Locator.text('New smelter')).toExist()
 					// Even a malformed producer retaining its session cannot silently switch bases.
 					current = {
 						...current,
@@ -195,9 +202,69 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					}
 					yield* TestClock.adjust('2 seconds')
 					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(
-						107
+						116
 					)
 					yield* p.expect(Locator.text('The inventory base changed')).toExist()
+				})
+		)
+
+		it.effect.each(['empty', 'unmapped'])(
+			'connects to an %s export and clears absent items without pausing',
+			(kind) =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					let current: InventorySnapshot = {
+						...snapshot,
+						containers:
+							kind === 'empty'
+								? []
+								: [
+										{
+											id: 'unknown-chest',
+											name: 'Unknown chest',
+											kind: 'chest',
+											items: [
+												{ id: 'unknown-item', name: 'Unknown item', qty: 17 },
+											],
+										},
+									],
+					}
+					vi.stubGlobal(
+						'showDirectoryPicker',
+						async (): Promise<InventoryFolder> => ({
+							name: 'export',
+							getFileHandle: async () => ({
+								getFile: async () =>
+									new File([JSON.stringify(current)], 'inventory-live.json'),
+							}),
+						})
+					)
+					const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+					yield* follow(p, link('Inventory'))
+					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('OK'))
+					yield* p.expect(Locator.text('Live sync connected')).toExist()
+					expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+						'progress:flame:3': 1,
+					})
+					current = {
+						...snapshot,
+						live: { session: 'world-a:load-1', sequence: 2 },
+					}
+					yield* TestClock.adjust('2 seconds')
+					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(
+						109
+					)
+					current = {
+						...current,
+						live: { session: 'world-a:load-1', sequence: 3 },
+						containers: [],
+					}
+					yield* TestClock.adjust('2 seconds')
+					yield* p.expect(Locator.text('Live sync connected')).toExist()
+					expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+						'progress:flame:3': 1,
+					})
 				})
 		)
 	}
@@ -256,10 +323,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
-					yield* p.click(button('Choose export folder'))
-					yield* p.click(button('Match items'))
-					yield* p.click(button('Review replacement'))
-					yield* p.click(button('Start live sync'))
+					yield* p.click(button('OK'))
 					yield* closeDetails(p)
 					yield* follow(p, link('Planner'))
 					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(2)
@@ -375,9 +439,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
-					if (transport === 'folder')
-						yield* p.click(button('Choose export folder'))
-					else {
+					if (transport === 'api') {
 						yield* p.click(HtmlLocator.role('radio', { name: 'Companion API' }))
 						yield* p.type(
 							HtmlLocator.label('Pairing token'),
@@ -385,14 +447,12 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						)
 						yield* p.click(button('Connect to companion'))
 					}
-					yield* p.click(button('Match items'))
-					yield* p.click(button('Review replacement'))
 					expect(
 						registry.get(SavedPlans.family(game.id)).inventory[
 							'progress:flame:9'
 						]
 					).toBeUndefined()
-					yield* p.click(button('Start live sync'))
+					yield* p.click(button('OK'))
 					expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
 						Ore: 109,
 						'progress:flame:3': 1,
@@ -463,13 +523,6 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 								workstation: { state: 'running', recipeId: '12345' },
 								items: [{ id: 'Bars', name: 'Bars', qty: 3 }],
 							},
-							{
-								id: 'excluded',
-								name: 'Other chest',
-								kind: 'chest',
-								craftingAccessible: true,
-								items: [{ id: 'Bars', name: 'Bars', qty: 99 }],
-							},
 						],
 					}
 					vi.stubGlobal(
@@ -487,14 +540,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
-					yield* p.click(button('Choose export folder'))
-					yield* p.change(
-						HtmlLocator.role('checkbox', { name: 'Include Other chest' }),
-						{ checked: false }
-					)
-					yield* p.click(button('Match items'))
-					yield* p.click(button('Review replacement'))
-					yield* p.click(button('Start live sync'))
+					yield* p.click(button('OK'))
 					yield* closeDetails(p)
 					yield* follow(p, link('Planner'))
 					expect(registry.get(SavedPlans.family(game.id)).inventory.Bars).toBe(
@@ -525,18 +571,17 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						.toExist()
 					current = {
 						...current,
+						live: { session: 'world-a:load-1', sequence: 2 },
 						containers: current.containers.filter((c) => c.id !== 'normal'),
 					}
 					yield* TestClock.adjust('2 seconds')
-					yield* p
-						.expect(Locator.text('Last known · Collect from storage'))
-						.toExist()
+					yield* p.expect(Locator.text('Live sync connected')).toExist()
 					expect(registry.get(SavedPlans.family(game.id)).inventory.Bars).toBe(
-						8
+						5
 					)
 					current = {
 						...current,
-						live: { session: 'world-a:load-1', sequence: 2 },
+						live: { session: 'world-a:load-1', sequence: 3 },
 						containers: [
 							{
 								id: 'bag',
@@ -580,7 +625,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					// One below the boundary must not claim collecting existing stock is sufficient.
 					current = {
 						...current,
-						live: { session: 'world-a:load-1', sequence: 3 },
+						live: { session: 'world-a:load-1', sequence: 4 },
 						containers: current.containers.map((c) =>
 							c.id === 'magic'
 								? {
@@ -623,13 +668,6 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 								workstation: { state: 'running', recipeId: '12345' },
 							},
 							{
-								id: 'other-station',
-								name: 'Other smelter',
-								kind: 'workstation',
-								items: [{ id: 'Bars', name: 'Bars', qty: 99 }],
-								workstation: { state: 'running', recipeId: '98765' },
-							},
-							{
 								id: 'unrelated',
 								name: 'Carpentry station',
 								kind: 'workstation',
@@ -667,14 +705,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
-					yield* p.click(button('Choose export folder'))
-					yield* p.expect(Locator.text('Workstation · Crafting')).toExist()
-					yield* p.click(
-						HtmlLocator.role('checkbox', { name: 'Include Other smelter' })
-					)
-					yield* p.click(button('Match items'))
-					yield* p.click(button('Review replacement'))
-					yield* p.click(button('Start live sync'))
+					yield* p.click(button('OK'))
 					yield* details(p)
 					yield* p
 						.expect(Locator.text('Crafting Bars · In this plan'))
@@ -756,18 +787,17 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					const good = current
 					current = {
 						...current,
+						live: { session: 'world-a:load-1', sequence: 3 },
 						containers: current.containers.filter((c) => c.id !== 'station'),
 					}
 					yield* TestClock.adjust('2 seconds')
-					yield* p
-						.expect(Locator.text('Last seen paused at Base smelter'))
-						.toExist()
+					yield* p.expect(Locator.text('Paused at Base smelter')).toBeAbsent()
 					expect(registry.get(SavedPlans.family(game.id)).inventory.Bars).toBe(
-						3
+						undefined
 					)
 					current = {
 						...good,
-						live: { session: 'world-a:load-1', sequence: 3 },
+						live: { session: 'world-a:load-1', sequence: 4 },
 						containers: good.containers.map((c) =>
 							c.id === 'station'
 								? {
@@ -796,20 +826,21 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* p.expect(Locator.text('Output full')).toExist()
 					current = {
 						...current,
-						live: { session: 'world-a:load-1', sequence: 4 },
+						live: { session: 'world-a:load-1', sequence: 5 },
 						containers: current.containers.filter((c) => c.id !== 'station'),
 					}
 					yield* TestClock.adjust('2 seconds')
 					yield* details(p)
+					yield* p.expect(Locator.text('Live sync connected')).toExist()
 					yield* p
-						.expect(Locator.text('Last known states. Live sync is paused.'))
-						.toExist()
+						.expect(Locator.text('Base smelter', { exact: true }))
+						.toBeAbsent()
 					expect(registry.get(SavedPlans.family(game.id)).inventory.Bars).toBe(
-						8
+						undefined
 					)
 					current = {
 						...good,
-						live: { session: 'world-a:load-1', sequence: 5 },
+						live: { session: 'world-a:load-1', sequence: 6 },
 					}
 					yield* TestClock.adjust('2 seconds')
 					yield* p.expect(Locator.text('Paused Bars · In this plan')).toExist()
@@ -889,10 +920,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
-					yield* p.click(button('Choose export folder'))
-					yield* p.click(button('Match items'))
-					yield* p.click(button('Review replacement'))
-					yield* p.click(button('Start live sync'))
+					yield* p.click(button('OK'))
 					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(13)
 					yield* details(p)
 					yield* p
@@ -941,15 +969,19 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					const complete = current
 					current = {
 						...current,
+						live: { session: 'world-a:load-1', sequence: 4 },
 						containers: current.containers.filter(
 							(c) => c.kind !== 'workstation'
 						),
 					}
 					yield* TestClock.adjust('2 seconds')
-					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(11)
+					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(7)
 					expect(registry.get(roomState(game.id)).inventorySync?.paused).toBe(
-						true
+						false
 					)
+					expect(
+						registry.get(roomState(game.id)).inventorySync?.stations
+					).toEqual([])
 					current = complete
 					registry.set(roomState(game.id), {
 						...registry.get(roomState(game.id)),
@@ -958,10 +990,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					})
 					yield* details(p)
 					yield* p.expect(button('Disconnect live sync')).toBeAbsent()
-					yield* details(p)
-					yield* p
-						.expect(Locator.text('Last known states. Live sync is paused.'))
-						.toExist()
+					yield* p.expect(Locator.text('Room disconnected.')).toExist()
 					registry.set(roomState(game.id), {
 						...registry.get(roomState(game.id)),
 						status: 'connected',
@@ -969,13 +998,10 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						inventorySync: null,
 					})
 					yield* TestClock.adjust('2 seconds')
-					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(11)
+					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(7)
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
-					yield* p.click(button('Choose export folder'))
-					yield* p.click(button('Match items'))
-					yield* p.click(button('Review replacement'))
-					yield* p.click(button('Start live sync'))
+					yield* p.click(button('OK'))
 					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(16)
 					yield* Scope.close(scope, Exit.void)
 					expect(registry.get(roomState(game.id)).liveSync).toBe(false)
@@ -1168,10 +1194,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
-					yield* p.click(button('Choose export folder'))
-					yield* p.click(button('Match items'))
-					yield* p.click(button('Review replacement'))
-					yield* p.click(button('Start live sync'))
+					yield* p.click(button('OK'))
 					yield* closeDetails(p)
 					yield* follow(p, link('Planner'))
 					current = {
@@ -1303,15 +1326,10 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					current = {
 						...snapshot,
 						live: { session: 'world-a:load-1', sequence: 1, transport: 'api' },
+						containers: snapshot.containers.slice(0, 2),
 					}
 					yield* p.click(button('Connect to companion'))
-					yield* p.change(
-						HtmlLocator.role('checkbox', { name: 'Include Other chest' }),
-						{ checked: false }
-					)
-					yield* p.click(button('Match items'))
-					yield* p.click(button('Review replacement'))
-					yield* p.click(button('Start live sync'))
+					yield* p.click(button('OK'))
 					yield* p
 						.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
 						.toHaveValue('9')
@@ -1338,7 +1356,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						...snapshot,
 						exportedAt: '1970-01-01T00:00:04Z',
 						live: { session: 'world-a:load-1', sequence: 2, transport: 'api' },
-						containers: snapshot.containers.map((c) =>
+						containers: current.containers.map((c) =>
 							c.id === 'chest'
 								? { ...c, items: [{ id: 'Ore', name: 'Ore', qty: 3 }] }
 								: c
@@ -1379,11 +1397,14 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 		)
 
 		it.effect(
-			'toggles backpack counts without reconnecting, retains selected chest safety, and stops on session changes',
+			'toggles backpack counts, follows disappearing containers, and stops on session changes',
 			() =>
 				Effect.gen(function* () {
 					const registry = yield* AtomRegistry.AtomRegistry
-					let current = snapshot
+					let current: InventorySnapshot = {
+						...snapshot,
+						containers: snapshot.containers.slice(0, 2),
+					}
 					let malformed = false
 					const folder: InventoryFolder = {
 						name: 'export',
@@ -1401,15 +1422,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
-					yield* p.click(button('Choose export folder'))
-					yield* p.change(
-						HtmlLocator.role('checkbox', { name: 'Include Other chest' }),
-						{ checked: false }
-					)
-					yield* p.click(button('Match items'))
-					yield* p.click(button('Review replacement'))
 					expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
-					yield* p.click(button('Start live sync'))
+					yield* p.click(button('OK'))
 					yield* p
 						.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
 						.toHaveValue('9')
@@ -1481,16 +1495,15 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						containers: current.containers.filter((c) => c.id !== 'chest'),
 					}
 					yield* TestClock.adjust('2 seconds')
-					yield* p.expect(Locator.text('Live sync paused')).toExist()
-					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(5)
+					yield* p.expect(Locator.text('Live sync connected')).toExist()
+					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(2)
 					yield* closeDetails(p)
 					yield* follow(p, link('Inventory'))
 					yield* details(p)
 					yield* p.change(backpack, { checked: false })
-					yield* p
-						.expect(Locator.text('A selected container is no longer loaded'))
-						.toExist()
-					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(5)
+					expect(
+						registry.get(SavedPlans.family(game.id)).inventory.Ore
+					).toBeUndefined()
 					yield* details(p)
 					yield* p.change(backpack, { checked: true })
 					yield* closeDetails(p)
@@ -1600,10 +1613,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
-					yield* p.click(button('Choose export folder'))
-					yield* p.click(button('Match items'))
-					yield* p.click(button('Review replacement'))
-					yield* p.click(button('Start live sync'))
+					yield* p.click(button('OK'))
 					yield* closeDetails(p)
 					yield* follow(p, link('Planner'))
 					const result = yield* Deferred.make<File>()
@@ -1665,11 +1675,14 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 		)
 
 		it.effect(
-			'can include an initially excluded backpack without bypassing backwards-sequence protection',
+			'can toggle the backpack without bypassing backwards-sequence protection',
 			() =>
 				Effect.gen(function* () {
 					const registry = yield* AtomRegistry.AtomRegistry
-					let current = snapshot
+					let current: InventorySnapshot = {
+						...snapshot,
+						containers: snapshot.containers.slice(0, 2),
+					}
 					vi.stubGlobal(
 						'showDirectoryPicker',
 						async (): Promise<InventoryFolder> => ({
@@ -1685,22 +1698,12 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
-					yield* p.click(button('Choose export folder'))
-					yield* p.change(
-						HtmlLocator.role('checkbox', { name: 'Include Host bag' }),
-						{ checked: false }
-					)
-					yield* p.change(
-						HtmlLocator.role('checkbox', { name: 'Include Other chest' }),
-						{ checked: false }
-					)
-					yield* p.click(button('Match items'))
-					yield* p.click(button('Review replacement'))
-					yield* p.click(button('Start live sync'))
+					yield* p.click(button('OK'))
 					const backpack = HtmlLocator.role('checkbox', {
 						name: 'Include backpack',
 					})
 					yield* details(p)
+					yield* p.change(backpack, { checked: false })
 					yield* p.expect(backpack).toBeChecked(false)
 					yield* p
 						.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
@@ -1741,7 +1744,6 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
-					yield* p.click(button('Choose export folder'))
 					yield* p
 						.expect(HtmlLocator.role('alert'))
 						.toHaveText(/Folder access was not granted/)
@@ -1750,7 +1752,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						Effect.runPromise(Deferred.await(pending))
 					)
 					yield* p.click(button('Choose export folder'))
-					yield* p.click(button('Cancel import'))
+					yield* p.click(button('Cancel live sync'))
 					const now = yield* DateTime.now
 					yield* Deferred.succeed(pending, {
 						name: 'export',
@@ -1812,16 +1814,14 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
-					yield* p.click(button('Choose export folder'))
-					yield* p.click(button('Match items'))
+					yield* p.click(button('Item matches (optional)'))
 					yield* p.click(button('Adjust item matches'))
 					yield* p.type(
 						HtmlLocator.role('combobox', { name: 'Match Ore' }),
 						'Wood'
 					)
 					yield* p.click(HtmlLocator.role('option', { name: /^Wood$/ }))
-					yield* p.click(button('Review replacement'))
-					yield* p.click(button('Start live sync'))
+					yield* p.click(button('OK'))
 					yield* p
 						.expect(HtmlLocator.role('spinbutton', { name: 'Wood inventory' }))
 						.toHaveValue('109')

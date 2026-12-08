@@ -74,8 +74,8 @@ Version 0.3.0 supports two live transports. **Live inventory export** is the mas
 1. In EMF's Mods tab, enable **Live inventory export**.
 2. Leave **Live transport** set to `folder`.
 3. Host your world. Choose your main altar with F8, or stand near your storage in player-radius mode.
-4. In Craft Planner's live inventory connection, choose the installed mod's `export` folder through the browser's folder picker. Use desktop Chrome or Edge with folder access support.
-5. Review the containers and item mappings before applying their counts.
+4. In Craft Planner, click **Set up live sync** and choose the installed mod's `export` folder. Use desktop Chrome or Edge with folder access support.
+5. Press **OK**. All readable storage joins automatically. Your backpack is included and can be turned off after connecting. Item matching is optional; unmapped items are skipped.
 
 Folder mode needs no companion or Python installation. The browser reads `export\inventory-live.json` and asks for folder permission. Grant access only to this export folder, not your saves or the whole game directory.
 
@@ -87,7 +87,7 @@ Folder mode needs no companion or Python installation. The browser reads `export
 4. Double-click `start-companion.cmd` inside the installed `planner_inventory` folder. Keep its console window open beside the game.
 5. In Craft Planner, choose the companion API connection. Paste the pairing token printed in that local console into the token field. The default endpoint is `http://127.0.0.1:43189/v1/inventory`.
 6. If the browser asks for local-network or nearby-device access for Craft Planner, allow it for this site. This permission lets the browser contact the loopback companion. It does not grant access to your save files.
-7. Review the containers and item mappings before applying their counts.
+7. Press **OK** to sync all readable containers. Use **Item matches (optional)** before connecting if you need to map an unknown item.
 
 The companion reads only `export\inventory-api.json` beside its own installed script, regardless of the console's working directory. It listens only on IPv4 loopback, never on your LAN. Keep the token private. Do not put it in a URL, screenshot, bug report, or command-line argument. Each companion launch creates a new token, so paste the new token after a restart. Nothing sends inventory to a remote inventory server.
 
@@ -111,7 +111,9 @@ Both consumers must reject tombstones, malformed or partial files, wrong transpo
 
 Keep the same game process, world, and mod load while connected. Each live snapshot has an opaque session string and an increasing sequence number. Loading another world, restarting the game, or reloading the mod changes that session string. Review and reconnect rather than assuming that reused entity IDs identify the same chests.
 
-The browser keeps its last valid counts during a partial write or a temporary Windows file lock and retries. It pauses the whole update if the snapshot exceeds the expiry limit or a tracked container disappears. This avoids double-counting transfers between missing and readable containers. Fresh data containing every tracked container resumes updates. Removing or moving tracked storage outside the base requires a new connection. Changing the source or game session also requires reconnecting. Player-radius mode can lose containers when you walk away; altar mode does not filter by your distance. Neither mode can read unloaded inventories. These are readable snapshots, not a transaction with crafting or item movement.
+Each fresh export replaces the browser's item counts and container list. New, replaced, and returning containers join automatically. Removed or unloaded containers leave the totals without pausing sync or retaining cached quantities. Counts can temporarily drop when storage unloads. Player-radius mode can lose containers when you walk away; altar mode does not filter by your distance. Neither mode can read unloaded inventories. These are readable snapshots, not a transaction with crafting or item movement.
+
+The browser keeps its last valid counts during a partial write or a temporary Windows file lock and retries. Stale exports pause updates until fresh data returns. Changing the source or game session still requires reconnecting.
 
 To stop writing heartbeats, turn off **Live inventory export** or close the game. Stop the companion separately if you started it. Manual exports remain available.
 
@@ -171,8 +173,8 @@ Use only a disposable local character and local world for these checks.
 - Put distinct items in a villager inventory, an animal inventory, a tombstone, and a world loot chest. Confirm that none appears.
 - Test a chest just inside and another just outside the radius. Include chests above or below you, since distance is a 3D sphere.
 - Press F8 near an altar and choose it. Check distinct chests at the centre, corners, and each face of its actual build area, plus chests just outside. Include vertical boundaries and repeat after a build-area upgrade.
-- Walk or teleport at least 2 km away. Have a friend transfer items at the base, then have everyone leave it. Check fresh timestamps and exact quantities in both cases. Missing tracked storage must pause the browser without reducing or mixing counts. An entirely unreadable altar must stop exports, never follow you.
-- Add a chest and an automated workstation while base sync is connected. Confirm that both join the totals automatically. Remove a tracked container and confirm that updates pause until you review a new connection.
+- Walk or teleport at least 2 km away. Have a friend transfer items at the base, then have everyone leave it. Check fresh timestamps and exact quantities in both cases. Storage absent from a fresh export must leave the totals without retaining cached quantities. An entirely unreadable altar must stop exports, never follow you.
+- Add a chest and an automated workstation while base sync is connected. Confirm that both join the totals automatically. Remove or replace a container and confirm that the next fresh export updates the totals without reconnecting.
 - Reload the mod and reload the world. Confirm the same altar remains selected even if entity IDs change. Load a different world and confirm that its selection is independent. Change or abandon the selected altar and confirm that the existing browser connection cannot silently adopt another base.
 - Walk far enough away to unload a chest, then export again. Confirm that the file does not claim to include unloaded storage.
 - Run the command from chat as an admin and as a regular friend. Confirm rejection and no file update.
@@ -183,7 +185,7 @@ Use only a disposable local character and local world for these checks.
 - Switch **Live transport** to `api`. Confirm that `inventory-live.json` becomes `{"disabled":true}` before `inventory-api.json` receives a heartbeat. Start the companion, pair it, and compare its counts with folder mode.
 - Switch back to `folder` within 10 seconds. Confirm that the companion reports unavailable instead of returning its previous fresh API snapshot. Disable live export and confirm that both live files become tombstones on the next tick.
 - Move items between the selected containers. Confirm that the browser replaces counts rather than adding repeated snapshots together.
-- Walk out of range of a selected chest, then reload the mod or switch worlds. Confirm that missing containers and changed sessions freeze the browser connection for review.
+- Walk out of range of a chest and confirm that its contents leave the totals. Return and confirm that they reappear automatically. Reload the mod or switch worlds and confirm that the changed session requires reconnecting.
 - Disable live export, quit the world, and join someone else's world. Confirm that no fresh live heartbeat appears and that stale browser counts freeze.
 
 ## Limitations

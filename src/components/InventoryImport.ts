@@ -149,7 +149,7 @@ export class ReadInventory extends Command.Service<ReadInventory>()(
 	)
 }
 
-/** A staged local preview. Only the final Replace action writes saved counts. */
+/** Live sync needs one confirmation; manual imports keep their staged preview. */
 export const InventoryImport = Html.component({
 	name: 'InventoryImport',
 	restore: false,
@@ -184,23 +184,32 @@ export const InventoryImport = Html.component({
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
 	},
 }).make({
-	init: () => ({
-		stage: 'containers' as const,
-		page: 0,
-		adjustMatches: false,
-		snapshot: null,
-		selected: [],
-		aliases: {},
-		fileName: '',
-		error: '',
-		loading: false,
-		request: 0,
-		fileKey: 0,
-		transport: 'folder' as const,
-		port: '43189',
-		token: '',
-		source: null,
-	}),
+	init: ($) => {
+		const chooseFolder =
+			$.props.live && typeof window.showDirectoryPicker === 'function'
+		const step = $.set({
+			stage: 'containers' as const,
+			page: 0,
+			adjustMatches: false,
+			snapshot: null,
+			selected: [],
+			aliases: {},
+			fileName: '',
+			error: '',
+			loading: !!chooseFolder,
+			request: chooseFolder ? 1 : 0,
+			fileKey: 0,
+			transport: 'folder' as const,
+			port: '43189',
+			token: '',
+			source: null,
+		})
+		return chooseFolder
+			? step.run(
+					ChooseInventoryFolder.make({ gameId: $.props.gameId, request: 1 })
+				)
+			: step
+	},
 	update: ($, message) => {
 		switch (message._tag) {
 			case 'ChangedStage':
@@ -358,10 +367,10 @@ export const InventoryImport = Html.component({
 				if (
 					$.reads.room.liveSync ||
 					($.reads.room.id !== null && $.reads.room.status !== 'connected') ||
-					$.model.stage !== 'review' ||
+					(!$.props.live && $.model.stage !== 'review') ||
 					!$.model.snapshot ||
 					!AsyncResult.isSuccess($.queries.game) ||
-					$.model.selected.length === 0
+					(!$.props.live && $.model.selected.length === 0)
 				)
 					return $.model
 				const preview = inventoryPreview(
@@ -371,6 +380,7 @@ export const InventoryImport = Html.component({
 					$.queries.game.value
 				)
 				if (
+					!$.props.live &&
 					preview.unknown.length > 0 &&
 					Object.keys(preview.inventory).length === 0
 				)
@@ -386,9 +396,7 @@ export const InventoryImport = Html.component({
 									? { base: $.model.snapshot.base }
 									: {}),
 								selected: $.model.selected,
-								backpacks: $.model.snapshot.containers
-									.filter((container) => container.kind === 'backpack')
-									.map((container) => container.id),
+								includeBackpack: true,
 								aliases: $.model.aliases,
 							},
 						})
@@ -431,8 +439,10 @@ export const InventoryImport = Html.component({
 			!h.reads.room.liveSync &&
 			(h.reads.room.id === null || h.reads.room.status === 'connected') &&
 			!!preview &&
-			model.selected.length > 0 &&
-			!(preview.unknown.length > 0 && matched === 0)
+			!model.loading &&
+			(h.props.live ||
+				(model.selected.length > 0 &&
+					!(preview.unknown.length > 0 && matched === 0)))
 		const sources = preview
 			? model.adjustMatches
 				? preview.sources
@@ -487,16 +497,17 @@ export const InventoryImport = Html.component({
 				)
 			)
 		return h.section.class('flex min-h-0 flex-col gap-3').children(
-			h.p
-				.attr('role', 'status')
-				.class('text-xs text-muted-foreground')
-				.children(
-					model.stage === 'containers'
-						? '1. File & containers'
-						: model.stage === 'matches'
-							? '2. Match items'
-							: '3. Review replacement'
-				),
+			!h.props.live &&
+				h.p
+					.attr('role', 'status')
+					.class('text-xs text-muted-foreground')
+					.children(
+						model.stage === 'containers'
+							? '1. File & containers'
+							: model.stage === 'matches'
+								? '2. Match items'
+								: '3. Review replacement'
+					),
 			h.div
 				.class(model.stage === 'containers' ? 'flex flex-col gap-3' : 'hidden')
 				.children(
@@ -504,7 +515,7 @@ export const InventoryImport = Html.component({
 						.class('text-sm text-muted-foreground')
 						.children(
 							h.props.live
-								? 'Enable Live inventory export while hosting, then choose the connection method set in the mod. Review containers and item matches before syncing.'
+								? 'Choose your export folder, then press OK. Containers and item counts update automatically while you host.'
 								: 'Export your backpack, nearby chests, and workstation storage with the host-only mod. Files stay in this browser.'
 						),
 					h.reads.room.id !== null &&
@@ -672,55 +683,76 @@ export const InventoryImport = Html.component({
 								.children(
 									`Exported ${DateTime.formatLocal(DateTime.makeUnsafe(snapshot.exportedAt), { dateStyle: 'short', timeStyle: 'short' })} · ${snapshot.language} · ${snapshot.base?.name ?? `${snapshot.radius} m radius`}`
 								),
-							snapshot.base &&
+							h.props.live &&
 								h.p
 									.class('text-sm text-muted-foreground')
 									.children(
-										'All base storage is included. New containers join automatically during live sync. Your backpack is optional. Missing tracked storage pauses the whole update.'
+										`${snapshot.containers.length} container${snapshot.containers.length === 1 ? '' : 's'} · ${matched} matched item type${matched === 1 ? '' : 's'}${preview?.unknown.length ? ` · ${preview.unknown.length} unmapped item types skipped` : ''}. ${snapshot.base ? 'Tracks all readable storage in this base.' : 'Tracks all readable storage within the player radius.'} Your backpack is included and can be turned off after connecting.`
 									),
-							h.fieldset.class('max-h-48 overflow-y-auto').children(
-								h.legend
-									.class('mb-1 text-sm font-medium')
-									.children('Containers to include'),
-								snapshot.containers.length === 0 &&
-									h.p
-										.class('text-sm text-muted-foreground')
-										.children(
-											'No containers in this export. Export again while in your world.'
-										),
-								snapshot.containers.map((container) =>
-									h.label
-										.key(container.id)
-										.class(
-											'flex min-h-11 cursor-pointer items-center gap-2 rounded px-2 text-sm hover:bg-hover'
-										)
-										.children(
-											h.input
-												.attrs({
-													type: 'checkbox',
-													'aria-label': `Include ${container.name}`,
-												})
-												.checked(model.selected.includes(container.id))
-												.disabled(
-													!!snapshot.base && container.kind !== 'backpack'
-												)
-												.on(
-													'change',
-													ImportMessage.ToggledContainer({ id: container.id })
-												),
-											h.span.class('min-w-0 flex-1').children(container.name),
-											h.span
-												.class('text-xs text-muted-foreground')
-												.children(
-													container.workstation
-														? `Workstation · ${workstationLabels[container.workstation.state]}`
-														: container.kind === 'backpack'
-															? 'Backpack'
-															: 'Chest'
-												)
-										)
+							h.props.live &&
+								h.p
+									.class('text-xs text-muted-foreground')
+									.children(
+										'Replaces saved item counts. Removed or unloaded containers leave the totals automatically and return when readable. Crafting targets stay unchanged. Manual edits and craft recording are locked until you disconnect.'
+									),
+							!h.props.live &&
+								snapshot.base &&
+								h.p
+									.class('text-sm text-muted-foreground')
+									.children(
+										'All base storage is included. Your backpack is optional.'
+									),
+							!h.props.live &&
+								h.fieldset.class('max-h-48 overflow-y-auto').children(
+									h.legend
+										.class('mb-1 text-sm font-medium')
+										.children('Containers to include'),
+									snapshot.containers.length === 0 &&
+										h.p
+											.class('text-sm text-muted-foreground')
+											.children(
+												'No containers in this export. Export again while in your world.'
+											),
+									snapshot.containers.map((container) =>
+										h.label
+											.key(container.id)
+											.class(
+												'flex min-h-11 cursor-pointer items-center gap-2 rounded px-2 text-sm hover:bg-hover'
+											)
+											.children(
+												h.input
+													.attrs({
+														type: 'checkbox',
+														'aria-label': `Include ${container.name}`,
+													})
+													.checked(model.selected.includes(container.id))
+													.disabled(
+														!!snapshot.base && container.kind !== 'backpack'
+													)
+													.on(
+														'change',
+														ImportMessage.ToggledContainer({ id: container.id })
+													),
+												h.span.class('min-w-0 flex-1').children(container.name),
+												h.span
+													.class('text-xs text-muted-foreground')
+													.children(
+														container.workstation
+															? `Workstation · ${workstationLabels[container.workstation.state]}`
+															: container.kind === 'backpack'
+																? 'Backpack'
+																: 'Chest'
+													)
+											)
+									)
+								),
+							h.props.live &&
+								Button(
+									h,
+									'Item matches (optional)',
+									ImportMessage.ChangedStage({ stage: 'matches' }),
+									'ghost'
 								)
-							)
 						)
 				),
 			model.stage === 'matches' &&
@@ -856,49 +888,52 @@ export const InventoryImport = Html.component({
 								preview.flame
 									? 'Replaces all current item counts, including items absent from this snapshot, and syncs world flame strength. Crafting targets and Altar progress stay unchanged. Recorded-craft undo history is cleared.'
 									: 'Replaces all current item counts, including items absent from this snapshot. Crafting targets and Flame / Altar progress stay unchanged. Recorded-craft undo history is cleared.'
-							),
-						h.props.live &&
-							h.p
-								.class('text-sm text-muted-foreground')
-								.children(
-									`Game counts will replace inventory at the sync interval set in the mod. Manual edits and craft recording stay locked until you disconnect. ${snapshot?.base ? 'All storage in the selected base is tracked, including newly discovered containers.' : 'Only the selected containers are tracked.'} Missing containers pause updates; changing the base or game session requires reconnecting.`
-								)
+							)
 					),
 			h.div.class('flex flex-wrap gap-2').children(
 				model.stage !== 'containers' &&
 					Button(
 						h,
-						model.stage === 'review' ? 'Back to matches' : 'Back to containers',
+						h.props.live
+							? 'Back to connection'
+							: model.stage === 'review'
+								? 'Back to matches'
+								: 'Back to containers',
 						ImportMessage.ChangedStage({
 							stage: model.stage === 'review' ? 'matches' : 'containers',
 						}),
 						'ghost'
 					),
 				FluidButton(h, {
-					children:
-						model.stage === 'containers'
+					children: h.props.live
+						? 'OK'
+						: model.stage === 'containers'
 							? 'Match items'
 							: model.stage === 'matches'
 								? 'Review replacement'
-								: h.props.live
-									? 'Start live sync'
-									: preview && preview.unknown.length > 0
-										? `Replace inventory, skip ${preview.unknown.length} unmapped`
-										: 'Replace inventory',
+								: preview && preview.unknown.length > 0
+									? `Replace inventory, skip ${preview.unknown.length} unmapped`
+									: 'Replace inventory',
 					onPress:
-						model.stage === 'review'
+						h.props.live || model.stage === 'review'
 							? ImportMessage.Applied()
 							: ImportMessage.ChangedStage({
 									stage: model.stage === 'containers' ? 'matches' : 'review',
 								}),
 					variant: 'primary',
 					size: 'compact',
-					disabled:
-						model.stage === 'containers'
+					disabled: h.props.live
+						? !canReplace
+						: model.stage === 'containers'
 							? !preview || model.selected.length === 0 || model.loading
 							: !canReplace,
 				}),
-				Button(h, 'Cancel import', ImportMessage.Cancelled(), 'ghost')
+				Button(
+					h,
+					h.props.live ? 'Cancel live sync' : 'Cancel import',
+					ImportMessage.Cancelled(),
+					'ghost'
+				)
 			)
 		)
 	},

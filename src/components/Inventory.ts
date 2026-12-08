@@ -378,15 +378,10 @@ const InventoryContent = Html.component({
 					(room.id !== null && (room.status !== 'connected' || !room.hosting))
 				)
 					return $.model
-				const chests = live.selected.filter(
-					(id) => !live.backpacks.includes(id)
-				)
 				return $.evolve({
 					live: {
 						...live,
-						selected: message.included
-							? [...chests, ...live.backpacks]
-							: chests,
+						includeBackpack: message.included,
 					},
 					generation: $.model.generation + 1,
 					selectionChanged: true,
@@ -448,15 +443,6 @@ const InventoryContent = Html.component({
 						'The inventory base changed. Disconnect and reconnect to review it. Last good counts are retained.',
 						true
 					)
-				if (
-					live.selected.some(
-						(id) =>
-							!snapshot.containers.some((container) => container.id === id)
-					)
-				)
-					return pause(
-						'A selected container is no longer loaded or in range. Return to it to resume, or disconnect and review containers. Last good counts are retained.'
-					)
 				if (snapshot.live.sequence < $.model.sequence)
 					return pause(
 						'The live export moved backwards. Disconnect and reconnect to review it. Last good counts are retained.',
@@ -470,29 +456,17 @@ const InventoryContent = Html.component({
 						? setStatus({ ...$.model.sync, error: '', paused: false })
 						: $.model
 				if (!AsyncResult.isSuccess($.queries.game)) return $.model
-				const selected = snapshot.base
-					? [
-							...new Set([
-								...live.selected,
-								...snapshot.containers
-									.filter((container) => container.kind !== 'backpack')
-									.map((container) => container.id),
-							]),
-						]
-					: live.selected
+				const selected = snapshot.containers
+					.filter(
+						(container) => live.includeBackpack || container.kind !== 'backpack'
+					)
+					.map((container) => container.id)
 				const preview = inventoryPreview(
 					snapshot,
 					selected,
 					live.aliases,
 					$.queries.game.value
 				)
-				if (
-					preview.unknown.length > 0 &&
-					Object.keys(preview.inventory).length === 0
-				)
-					return pause(
-						'No live items match the planner. Disconnect and review item matches. Last good counts are retained.'
-					)
 				const workstations = snapshot.containers.flatMap((container) =>
 					selected.includes(container.id) && container.workstation
 						? [
@@ -600,7 +574,7 @@ const InventoryContent = Html.component({
 					? 'Reconnect required. Automatic retries are stopped.'
 					: 'Retrying automatically.'
 		const liveStatus = sync.updatedAt
-			? `${shared ? 'Shared by room host' : model.live?.source.kind === 'api' ? 'Companion API' : 'Export folder'} · ${model.live?.base ? `${model.live.base.name} · ` : ''}Last accepted update ${DateTime.formatLocal(DateTime.makeUnsafe(sync.updatedAt), { timeStyle: 'medium' })}${model.live ? ` · ${model.live.selected.length} selected container${model.live.selected.length === 1 ? '' : 's'}` : ''} · ${sync.unknown} unmapped item types skipped`
+			? `${shared ? 'Shared by room host' : model.live?.source.kind === 'api' ? 'Companion API' : 'Export folder'} · ${model.live?.base ? `${model.live.base.name} · ` : ''}Last accepted update ${DateTime.formatLocal(DateTime.makeUnsafe(sync.updatedAt), { timeStyle: 'medium' })}${model.live ? ` · ${model.live.selected.length} synced container${model.live.selected.length === 1 ? '' : 's'}` : ''} · ${sync.unknown} unmapped item types skipped`
 			: 'Waiting for the first accepted game update…'
 		const canClear =
 			!readOnly &&
@@ -752,16 +726,8 @@ const InventoryContent = Html.component({
 							.children(
 								h.input
 									.attrs({ type: 'checkbox' })
-									.disabled(
-										disconnected ||
-											model.blocked ||
-											model.live.backpacks.length === 0
-									)
-									.checked(
-										model.live.backpacks.some((id) =>
-											model.live?.selected.includes(id)
-										)
-									)
+									.disabled(disconnected || model.blocked)
+									.checked(model.live.includeBackpack)
 									.on('change', (event) =>
 										InventoryMessage.ToggledBackpack({
 											included: event.checked,

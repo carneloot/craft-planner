@@ -66,7 +66,7 @@ export const InventoryLiveSelection = Schema.Struct({
 	session: Schema.String,
 	base: Schema.optionalKey(InventoryBase),
 	selected: Schema.Array(Schema.String),
-	backpacks: Schema.Array(Schema.String),
+	includeBackpack: Schema.Boolean,
 	aliases: Schema.Record(Schema.String, Schema.String),
 })
 
