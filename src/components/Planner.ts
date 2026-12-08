@@ -13,7 +13,15 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Input as KitInput } from 'effect/ui/kit'
-import { Check, ChevronRight, Ellipsis, LocateFixed, Timer, X } from 'lucide'
+import {
+	Check,
+	ChevronRight,
+	Ellipsis,
+	LocateFixed,
+	Package,
+	Timer,
+	X,
+} from 'lucide'
 
 import { Button as FluidButton } from '../fluid/components/button'
 import { Icon } from '../fluid/components/icons'
@@ -30,7 +38,7 @@ import {
 	CraftingActivity,
 	craftingActivities,
 } from './CraftingActivity.ts'
-import { LiveStock, pauseReasonFor, SyncBadge } from './Inventory.ts'
+import { LiveStock, pauseReasonFor } from './Inventory.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { Focus, PlanGraph } from './PlanGraph.ts'
 import { indexFor, kindsFor, planFor } from './plans.ts'
@@ -267,7 +275,7 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 }
 type PlannerMessage = typeof PlannerMessage.Type
 
-/** The sidebar's way to the inventory page, with live sync's state beside it. */
+/** The sidebar's way to the inventory page, one quiet row with live sync's state. */
 function InventoryLink<M>(
 	h: Html.H<M>,
 	options: {
@@ -281,40 +289,66 @@ function InventoryLink<M>(
 	}
 ) {
 	const { sync, paused } = options
-	const href = AppRoute.Inventory.href({
-		params: { gameId: options.gameId },
-		search: options.roomId ? { room: options.roomId } : {},
-	})
 	const running =
 		sync?.stations.filter((station) => station.state === 'running').length ?? 0
-	return h.div.class('flex flex-wrap items-center gap-x-3 gap-y-1').children(
+	const reason = sync && paused && pauseReasonFor(sync, options.disconnected)
+	const status = !sync
+		? null
+		: paused
+			? { label: 'Paused', full: 'Live sync paused', tone: 'text-ember' }
+			: sync.updatedAt
+				? { label: 'Live', full: 'Live sync connected', tone: 'text-moss' }
+				: {
+						label: 'Waiting',
+						full: 'Live sync waiting',
+						tone: 'text-base-item',
+					}
+	const items = `${formatQty(options.count)} item${options.count === 1 ? '' : 's'}`
+	return h.div.class('flex flex-col').children(
 		h.a
-			.attr('href', href)
-			.class(
-				'inline-flex min-h-8 items-center rounded-md px-2 text-xs text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ember'
+			.attr(
+				'aria-label',
+				`Inventory, ${items}${status ? `, ${status.full}` : ''}`
 			)
-			.children(`Inventory (${formatQty(options.count)})`),
-		sync &&
-			(paused
-				? h.a
-						.attrs({ href, 'aria-label': 'View sync issue' })
+			.attr(
+				'href',
+				AppRoute.Inventory.href({
+					params: { gameId: options.gameId },
+					search: options.roomId ? { room: options.roomId } : {},
+				})
+			)
+			.class(
+				'flex min-h-10 items-center gap-2 rounded-md px-3 text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ember'
+			)
+			.children(
+				Icon(Package, { className: 'size-4 shrink-0 text-muted-foreground' }),
+				h.span.children('Inventory'),
+				h.span.class('text-muted-foreground tabular-nums').children(items),
+				status &&
+					h.span
+						.attr('title', status.full)
 						.class(
-							'min-h-11 content-center rounded-md hover:bg-hover focus-visible:outline-2 focus-visible:outline-ember'
+							'ml-auto flex shrink-0 items-center gap-1.5 text-xs',
+							status.tone
 						)
-						.children(SyncBadge(h, sync, paused))
-				: SyncBadge(h, sync, paused)),
-		sync &&
-			paused &&
+						.children(
+							h.span
+								.attr('aria-hidden', 'true')
+								.class('size-1.5 rounded-full bg-current'),
+							h.span.attr('aria-hidden', 'true').children(status.label),
+							h.span.class('sr-only').children(status.full),
+							!paused &&
+								sync?.updatedAt &&
+								h.span
+									.class('text-muted-foreground')
+									.children(`· ${running} crafting`)
+						)
+			),
+		reason &&
 			h.p
-				.attr('role', 'status')
-				.class('basis-full text-right text-xs text-ember')
-				.children(pauseReasonFor(sync, options.disconnected)),
-		sync &&
-			sync.updatedAt &&
-			!paused &&
-			h.p
-				.class('max-w-48 text-xs text-muted-foreground')
-				.children(`${running} workstation${running === 1 ? '' : 's'} crafting`)
+				.attr('title', reason)
+				.class('mr-3 mb-1 ml-9 line-clamp-2 text-xs text-ember')
+				.children(reason)
 	)
 }
 
@@ -711,6 +745,19 @@ export const Planner = Html.component({
 											)
 										)
 							),
+							InventoryLink(h, {
+								gameId: h.props.gameId,
+								roomId: h.props.roomId ?? null,
+								count: Object.values(saved.inventory).filter((qty) => qty > 0)
+									.length,
+								sync:
+									live?.active || (room.liveSync && !room.hosting)
+										? (sync ?? emptyInventorySync)
+										: null,
+								paused:
+									paused || (room.id !== null && room.status !== 'connected'),
+								disconnected: room.id !== null && room.status !== 'connected',
+							}),
 							h.section.class('flex flex-col gap-1').children(
 								h.div.class('flex flex-wrap items-center gap-1').children(
 									SectionTitle(h)
@@ -747,23 +794,7 @@ export const Planner = Html.component({
 														)
 													),
 												'Hide done'
-											),
-									InventoryLink(h, {
-										gameId: h.props.gameId,
-										roomId: h.props.roomId ?? null,
-										count: Object.values(saved.inventory).filter(
-											(qty) => qty > 0
-										).length,
-										sync:
-											live?.active || (room.liveSync && !room.hosting)
-												? (sync ?? emptyInventorySync)
-												: null,
-										paused:
-											paused ||
-											(room.id !== null && room.status !== 'connected'),
-										disconnected:
-											room.id !== null && room.status !== 'connected',
-									})
+											)
 								),
 								h.ul.class('flex flex-col').children(
 									materials

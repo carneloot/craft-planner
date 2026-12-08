@@ -19,7 +19,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 const saved = { ...helmetPlan, inventory: { Wood: 91, 'progress:flame:3': 1 } }
 const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
-const link = (name: string) => HtmlLocator.role('link', { name })
+const link = (name: string | RegExp) => HtmlLocator.role('link', { name })
 type Driver = {
 	readonly click: (locator: Locator.Locator) => Effect.Effect<void, unknown>
 }
@@ -693,7 +693,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					})
 					yield* closeDetails(p)
 					yield* follow(p, link('Planner'))
-					yield* p.expect(Locator.text('3 workstations crafting')).toExist()
+					yield* p.expect(Locator.text('· 3 crafting')).toExist()
 					const barsCard = button(/^Bars, 8 needed/)
 					yield* p
 						.expect(barsCard)
@@ -781,7 +781,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						),
 					}
 					yield* TestClock.adjust('2 seconds')
-					yield* p.expect(Locator.text('2 workstations crafting')).toExist()
+					yield* p.expect(Locator.text('· 2 crafting')).toExist()
 					yield* p
 						.expect(
 							HtmlLocator.role('group', { name: 'Bars workstation activity' })
@@ -1095,7 +1095,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						.expect(Locator.text('The host cannot read its export folder.'))
 						.toExist()
 					yield* closeDetails(p)
-					yield* follow(p, link('View sync issue'))
+					yield* follow(p, link(/^Inventory, /))
 					yield* details(p)
 					yield* p
 						.expect(Locator.text('The room host manages this connection.'))
@@ -1509,7 +1509,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						.expect(Locator.text('The live export is incomplete or invalid.'))
 						.toExist()
 					yield* closeDetails(p)
-					yield* follow(p, link('View sync issue'))
+					yield* follow(p, link(/^Inventory, /))
 					yield* details(p)
 					yield* p.expect(Locator.text('Retrying automatically.')).toExist()
 					yield* details(p)

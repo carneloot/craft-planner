@@ -931,7 +931,7 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 						Wood: 47,
 					})
 					yield* p
-						.expect(HtmlLocator.role('link', { name: 'Inventory (56)' }))
+						.expect(HtmlLocator.role('link', { name: 'Inventory, 56 items' }))
 						.toExist()
 				})
 		)
@@ -1120,7 +1120,7 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 						.expect(HtmlLocator.role('button', { name: 'Clear targets' }))
 						.toBeAbsent()
 					yield* p
-						.expect(HtmlLocator.role('link', { name: 'Inventory (3)' }))
+						.expect(HtmlLocator.role('link', { name: 'Inventory, 3 items' }))
 						.toExist()
 				})
 		)
