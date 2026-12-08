@@ -165,6 +165,7 @@ emf = setmetatable({
   on_tick = function(fn) tick = fn end,
   on_world_data = function(fn) world_data, data_pending = fn, true end,
   save_world_data = function(text)
+    if current.save_throw then error("mock selection save failure") end
     if current.save_error then return false end
     current.world_data = text
     return true
@@ -665,7 +666,8 @@ local function large_fixture(base)
   if base then
     f.entities[#f.entities + 1] = 60
     f.positions[60] = {10, 20, 30}
-    f.components[60] = {BaseIdComponent = {baseId = base_id, wasAbandoned = false},
+    f.components[60] = {BaseIdComponent = {baseId = base_id, wasAbandoned = false,
+      buildZoneSize = {x = 0, y = 0, z = 0}},
       TriggerShape = {shape = 1, rangeX = 5, rangeY = 5, rangeZ = 5,
         offset = {localOffset = {x = 0, y = 0, z = 0}, worldOffset = {x = 0, y = 0, z = 0}}}}
     f.world_data = "altar:" .. base_id .. "\n"
@@ -789,3 +791,68 @@ bounded_call(command, {})
 finish_bounded(manual_path)
 read_limit = nil
 io.stderr:write("Lua bounded scan checks passed: large manual/live worlds, late altar, expiring proxies/worlds, no partial publication, destination/disable and context cancellation\n")
+
+-- Losing the selected altar or host after earlier batches must abort publication.
+for _, missing in ipairs({"altar", "host"}) do
+  current, files, logs = large_fixture(true), {}, {}
+  reload(); bounded_call(command, {})
+  -- Finish altar lookup and start reading containers, but leave several batches.
+  for _ = 1, 4 do bounded_call(tick) end
+  if missing == "altar" then current.components[60].BaseIdComponent.wasAbandoned = true
+  else current.components[7].PlayerState = nil end
+  for _ = 1, 20 do bounded_call(tick) end
+  assert(not files[manual_path], "published after losing the " .. missing)
+  assert(table.concat(logs, "\n"):find("unavailable", 1, true), "missing abort reason")
+  current.components[60].BaseIdComponent.wasAbandoned = false
+  current.components[7].PlayerState = {}
+  bounded_call(command, {})
+  finish_bounded(manual_path)
+end
+
+-- Selection and its error reporter can both fail without pausing any callback.
+current, files, logs = large_fixture(true), {}, {}
+current.entities = {7, 60}
+reload()
+bounded_call(key_pressed)
+assert(window_def, "altar picker did not open")
+current.save_throw, current.log_error = true, true
+bounded_call(function(w) window_click(w, {kind = "click", key = "nearby"}) end)
+assert(current.world_data == "altar:" .. base_id .. "\n", "failed save changed the selected source")
+current.save_throw, current.log_error = nil, nil
+bounded_call(function(w) window_click(w, {kind = "click", key = "nearby"}) end)
+assert(current.world_data == "", "picker did not recover after save failure")
+
+-- A picker from another world or selection cannot change the current source.
+for _, change in ipairs({"token", "session", "selection"}) do
+  current, files, logs = large_fixture(true), {}, {}
+  current.entities = {7, 60}
+  reload(); bounded_call(key_pressed)
+  if change == "token" then current.token = "another-game"
+  elseif change == "session" then current.session = 99
+  else bounded_call(function(w) world_data(w, current.world_data) end) end
+  bounded_call(function(w) window_click(w, {kind = "click", key = "nearby"}) end)
+  assert(current.world_data == "altar:" .. base_id .. "\n", "stale picker changed the selected source")
+  assert(table.concat(logs, "\n"):find("reopen the altar picker", 1, true), "missing stale-picker error")
+  bounded_call(key_pressed)
+  bounded_call(function(w) window_click(w, {kind = "click", key = "nearby"}) end)
+  assert(current.world_data == "", "fresh picker did not recover")
+end
+
+-- Picking, selecting, and inspecting altars need the same bounds as exports.
+current, files, logs = large_fixture(true), {}, {}
+read_limit = 3000
+reload(); window_def = nil
+bounded_call(key_pressed)
+assert(not window_def, "large picker scan was not batched")
+for _ = 1, 20 do bounded_call(tick) end
+assert(window_def and window_def.rows[2].button == base_id, "batched picker did not finish")
+bounded_call(function(w) window_click(w, {kind = "click", key = base_id}) end)
+assert(current.world_data == "altar:" .. base_id .. "\n", "selection failed in a large world")
+replies, logs = {}, {}
+bounded_call(altar_command, {})
+for _ = 1, 20 do bounded_call(tick) end
+local diagnostic_result = table.concat(replies, "\n") .. table.concat(logs, "\n")
+assert(diagnostic_result:find("Altar diagnostics complete: 1 base entities", 1, true), diagnostic_result)
+assert(next(reads) == nil, "altar operations must not read inventory")
+read_limit = nil
+io.stderr:write("Lua recovery checks passed: lost host/altar, throwing selection save and logger, stale pickers, bounded picker/selection/diagnostics\n")

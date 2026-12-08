@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "main.lua").read_text()
 manifest = json.loads((ROOT / "mod.json").read_text())
 assert manifest["id"] == "planner_inventory"
-assert manifest["version"] == "0.5.2"
-assert 'VERSION = "0.5.2"' in (ROOT / "companion.py").read_text()
+assert manifest["version"] == "0.5.3"
+assert 'VERSION = "0.5.3"' in (ROOT / "companion.py").read_text()
 assert (ROOT / "start-companion.cmd").is_file()
 assert manifest["emf"] >= 29 and manifest["depends"]["lua"] == ">=1.21"
 assert (ROOT / manifest["main"]).is_file()

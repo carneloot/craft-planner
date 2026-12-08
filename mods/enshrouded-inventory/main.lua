@@ -19,6 +19,61 @@ emf.on_world_data(function(_, text)
   selection_generation = selection_generation + 1
 end)
 
+-- All long-running operations share the same callback budget and lifetime checks.
+local function batch_reader(world)
+  local steps, deadline = 0, os.clock() + 0.005
+  return function()
+    if steps >= 1024 or os.clock() >= deadline then
+      world = nil
+      world = coroutine.yield()
+      steps, deadline = 0, os.clock() + 0.005
+    end
+    steps = steps + 1
+    return world
+  end
+end
+
+local function start_task(work)
+  return {thread = coroutine.create(work), token = emf.session_token(),
+    world_session = emf.session(), source = selection_generation,
+    host = emf.local_player(), radius = emf.setting("radius")}
+end
+
+local function resume_task(task, world)
+  if task.started then
+    if task.token ~= emf.session_token() or task.world_session ~= emf.session()
+      or task.source ~= selection_generation or task.host ~= emf.local_player()
+      or task.radius ~= emf.setting("radius") then
+      error("Inventory world or source changed; operation cancelled")
+    end
+    if not world:get("PlayerState", task.host) then error("Host is unavailable; operation cancelled") end
+  end
+  task.started = true
+  local ok, result = coroutine.resume(task.thread, world)
+  if not ok then error(result) end
+  return result
+end
+
+local function guarded(work, label, report)
+  return function(...)
+    local ok, why = pcall(work, ...)
+    if not ok then pcall(report, label .. " failed: " .. tostring(why)) end
+  end
+end
+
+local foreground, live_scan
+local function start_foreground(world, work, finish, label, report)
+  if foreground then error("An inventory operation is already running") end
+  local task = start_task(work)
+  local result = resume_task(task, world)
+  if result then
+    if finish then finish(result, report) end
+  else
+    foreground, live_scan = {task = task, finish = finish, label = label}, nil
+    pcall(report, label .. " started; completion or failure will appear in the EMF log/console")
+  end
+end
+
 local function altar_of(world, id)
   local base = world:get("BaseIdComponent", id)
   if not base or base.wasAbandoned then return end
@@ -29,16 +84,19 @@ local function altar_of(world, id)
 end
 
 local function choose_altar(world)
+  local checkpoint = batch_reader(world)
   if not world:is_server() or not world_data_ready then error("Load a world you host first") end
   local x, y, z = world:position(emf.local_player())
   if not x then error("Host position unavailable") end
   local nearby, choices = {}, {}
   for _, id in ipairs(world:entities()) do
+    world = nil
+    world = checkpoint()
     local altar = altar_of(world, id)
     if altar then
       local distance = math.sqrt((altar.x - x)^2 + (altar.y - y)^2 + (altar.z - z)^2)
       if distance <= 100 then
-        altar.distance = distance
+        altar.distance, altar.entity = distance, id
         nearby[#nearby + 1] = altar
       end
     end
@@ -50,23 +108,23 @@ local function choose_altar(world)
   local rows = {{text = "Choose a base within 100 m. Storage follows that altar, not you."}}
   if #nearby == 0 then rows[#rows + 1] = {text = "No active altars nearby. Stand near your main altar and try again."} end
   for _, altar in ipairs(nearby) do
-    choices[altar.id] = true
+    choices[altar.id] = altar.entity
     rows[#rows + 1] = {button = altar.id,
       text = string.format("Track %s · %.1f m%s", altar.name, altar.distance,
         altar.id == selected_base and " · Selected" or "")}
   end
   rows[#rows + 1] = {button = "nearby", text = "Use player radius instead", selected = not selected_base}
-  if not emf.window("altar", {title = "Craft Planner base", world = "server", rows = rows}, function(w, ev)
+  local token, world_session, source = emf.session_token(), emf.session(), selection_generation
+  if not emf.window("altar", {title = "Craft Planner base", world = "server", rows = rows}, guarded(function(w, ev)
     if ev.kind ~= "click" then return end
+    if token ~= emf.session_token() or world_session ~= emf.session() or source ~= selection_generation then
+      error("Inventory world or source changed; reopen the altar picker")
+    end
     local id = ev.key ~= "nearby" and ev.key or nil
     if id and not choices[id] then return end
     if id then
-      local found = false
-      for _, entity in ipairs(w:entities()) do
-        local altar = altar_of(w, entity)
-        if altar and altar.id == id then found = true; break end
-      end
-      if not found then return emf.log("Selected altar is unavailable; open the picker again") end
+      local altar = altar_of(w, choices[id])
+      if not altar or altar.id ~= id then return emf.log("Selected altar is unavailable; open the picker again") end
     end
     if not emf.save_world_data(id and "altar:" .. id .. "\n" or "") then
       return emf.log("Could not save altar selection; previous selection retained")
@@ -75,49 +133,56 @@ local function choose_altar(world)
     selection_generation = selection_generation + 1
     emf.window_close("altar")
     emf.log("Inventory source changed. Reconnect live sync to review " .. (id and "the selected base." or "nearby storage."))
-  end) then error("Close the other EMF window or wheel and try again") end
+  end, "Altar selection", emf.log)) then error("Close the other EMF window or wheel and try again") end
+  return true
 end
 
-emf.on_key("altar_key", function(world)
-  local ok, why = pcall(choose_altar, world)
-  if not ok then emf.log("Altar selection failed: " .. tostring(why)) end
-end)
+emf.on_key("altar_key", guarded(function(world)
+  start_foreground(world, choose_altar, nil, "Altar selection", emf.log)
+end, "Altar selection", emf.log))
 
 -- Read raw live fields even when the picker rejects an unavailable build size.
-emf.command("altars", ": inspect live altar bounds without changing inventory or selection", function(world, args)
-  local ok, why = pcall(function()
-    local sender = emf.sender()
-    if not sender or sender.chat then error("Use the hosting game's local EMF console, not chat") end
-    if #args ~= 0 then error("This command takes no arguments") end
-    if not world:is_server() then error("Diagnostics require a world you host") end
-    local function vector(v)
-      return "(" .. tostring(v.x) .. ", " .. tostring(v.y) .. ", " .. tostring(v.z) .. ")"
+local function inspect_altars(world)
+  local checkpoint = batch_reader(world)
+  local function vector(v)
+    return "(" .. tostring(v.x) .. ", " .. tostring(v.y) .. ", " .. tostring(v.z) .. ")"
+  end
+  local count, lines = 0, {}
+  for _, id in ipairs(world:entities()) do
+    world = nil
+    world = checkpoint()
+    local base = world:get("BaseIdComponent", id)
+    if base then
+      count = count + 1
+      local x, y, z = world:position(id)
+      local shape = world:get("TriggerShape", id)
+      local level = world:get("NetworkLevel", id)
+      lines[#lines + 1] = "Altar entity=" .. tostring(id) .. " baseId=" .. tostring(base.baseId)
+        .. " abandoned=" .. tostring(base.wasAbandoned)
+        .. " position=" .. vector({x = x, y = y, z = z})
+        .. " buildZoneSize=" .. vector(base.buildZoneSize)
+        .. " level=" .. (level and tostring(level.level) or "missing")
+      lines[#lines + 1] = "Altar entity=" .. tostring(id) .. (shape and
+        " TriggerShape=" .. tostring(shape.shape)
+        .. " range=" .. vector({x = shape.rangeX, y = shape.rangeY, z = shape.rangeZ})
+        .. " localOffset=" .. vector(shape.offset.localOffset)
+        .. " worldOffset=" .. vector(shape.offset.worldOffset)
+        or " TriggerShape=missing")
     end
-    local count = 0
-    for _, id in ipairs(world:entities()) do
-      local base = world:get("BaseIdComponent", id)
-      if base then
-        count = count + 1
-        local x, y, z = world:position(id)
-        local shape = world:get("TriggerShape", id)
-        local level = world:get("NetworkLevel", id)
-        emf.reply("Altar entity=" .. tostring(id) .. " baseId=" .. tostring(base.baseId)
-          .. " abandoned=" .. tostring(base.wasAbandoned)
-          .. " position=" .. vector({x = x, y = y, z = z})
-          .. " buildZoneSize=" .. vector(base.buildZoneSize)
-          .. " level=" .. (level and tostring(level.level) or "missing"))
-        emf.reply("Altar entity=" .. tostring(id) .. (shape and
-          " TriggerShape=" .. tostring(shape.shape)
-          .. " range=" .. vector({x = shape.rangeX, y = shape.rangeY, z = shape.rangeZ})
-          .. " localOffset=" .. vector(shape.offset.localOffset)
-          .. " worldOffset=" .. vector(shape.offset.worldOffset)
-          or " TriggerShape=missing"))
-      end
-    end
-    emf.reply("Altar diagnostics complete: " .. tostring(count) .. " base entities; no inventory or selection changes")
-  end)
-  if not ok then emf.reply("Altar diagnostics failed: " .. tostring(why)) end
-end)
+  end
+  lines[#lines + 1] = "Altar diagnostics complete: " .. tostring(count) .. " base entities; no inventory or selection changes"
+  return lines
+end
+
+emf.command("altars", ": inspect live altar bounds without changing inventory or selection", guarded(function(world, args)
+  local sender = emf.sender()
+  if not sender or sender.chat then error("Use the hosting game's local EMF console, not chat") end
+  if #args ~= 0 then error("This command takes no arguments") end
+  if not world:is_server() then error("Diagnostics require a world you host") end
+  start_foreground(world, inspect_altars, function(lines, report)
+    for _, line in ipairs(lines) do pcall(report, line) end
+  end, "Altar diagnostics", emf.reply)
+end, "Altar diagnostics", emf.reply))
 
 local function item_name(id)
   local name = emf.item_name(id, "game")
@@ -221,15 +286,7 @@ end
 local function snapshot_of(world)
   -- Resume with a fresh callback world. Never suspend with an ECS proxy alive:
   -- checkpoints belong before an iteration's reads, not inside inventory traversal.
-  local steps, deadline = 0, os.clock() + 0.005
-  local function checkpoint()
-    if steps >= 1024 or os.clock() >= deadline then
-      world = nil
-      world = coroutine.yield()
-      steps, deadline = 0, os.clock() + 0.005
-    end
-    steps = steps + 1
-  end
+  local checkpoint = batch_reader(world)
   -- Use the scan's start time, so a slow scan cannot advertise old counts as fresh.
   local exported_at = os.date("!%Y-%m-%dT%H:%M:%SZ")
   if not world:is_server() then error("Export requires a world you host") end
@@ -248,7 +305,8 @@ local function snapshot_of(world)
   local entities, base, base_entity = world:entities(), nil, nil
   if selected_base then
     for _, id in ipairs(entities) do
-      checkpoint()
+      world = nil
+      world = checkpoint()
       local altar = altar_of(world, id)
       if altar and altar.id == selected_base then base, base_entity = altar, id; break end
     end
@@ -275,11 +333,12 @@ local function snapshot_of(world)
     containers[1] = {id = "backpack:" .. tostring(host), name = "Host backpack and action bar",
       kind = "backpack", craftingAccessible = true, items = items_of(world, host, setup, true)}
   end
-  local diagnostics = {exporterVersion = "0.5.2", scanned = 0, no_position = 0,
+  local diagnostics = {exporterVersion = "0.5.3", scanned = 0, no_position = 0,
     outside_radius = 0, nearby = 0, accepted = 0, rejected = {}, candidates = {}, serverProgress = {}}
   local seen = {[host] = true}
   for _, id in ipairs(entities) do
-    checkpoint()
+    world = nil
+    world = checkpoint()
     -- World progression is not storage: it can be on the host, outside the storage
     -- radius, or on an entity without a position. Export raw readings so the
     -- planner can sync world flame strength independently of selected containers.
@@ -329,29 +388,15 @@ local function snapshot_of(world)
       end
     end
   end
+  if base then
+    local current = altar_of(world, base_entity)
+    if not current or current.id ~= base.id then error("Selected altar is unavailable; export cancelled") end
+  end
   table.sort(containers, function(a, b) return a.id < b.id end)
   local language = emf.language()
   return {version = 1, game = "enshrouded", exportedAt = exported_at,
     language = language and language ~= "" and language or "unknown", radius = radius,
     containers = containers, diagnostics = diagnostics, base = base}
-end
-
-local function start_scan()
-  return {thread = coroutine.create(snapshot_of), token = emf.session_token(),
-    world_session = emf.session(), source = selection_generation,
-    host = emf.local_player(), radius = emf.setting("radius")}
-end
-
-local function resume_scan(scan, world)
-  if scan.started and (scan.token ~= emf.session_token() or scan.world_session ~= emf.session()
-    or scan.source ~= selection_generation or scan.host ~= emf.local_player()
-    or scan.radius ~= emf.setting("radius")) then
-    error("Inventory world or source changed; export cancelled")
-  end
-  scan.started = true
-  local ok, snapshot = coroutine.resume(scan.thread, world)
-  if not ok then error(snapshot) end
-  return snapshot
 end
 
 local function write_file(path, text)
@@ -384,22 +429,13 @@ local function export(snapshot, report)
     snapshot.language == "unknown" and " Game language unavailable; item names may be internal debug names requiring manual matches." or ""))
 end
 
-local manual_scan, live_scan
-emf.command("export", ": write a timestamped host inventory snapshot to the mod's export folder", function(world, args)
-  local ok, why = pcall(function()
-    -- Default EMF commands allow chat admins. Reject ALL chat senders, even admins.
-    local sender = emf.sender()
-    if not sender or sender.chat then error("Use the hosting game's local EMF console, not chat") end
-    if #args ~= 0 then error("This command takes no arguments; set radius in the mod settings") end
-    if manual_scan then error("An inventory export is already running") end
-    local scan = start_scan()
-    local snapshot = resume_scan(scan, world)
-    if snapshot then return export(snapshot, emf.reply) end
-    manual_scan, live_scan = scan, nil
-    emf.reply("Inventory export started; completion or failure will appear in the EMF log/console")
-  end)
-  if not ok then emf.reply("Inventory export failed: " .. tostring(why)) end
-end)
+emf.command("export", ": write a timestamped host inventory snapshot to the mod's export folder", guarded(function(world, args)
+  -- Default EMF commands allow chat admins. Reject ALL chat senders, even admins.
+  local sender = emf.sender()
+  if not sender or sender.chat then error("Use the hosting game's local EMF console, not chat") end
+  if #args ~= 0 then error("This command takes no arguments; set radius in the mod settings") end
+  start_foreground(world, snapshot_of, export, "Inventory export", emf.reply)
+end, "Inventory export", emf.reply))
 
 -- Reserve one durable generation per Lua load, not a time/random/entity-ID based reload identity.
 -- A corrupt generation file fails closed rather than accidentally reusing an old live session.
@@ -463,9 +499,9 @@ local function live_tick(world, manual_work)
   end
   if not live_scan then
     next_at = now + interval -- throttle failures too; never catch up by scanning repeatedly
-    live_scan = start_scan()
+    live_scan = start_task(snapshot_of)
   end
-  local snapshot = resume_scan(live_scan, world)
+  local snapshot = resume_task(live_scan, world)
   if not snapshot then return end
   live_scan, next_at = nil, now + interval
   local identity = token .. ":" .. tostring(world_session) .. ":" .. string.format("%.0f", reload_generation())
@@ -482,18 +518,19 @@ local function live_tick(world, manual_work)
 end
 
 emf.on_tick(function(world)
-  local manual_work = manual_scan and world and world:is_server()
+  local manual_work = foreground and world and world:is_server()
   if manual_work then
+    local job = foreground
     local ok, why = pcall(function()
-      local snapshot = resume_scan(manual_scan, world)
-      if snapshot then
-        manual_scan = nil
-        export(snapshot, emf.log)
+      local result = resume_task(job.task, world)
+      if result then
+        foreground = nil
+        if job.finish then job.finish(result, emf.log) end
       end
     end)
     if not ok then
-      manual_scan = nil
-      pcall(emf.log, "Inventory export failed: " .. tostring(why))
+      foreground = nil
+      pcall(emf.log, job.label .. " failed: " .. tostring(why))
     end
   end
   local ok, why = pcall(live_tick, world, manual_work)
