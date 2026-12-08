@@ -10,6 +10,7 @@ import { Plus, X } from 'lucide'
 import { Button as FluidButton } from '../fluid/components/button'
 import { Icon } from '../fluid/components/icons'
 import { Input } from '../fluid/components/input'
+import { LiveStock } from './Inventory.ts'
 import { Planner } from './Planner.ts'
 import { indexFor, planFor } from './plans.ts'
 import { Button } from './ui.ts'
@@ -54,7 +55,12 @@ const RevealActivePlan = Mount.make(
 /** One planner stays mounted so switching plans does not disconnect live stock. */
 export const PlanWorkspace = Html.component({
 	name: 'PlanWorkspace',
-	props: Schema.Struct({ gameId: Schema.String, gameName: Schema.String }),
+	props: Schema.Struct({
+		gameId: Schema.String,
+		gameName: Schema.String,
+		live: LiveStock,
+		roomId: Schema.NullOr(Schema.String),
+	}),
 	model: Schema.Struct({
 		editing: Schema.Boolean,
 		name: Schema.String,
@@ -433,7 +439,12 @@ export const PlanWorkspace = Html.component({
 									.children(
 										Planner(h, {
 											key: h.props.gameId,
-											props: { gameId: h.props.gameId, planId: plans.activeId },
+											props: {
+												gameId: h.props.gameId,
+												planId: plans.activeId,
+												live: h.props.live,
+												roomId: h.props.roomId,
+											},
 										})
 									)
 							),

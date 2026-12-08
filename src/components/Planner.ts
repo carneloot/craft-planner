@@ -1,5 +1,5 @@
 import { applyChange } from '#domain/craft'
-import { InventorySync } from '#domain/inventory'
+import { emptyInventorySync, type InventorySync } from '#domain/inventory'
 import type { PlanNode, RecipeIndex } from '#domain/plan'
 import { type GameData, type Recipe, itemName } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
@@ -30,7 +30,7 @@ import {
 	CraftingActivity,
 	craftingActivities,
 } from './CraftingActivity.ts'
-import { Inventory } from './Inventory.ts'
+import { LiveStock, pauseReasonFor, SyncBadge } from './Inventory.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { Focus, PlanGraph } from './PlanGraph.ts'
 import { indexFor, kindsFor, planFor } from './plans.ts'
@@ -117,11 +117,7 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	ClickedRecord: { item: Schema.String },
 	ClickedMore: { item: Schema.String },
 	ClosedStep: {},
-	OpenedInventory: {},
-	ClosedInventory: {},
 	ReplacedInventory: {},
-	SyncChanged: { active: Schema.Boolean },
-	InventorySyncChanged: { state: InventorySync },
 	RecordedCraft: {
 		item: Schema.String,
 		qty: Schema.Number,
@@ -161,11 +157,7 @@ type SavedPlanMessage = Exclude<
 			| 'ClickedRecord'
 			| 'ClickedMore'
 			| 'ClosedStep'
-			| 'OpenedInventory'
-			| 'ClosedInventory'
 			| 'ReplacedInventory'
-			| 'SyncChanged'
-			| 'InventorySyncChanged'
 			| 'RecordedCraft'
 			| 'ChangedPlanTab'
 			| 'ClickedUndo'
@@ -275,20 +267,70 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 }
 type PlannerMessage = typeof PlannerMessage.Type
 
+/** The sidebar's way to the inventory page, with live sync's state beside it. */
+function InventoryLink<M>(
+	h: Html.H<M>,
+	options: {
+		readonly gameId: string
+		readonly roomId: string | null
+		readonly count: number
+		/** Present while this browser or the room host syncs live. */
+		readonly sync: InventorySync | null
+		readonly paused: boolean
+		readonly disconnected: boolean
+	}
+) {
+	const { sync, paused } = options
+	const href = AppRoute.Inventory.href({
+		params: { gameId: options.gameId },
+		search: options.roomId ? { room: options.roomId } : {},
+	})
+	const running =
+		sync?.stations.filter((station) => station.state === 'running').length ?? 0
+	return h.div.class('flex flex-wrap items-center gap-x-3 gap-y-1').children(
+		h.a
+			.attr('href', href)
+			.class(
+				'inline-flex min-h-8 items-center rounded-md px-2 text-xs text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ember'
+			)
+			.children(`Inventory (${formatQty(options.count)})`),
+		sync &&
+			(paused
+				? h.a
+						.attrs({ href, 'aria-label': 'View sync issue' })
+						.class(
+							'min-h-11 content-center rounded-md hover:bg-hover focus-visible:outline-2 focus-visible:outline-ember'
+						)
+						.children(SyncBadge(h, sync, paused))
+				: SyncBadge(h, sync, paused)),
+		sync &&
+			paused &&
+			h.p
+				.attr('role', 'status')
+				.class('basis-full text-right text-xs text-ember')
+				.children(pauseReasonFor(sync, options.disconnected)),
+		sync &&
+			sync.updatedAt &&
+			!paused &&
+			h.p
+				.class('max-w-48 text-xs text-muted-foreground')
+				.children(`${running} workstation${running === 1 ? '' : 's'} crafting`)
+	)
+}
+
 const recipeLabel = (recipe: Recipe) =>
 	`${recipe.stations.join(' + ') || 'By hand'} (makes ${formatQty(recipe.output.qty)})`
 
 /** Targets, the gather list and the plan, for one game. */
 export const Planner = Html.component({
 	name: 'Planner',
-	restore: (model) => ({
-		...model,
-		liveInventory: false,
-		inventorySync: null,
-	}),
 	props: Schema.Struct({
 		gameId: Schema.String,
 		planId: Schema.optionalKey(Schema.String),
+		/** Live sync, owned by the game page so it outlives this view. */
+		live: Schema.optionalKey(LiveStock),
+		/** The room invite in the URL, kept by links to other pages. */
+		roomId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 	}),
 	model: Schema.Struct({
 		tab: Tab,
@@ -300,9 +342,6 @@ export const Planner = Html.component({
 		/** The sidebar item to show in Graph or Steps. */
 		focus: Schema.NullOr(Focus),
 		open: Schema.NullOr(OpenStep),
-		inventoryOpen: Schema.Boolean,
-		liveInventory: Schema.Boolean,
-		inventorySync: Schema.NullOr(InventorySync),
 		/** Recorded crafts, oldest first. Undo reverses the newest. */
 		recorded: Schema.Array(RecordedCraft),
 		/** Shows finished items in the graph and finished steps in Steps. */
@@ -331,9 +370,6 @@ export const Planner = Html.component({
 		copy: 'idle' as const,
 		focus: null,
 		open: null,
-		inventoryOpen: false,
-		liveInventory: false,
-		inventorySync: null,
 		recorded: [],
 		showFinished: false,
 		hideDone: false,
@@ -341,7 +377,10 @@ export const Planner = Html.component({
 	onPropsChange: (props, previous) =>
 		props.planId !== previous.planId
 			? PlannerMessage.ChangedPlanTab()
-			: undefined,
+			: props.live?.active !== previous.live?.active ||
+				  props.live?.replaced !== previous.live?.replaced
+				? PlannerMessage.ReplacedInventory()
+				: undefined,
 	update: ($, message) => {
 		switch (message._tag) {
 			case 'ChangedPlanTab':
@@ -421,24 +460,11 @@ export const Planner = Html.component({
 				return $.evolve({ showFinished: message.show })
 			case 'ClosedStep':
 				return $.evolve({ open: null })
-			case 'OpenedInventory':
-				return $.evolve({ inventoryOpen: true })
-			case 'ClosedInventory':
-				return $.evolve({ inventoryOpen: false })
 			case 'ReplacedInventory':
 				return $.evolve({ recorded: [], open: null })
-			case 'SyncChanged':
-				return $.evolve({
-					liveInventory: message.active,
-					inventorySync: null,
-					recorded: [],
-					open: null,
-				})
-			case 'InventorySyncChanged':
-				return $.evolve({ inventorySync: message.state })
 			case 'RecordedCraft': {
 				if (
-					$.model.liveInventory ||
+					($.props.live?.active ?? false) ||
 					$.reads.room.liveSync ||
 					($.reads.room.id !== null &&
 						($.reads.room.status !== 'connected' || $.reads.room.pending))
@@ -458,7 +484,7 @@ export const Planner = Html.component({
 				)
 			}
 			case 'ClickedUndo': {
-				if ($.reads.room.id || $.model.liveInventory) return $.model
+				if ($.reads.room.id || ($.props.live?.active ?? false)) return $.model
 				const last = $.model.recorded.at(-1)
 				if (!last) return $.model
 				return $.evolve({ recorded: $.model.recorded.slice(0, -1) }).run(
@@ -482,7 +508,7 @@ export const Planner = Html.component({
 			default:
 				if (
 					message._tag === 'UpdatedOwned' &&
-					($.model.liveInventory || $.reads.room.liveSync)
+					(($.props.live?.active ?? false) || $.reads.room.liveSync)
 				)
 					return $.model
 				return $.run(
@@ -503,8 +529,9 @@ export const Planner = Html.component({
 					.children(`Could not load the ${h.props.gameId} recipes.`),
 			onSuccess: ({ value: game }) => {
 				const saved = h.reads.saved
+				const live = h.props.live
 				const inventoryReadOnly =
-					model.liveInventory ||
+					live?.active === true ||
 					h.reads.room.liveSync ||
 					(h.reads.room.id !== null && h.reads.room.status !== 'connected')
 				const nameOf = (item: string) => itemName(game, item)
@@ -512,7 +539,7 @@ export const Planner = Html.component({
 				const plan = planFor(index, saved)
 				const room = h.reads.room
 				const shared = room.id !== null && !room.hosting
-				const sync = shared ? room.inventorySync : model.inventorySync
+				const sync = shared ? room.inventorySync : (live?.sync ?? null)
 				const paused =
 					sync?.paused === true || (shared && room.status !== 'connected')
 				const collections = collectionNotices(
@@ -721,21 +748,21 @@ export const Planner = Html.component({
 													),
 												'Hide done'
 											),
-									Inventory(h, {
-										key: 'inventory',
-										props: {
-											gameId: h.props.gameId,
-											open: model.inventoryOpen,
-										},
-										onEmit: {
-											Opened: () => PlannerMessage.OpenedInventory(),
-											Closed: () => PlannerMessage.ClosedInventory(),
-											Replaced: () => PlannerMessage.ReplacedInventory(),
-											SyncChanged: ({ active }) =>
-												PlannerMessage.SyncChanged({ active }),
-											InventorySyncChanged: (state) =>
-												PlannerMessage.InventorySyncChanged(state),
-										},
+									InventoryLink(h, {
+										gameId: h.props.gameId,
+										roomId: h.props.roomId ?? null,
+										count: Object.values(saved.inventory).filter(
+											(qty) => qty > 0
+										).length,
+										sync:
+											live?.active || (room.liveSync && !room.hosting)
+												? (sync ?? emptyInventorySync)
+												: null,
+										paused:
+											paused ||
+											(room.id !== null && room.status !== 'connected'),
+										disconnected:
+											room.id !== null && room.status !== 'connected',
 									})
 								),
 								h.ul.class('flex flex-col').children(

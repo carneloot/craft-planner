@@ -5,7 +5,7 @@ import { Settings, Theme } from '#state/Settings'
 import { Duration, Effect, Layer } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { Router } from 'effect/ui'
-import { TestHost } from 'effect/ui/testing'
+import { type Locator, TestHost } from 'effect/ui/testing'
 
 import { ReadInventory } from '../src/components/InventoryImport.ts'
 import { readInventoryFile } from '../src/domain/inventory.ts'
@@ -122,3 +122,16 @@ export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/', data = game) =>
 		),
 		Layer.provideMerge(TestHost.layer())
 	)
+
+/** Follows a link the way the browser Router would; Play only dispatches handlers. */
+export const follow = (
+	play: {
+		readonly root: { readonly get: (locator: Locator.Locator) => unknown }
+	},
+	locator: Locator.Locator
+) =>
+	Effect.gen(function* () {
+		const { attrs } = play.root.get(locator) as TestHost.TestElement
+		yield* (yield* Router.Router).navigate(attrs.href!)
+		yield* TestHost.settle
+	})

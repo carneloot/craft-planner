@@ -16,6 +16,11 @@ export const AppRoute = Route.union({
 			room: Schema.optional(Schema.String),
 		},
 	}),
+	/** The game's whole stock, beside the planner. Keeps the room invite. */
+	Inventory: Route.make('/:gameId/inventory', {
+		params: { gameId: Schema.String },
+		search: { room: Schema.optional(Schema.String) },
+	}),
 	NotFound: Route.make('/*'),
 })
 export type AppRoute = typeof AppRoute.Type

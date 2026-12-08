@@ -6,14 +6,16 @@ import { afterEach, expect, it, layer, vi } from '@effect/vitest'
 import { Effect } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { TestClock } from 'effect/testing'
+import { Router } from 'effect/ui'
 import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { App } from '../../src/App.ts'
 import { Planner } from '../../src/components/Planner.ts'
 import { indexFor, planFor } from '../../src/components/plans.ts'
 import { TrackViewport } from '../../src/components/TrackViewport.ts'
 import { AppRoute } from '../../src/routes.ts'
-import { emptyPlan, game, helmetPlan, uiLayer } from '../fixtures.ts'
+import { emptyPlan, follow, game, helmetPlan, uiLayer } from '../fixtures.ts'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -238,7 +240,7 @@ layer(
 	)
 })
 
-layer(uiLayer(groupedPlan, '/', groupedGame), { buildPerTest: true })(
+layer(uiLayer(groupedPlan, '/enshrouded', groupedGame), { buildPerTest: true })(
 	'Ingredient groups',
 	(it) => {
 		it.effect(
@@ -285,7 +287,7 @@ layer(uiLayer(groupedPlan, '/', groupedGame), { buildPerTest: true })(
 			() =>
 				Effect.gen(function* () {
 					const registry = yield* AtomRegistry.AtomRegistry
-					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
 					// Each recipe's group requirement is its own junction, fed by
 					// native item nodes; the shared group node is not drawn.
 					yield* p
@@ -317,7 +319,7 @@ layer(uiLayer(groupedPlan, '/', groupedGame), { buildPerTest: true })(
 					yield* p.expect(group).toHaveAccessibleName(/Done/)
 					yield* p.expect(scales).toBeAbsent()
 					yield* p.click(HtmlLocator.role('button', { name: 'Close' }))
-					yield* p.click(HtmlLocator.role('button', { name: /^Inventory \(/ }))
+					yield* follow(p, HtmlLocator.role('link', { name: 'Inventory' }))
 					yield* p.click(HtmlLocator.role('button', { name: 'In this plan' }))
 					yield* p
 						.expect(
@@ -331,9 +333,7 @@ layer(uiLayer(groupedPlan, '/', groupedGame), { buildPerTest: true })(
 							})
 						)
 						.toBeAbsent()
-					yield* p.click(
-						HtmlLocator.role('button', { name: 'Close inventory' })
-					)
+					yield* follow(p, HtmlLocator.role('link', { name: 'Planner' }))
 					yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
 					yield* p.click(HtmlLocator.role('button', { name: 'Record Dust' }))
 					yield* p
@@ -601,773 +601,813 @@ layer(uiLayer(), { buildPerTest: true })('Planner targets', (it) => {
 	)
 })
 
-layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
-	it.effect(
-		'remembers nested collapsed branches across Graph and Steps switches',
-		() =>
+layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
+	'Planner plan',
+	(it) => {
+		it.effect(
+			'remembers nested collapsed branches across Graph and Steps switches',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					const saved = registry.get(SavedPlans.family(game.id))
+					const ore = HtmlLocator.role('button', { name: /^Ore, 6 needed/ })
+					const expandBars = HtmlLocator.role('button', {
+						name: 'Expand ingredients for Bars',
+					})
+					for (const item of ['Bars', 'Helmet'])
+						yield* p.click(
+							HtmlLocator.role('button', {
+								name: `Collapse ingredients for ${item}`,
+							})
+						)
+					yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+					yield* p.expect(Locator.tag('ol')).toHaveText(/Craft 2× Bars/)
+					yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+					yield* p.expect(ore).toBeAbsent()
+					yield* p.click(
+						HtmlLocator.role('button', {
+							name: 'Expand ingredients for Helmet',
+						})
+					)
+					yield* p.expect(expandBars).toExist()
+					yield* p.expect(ore).toBeAbsent()
+					yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+					yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+					yield* p.expect(expandBars).toExist()
+					yield* p.click(HtmlLocator.role('button', { name: 'Expand all' }))
+					yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+					yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+					yield* p.expect(ore).toExist()
+					yield* p.click(
+						HtmlLocator.role('button', {
+							name: 'Collapse ingredients for Bars',
+						})
+					)
+					yield* p.click(
+						HtmlLocator.role('button', { name: 'Show Ore in graph' })
+					)
+					yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
+					yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+					yield* p.expect(ore).toExist()
+					expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+				})
+		)
+
+		it.effect('edits shared stock and locks it on disconnect', () =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const solo = registry.get(localPlans(game.id))
+				registry.set(roomState(game.id), {
+					...emptyRoom,
+					id: 'a'.repeat(32),
+					status: 'connected',
+					inventory: { Wood: 23 },
+				})
+				registry.set(roomWriter(game.id), (changes) => {
+					const room = registry.get(roomState(game.id))
+					registry.set(roomState(game.id), {
+						...room,
+						inventory: { ...room.inventory, ...changes },
+					})
+				})
+				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+				yield* follow(p, HtmlLocator.role('link', { name: 'Inventory' }))
+				const wood = HtmlLocator.role('spinbutton', { name: 'Wood inventory' })
+				yield* p.type(wood, '47')
+				expect(registry.get(roomState(game.id)).inventory.Wood).toBe(47)
+				expect(registry.get(localPlans(game.id))).toEqual(solo)
+				registry.set(roomState(game.id), {
+					...registry.get(roomState(game.id)),
+					status: 'disconnected',
+				})
+				yield* p.expect(wood).toHaveAttribute('readonly', '')
+				yield* p.expect(wood).toHaveValue('47')
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Clear inventory' }))
+					.toBeDisabled()
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Import inventory' }))
+					.toBeDisabled()
+				yield* p
+					.expect(
+						HtmlLocator.role('combobox', { name: 'Add an inventory item' })
+					)
+					.toBeAbsent()
+			})
+		)
+
+		it.effect(
+			'saves arranged nodes across mounts and edits, then resets only their positions',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					const graph = HtmlLocator.role('img', { name: /^Crafting graph/ })
+					const bars = HtmlLocator.role('button', { name: /^Bars,/ })
+					const position = () =>
+						p.root
+							.get(bars)
+							.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
+							.map(Number)
+					const original = position()
+					yield* p.mounted(TrackViewport, {
+						_tag: 'Resized',
+						left: 0,
+						top: 0,
+						width: 1000,
+						height: 600,
+					})
+					yield* p.fire(bars, 'pointerdown', {
+						pointerId: 1,
+						x: 100,
+						y: 100,
+						button: 0,
+						pointerType: 'mouse',
+					})
+					yield* p.fire(graph, 'pointermove', { pointerId: 1, x: -350, y: 40 })
+					expect(registry.get(SavedPlans.family(game.id))).toEqual(helmetPlan)
+					yield* p.fire(graph, 'pointerup', { pointerId: 1 })
+					const moved = { x: original[0]! - 450, y: original[1]! - 60 }
+					expect(
+						registry.get(SavedPlans.family(game.id)).nodePositions
+					).toEqual({
+						Bars: moved,
+					})
+					expect(position()).toEqual([moved.x, moved.y])
+					yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
+					yield* p.click(HtmlLocator.role('button', { name: 'Fit to view' }))
+					expect(position()).toEqual([moved.x, moved.y])
+					const camera = p.root
+						.get(Locator.attr('transform', /^translate\(.+ scale\(/))
+						.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+						.map(Number)
+					expect(camera[0]! + moved.x * camera[2]!).toBeGreaterThanOrEqual(0)
+					expect(camera[1]! + moved.y * camera[2]!).toBeGreaterThanOrEqual(0)
+					const remounted = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					expect(remounted.root.get(bars).attrs!.style).toBe(
+						`translate:${moved.x}px ${moved.y}px`
+					)
+					yield* p.type(
+						HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }),
+						'3'
+					)
+					expect(position()).toEqual([moved.x, moved.y])
+					yield* p.keydown(bars, 'ArrowDown')
+					expect(position()).toEqual([moved.x, moved.y + 16])
+					const beforeReset = registry.get(SavedPlans.family(game.id))
+					yield* p.click(HtmlLocator.role('button', { name: 'Reset layout' }))
+					const { nodePositions: _, ...automatic } = beforeReset
+					expect(registry.get(SavedPlans.family(game.id))).toEqual(automatic)
+					expect(position()).toEqual(original)
+				})
+		)
+
+		it.effect(
+			'keeps completed materials in the sidebar and crafted intermediates in the graph',
+			() =>
+				Effect.gen(function* () {
+					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					const sidebar = Locator.tag('aside')
+					const ore = HtmlLocator.role('spinbutton', {
+						name: 'Ore owned',
+					}).pipe(Locator.inside(sidebar))
+					const oreRow = Locator.make('Ore inventory row', (root) =>
+						Locator.tag('li')
+							.pipe(Locator.inside(sidebar))
+							.all(root)
+							.filter(
+								(node) =>
+									HtmlLocator.role('spinbutton', { name: 'Ore owned' }).all(
+										node
+									).length > 0
+							)
+					)
+					for (const [owned, missing] of [
+						['2', '4'],
+						['6', '0'],
+						['9', '0'],
+						['1', '5'],
+					] as const) {
+						yield* p.type(ore, owned)
+						yield* p.expect(ore).toHaveValue(owned)
+						const doneMark = p.expect(
+							HtmlLocator.role('img', { name: 'Done' }).pipe(
+								Locator.inside(oreRow)
+							)
+						)
+						yield* Number(owned) >= 6
+							? doneMark.toExist()
+							: doneMark.toBeAbsent()
+						yield* p
+							.expect(oreRow)
+							.toHaveAttributes({ title: `${missing} left to gather` })
+					}
+					const hideDone = HtmlLocator.role('button', { name: 'Hide done' })
+					yield* p.type(ore, '6')
+					yield* p.click(hideDone)
+					yield* p.expect(hideDone).toHaveAttributes({ 'aria-pressed': 'true' })
+					yield* p.expect(ore).toBeAbsent()
+					yield* p.expect(Locator.text('1 done hidden')).toExist()
+					yield* p.click(hideDone)
+					yield* p.expect(ore).toHaveValue('6')
+					yield* p.type(ore, '1')
+					yield* p.keydown(
+						HtmlLocator.role('button', { name: /^Bars, 8 needed/ }),
+						'Enter'
+					)
+					yield* p.type(
+						HtmlLocator.role('spinbutton', { name: 'Bars owned' }),
+						'8'
+					)
+					const bars = HtmlLocator.role('spinbutton', {
+						name: 'Bars owned',
+					}).pipe(Locator.inside(HtmlLocator.role('dialog')))
+					yield* p
+						.expect(
+							HtmlLocator.role('spinbutton', { name: 'Bars owned' }).pipe(
+								Locator.inside(sidebar)
+							)
+						)
+						.toBeAbsent()
+					yield* p.expect(bars).toHaveValue('8')
+					yield* p.expect(ore).toHaveValue('1')
+					yield* p
+						.expect(Locator.text('No more needed').pipe(Locator.inside(oreRow)))
+						.toExist()
+					yield* p
+						.expect(oreRow)
+						.toHaveAttributes({ title: '0 left to gather' })
+					yield* p.type(bars, '')
+					yield* p.expect(bars).toHaveValue('')
+					yield* p.type(bars, '3')
+					yield* p.expect(bars).toHaveValue('3')
+					yield* p
+						.expect(oreRow)
+						.toHaveAttributes({ title: '2 left to gather' })
+				})
+		)
+
+		it.effect(
+			'edits and pages full inventory separately, then uses it when a target is added',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					const stock = {
+						Wood: 41,
+						...Object.fromEntries(
+							Array.from({ length: 55 }, (_, i) => [
+								`Stored item ${String(i).padStart(2, '0')}`,
+								i + 1,
+							])
+						),
+					}
+					registry.set(SavedPlans.family(game.id), {
+						...helmetPlan,
+						inventory: stock,
+					})
+					const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+					const sidebar = Locator.tag('aside')
+					const modal = HtmlLocator.role('heading', { name: 'Inventory' })
+					const wood = HtmlLocator.role('spinbutton', {
+						name: 'Wood owned',
+					}).pipe(Locator.inside(sidebar))
+					yield* p.expect(wood).toBeAbsent()
+					yield* follow(p, HtmlLocator.role('link', { name: 'Inventory' }))
+					yield* p.expect(modal).toExist()
+					yield* p
+						.expect(HtmlLocator.role('button', { name: /^All$/ }))
+						.toHaveAttribute('aria-pressed', 'true')
+					yield* p
+						.expect(
+							HtmlLocator.role('spinbutton', {
+								name: 'Stored item 54 inventory',
+							})
+						)
+						.toBeAbsent()
+					yield* p.click(HtmlLocator.role('button', { name: /^Next$/ }))
+					yield* p
+						.expect(
+							HtmlLocator.role('spinbutton', {
+								name: 'Stored item 54 inventory',
+							})
+						)
+						.toHaveValue('55')
+					yield* p.click(HtmlLocator.role('button', { name: /^In this plan$/ }))
+					yield* p
+						.expect(HtmlLocator.role('spinbutton', { name: 'Wood inventory' }))
+						.toBeAbsent()
+					yield* p
+						.expect(HtmlLocator.role('spinbutton', { name: 'Bars inventory' }))
+						.toExist()
+					yield* p.click(HtmlLocator.role('button', { name: /^All$/ }))
+					yield* p.type(
+						HtmlLocator.role('searchbox', { name: 'Search inventory' }),
+						'wood'
+					)
+					yield* p.type(
+						HtmlLocator.role('spinbutton', { name: 'Wood inventory' }),
+						'47'
+					)
+					expect(registry.get(SavedPlans.family(game.id)).inventory.Wood).toBe(
+						47
+					)
+					yield* follow(p, HtmlLocator.role('link', { name: 'Planner' }))
+					yield* p.expect(modal).toBeAbsent()
+					yield* p.expect(wood).toBeAbsent()
+					yield* p.type(
+						HtmlLocator.role('combobox', { name: 'Search an item to craft' }),
+						'barstool'
+					)
+					yield* p.click(HtmlLocator.role('option', { name: /^Barstool$/ }))
+					yield* p.click(HtmlLocator.role('button', { name: /^Add$/ }))
+					yield* p.expect(wood).toHaveValue('47')
+					yield* p.click(HtmlLocator.role('button', { name: 'Remove Helmet' }))
+					yield* p.click(
+						HtmlLocator.role('button', { name: 'Remove Barstool' })
+					)
+					expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+						...stock,
+						Wood: 47,
+					})
+					yield* p
+						.expect(HtmlLocator.role('link', { name: 'Inventory (56)' }))
+						.toExist()
+				})
+		)
+
+		it.effect(
+			'confirms clearing stock and flame progress, preserves the plan and altar progress, and discards stale craft undo',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					registry.set(SavedPlans.family(game.id), {
+						...helmetPlan,
+						recipeChoice: { Bars: 'bars' },
+						gather: ['Wood'],
+						inventory: {
+							Ore: 31,
+							Wood: 8,
+							Coal: 0,
+							'progress:flame:3': 1,
+							'progress:altar:2': 1,
+						},
+					})
+					const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+					yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+					yield* p.click(HtmlLocator.role('button', { name: 'Record Bars' }))
+					yield* p.click(HtmlLocator.role('button', { name: /^Record$/ }))
+					const before = registry.get(SavedPlans.family(game.id))
+					const open = HtmlLocator.role('link', { name: 'Inventory' })
+					const clear = HtmlLocator.role('button', { name: 'Clear inventory' })
+					const confirm = HtmlLocator.role('button', {
+						name: 'Clear all items',
+					})
+					yield* follow(p, open)
+					yield* p.click(clear)
+					expect(registry.get(SavedPlans.family(game.id))).toEqual(before)
+					yield* p.click(HtmlLocator.role('button', { name: 'Keep inventory' }))
+					expect(registry.get(SavedPlans.family(game.id))).toEqual(before)
+					yield* p.expect(confirm).toBeAbsent()
+					yield* p.click(clear)
+					yield* follow(p, HtmlLocator.role('link', { name: 'Planner' }))
+					yield* p
+						.expect(HtmlLocator.role('button', { name: 'Undo' }))
+						.toExist()
+					yield* follow(p, open)
+					yield* p.expect(confirm).toBeAbsent()
+					yield* p.click(HtmlLocator.role('button', { name: /^In this plan$/ }))
+					yield* p.type(
+						HtmlLocator.role('searchbox', { name: 'Search inventory' }),
+						'Bars'
+					)
+					yield* p.click(clear)
+					yield* p.click(confirm)
+					expect(registry.get(SavedPlans.family(game.id))).toEqual({
+						...before,
+						inventory: { 'progress:altar:2': 1 },
+					})
+					yield* p
+						.expect(HtmlLocator.role('heading', { name: /^Inventory$/ }))
+						.toBeFocused()
+					yield* p
+						.expect(HtmlLocator.role('searchbox', { name: 'Search inventory' }))
+						.toHaveValue('')
+					yield* p.expect(clear).toBeDisabled()
+					yield* p
+						.expect(
+							Locator.text(
+								'Inventory cleared. Your crafting targets are unchanged.'
+							)
+						)
+						.toExist()
+					yield* follow(p, HtmlLocator.role('link', { name: 'Planner' }))
+					yield* p
+						.expect(HtmlLocator.role('button', { name: 'Undo' }))
+						.toBeAbsent()
+					registry.set(SavedPlans.family(game.id), {
+						...before,
+						inventory: { 'progress:flame:2': 1, 'progress:flame:3': 1 },
+					})
+					yield* follow(p, open)
+					yield* p.expect(clear).toBeDisabled(false)
+					yield* p.click(clear)
+					yield* p.click(confirm)
+					expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({})
+					yield* p.expect(clear).toBeDisabled()
+				})
+		)
+
+		it.effect(
+			'keeps craft undo on import cancellation but clears it on replacement',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+					yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+					yield* p.click(HtmlLocator.role('button', { name: 'Record Bars' }))
+					yield* p.click(HtmlLocator.role('button', { name: /^Record$/ }))
+					const recorded = registry.get(SavedPlans.family(game.id))
+					const undo = HtmlLocator.role('button', { name: 'Undo' })
+					yield* p.expect(undo).toExist()
+					yield* follow(p, HtmlLocator.role('link', { name: 'Inventory' }))
+					const snapshot = new File(
+						[
+							JSON.stringify({
+								version: 1,
+								game: game.id,
+								exportedAt: '2026-12-07T12:00:00Z',
+								language: 'en_us',
+								radius: 50,
+								containers: [
+									{
+										id: 'player',
+										name: 'Backpack',
+										kind: 'backpack',
+										items: [{ id: 'Ore', name: 'Minerai', qty: 17 }],
+									},
+								],
+							}),
+						],
+						'inventory.json',
+						{ type: 'application/json' }
+					)
+					for (const replace of [false, true]) {
+						yield* p.click(
+							HtmlLocator.role('button', { name: 'Import inventory' })
+						)
+						yield* p.change(HtmlLocator.label('Inventory export file'), {
+							files: [snapshot],
+						})
+						yield* p.click(HtmlLocator.role('button', { name: 'Match items' }))
+						yield* p.click(
+							HtmlLocator.role('button', { name: 'Review replacement' })
+						)
+						expect(registry.get(SavedPlans.family(game.id))).toEqual(recorded)
+						yield* p.click(
+							HtmlLocator.role('button', {
+								name: replace ? /^Replace inventory$/ : 'Cancel import',
+							})
+						)
+						if (!replace) {
+							expect(registry.get(SavedPlans.family(game.id))).toEqual(recorded)
+							yield* follow(p, HtmlLocator.role('link', { name: 'Planner' }))
+							yield* p.expect(undo).toExist()
+							yield* follow(p, HtmlLocator.role('link', { name: 'Inventory' }))
+						}
+					}
+					yield* p
+						.expect(
+							Locator.text(
+								'Inventory replaced. Your crafting targets are unchanged.'
+							)
+						)
+						.toExist()
+					yield* follow(p, HtmlLocator.role('link', { name: 'Planner' }))
+					yield* p.expect(undo).toBeAbsent()
+					expect(registry.get(SavedPlans.family(game.id))).toEqual({
+						...recorded,
+						inventory: { Ore: 17 },
+					})
+				})
+		)
+
+		it.effect(
+			'clears completed targets without clearing stock or saved positions',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					const saved = {
+						...helmetPlan,
+						inventory: { Helmet: 2, Ore: 9, Wood: 13 },
+						recipeChoice: { Bars: 'bars' },
+						ingredientChoice: { Parts: 'Bones' },
+						gather: ['Wood'],
+						nodePositions: { Helmet: { x: 130, y: 75 } },
+					}
+					registry.set(SavedPlans.family(game.id), saved)
+					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					yield* p.expect(Locator.text('Plan complete')).toExist()
+					yield* p.click(HtmlLocator.role('button', { name: 'Clear targets' }))
+					expect(registry.get(SavedPlans.family(game.id))).toEqual({
+						...saved,
+						targets: [],
+						recipeChoice: {},
+						ingredientChoice: {},
+						gather: [],
+					})
+					yield* p
+						.expect(HtmlLocator.role('button', { name: 'Clear targets' }))
+						.toBeAbsent()
+					yield* p
+						.expect(HtmlLocator.role('link', { name: 'Inventory (3)' }))
+						.toExist()
+				})
+		)
+
+		it.effect(
+			'records crafts from steps and the graph and undoes them newest first',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					const inventory = () =>
+						registry.get(SavedPlans.family(game.id)).inventory
+					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					const ore = HtmlLocator.role('spinbutton', {
+						name: 'Ore owned',
+					}).pipe(Locator.inside(Locator.tag('aside')))
+					const record = HtmlLocator.role('button', { name: 'Record' })
+					const undo = HtmlLocator.role('button', { name: 'Undo' })
+					yield* p.type(ore, '9')
+
+					// 7 Bars from a recipe that makes 5 is two crafts, so 6 Ore.
+					yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+					yield* p.click(HtmlLocator.role('button', { name: 'Record Bars' }))
+					yield* p.click(HtmlLocator.role('button', { name: 'Items' }))
+					yield* p.type(
+						HtmlLocator.role('spinbutton', { name: 'Bars items to record' }),
+						'7'
+					)
+					yield* p
+						.expect(Locator.text('Adds '))
+						.toHaveText('Adds 7 Bars · Uses 6 Ore')
+					yield* p.click(record)
+					expect(inventory()).toEqual({ Ore: 3, Bars: 7 })
+					yield* p.expect(Locator.tag('ol')).toHaveText(/7 \/ 8/)
+
+					// Two Helmets need 8 Bars; only the 7 owned are taken.
+					yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+					yield* p.keydown(
+						HtmlLocator.role('button', { name: /^Helmet, 2 needed/ }),
+						'Enter'
+					)
+					yield* p.click(
+						record.pipe(Locator.inside(HtmlLocator.role('dialog')))
+					)
+					expect(inventory()).toEqual({ Ore: 3, Bars: 0, Helmet: 2 })
+					// The Bars and Ore the Helmets used up fold away until asked for.
+					const usedBars = HtmlLocator.role('button', { name: /^Bars, / })
+					yield* p.expect(usedBars).toBeAbsent()
+					yield* p
+						.expect(HtmlLocator.role('button', { name: /^Ore, / }))
+						.toBeAbsent()
+					yield* p
+						.expect(
+							Locator.text('Plan complete').pipe(
+								Locator.inside(HtmlLocator.role('status'))
+							)
+						)
+						.toExist()
+					yield* p.click(
+						HtmlLocator.role('button', { name: 'Show finished (2)' })
+					)
+					yield* p
+						.expect(usedBars)
+						.toHaveAccessibleName('Bars, 0 needed. Done. No more needed')
+					yield* p.click(HtmlLocator.role('tab', { name: 'Steps (0)' }))
+					yield* p
+						.expect(HtmlLocator.role('button', { name: 'Done (2)' }))
+						.toHaveAttribute('aria-expanded', 'true')
+					yield* p.expect(Locator.tag('ol')).toHaveText(/Bars: no more needed/)
+					yield* p
+						.expect(Locator.text('Recorded '))
+						.toHaveText('Recorded 2 Helmet, used 7 Bars')
+
+					yield* p.click(undo)
+					expect(inventory()).toEqual({ Ore: 3, Bars: 7, Helmet: 0 })
+					// A Have edit is not undone; the craft before it still gives
+					// back exactly what it took.
+					yield* p.type(ore, '5')
+					yield* p.click(undo)
+					expect(inventory()).toEqual({ Ore: 11, Bars: 0, Helmet: 0 })
+					yield* p.expect(undo).toBeAbsent()
+				})
+		)
+
+		it.effect('shows a sidebar item in the graph or in steps', () =>
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
 				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
 				const saved = registry.get(SavedPlans.family(game.id))
-				const ore = HtmlLocator.role('button', { name: /^Ore, 6 needed/ })
-				const expandBars = HtmlLocator.role('button', {
-					name: 'Expand ingredients for Bars',
-				})
-				for (const item of ['Bars', 'Helmet'])
-					yield* p.click(
-						HtmlLocator.role('button', {
-							name: `Collapse ingredients for ${item}`,
-						})
-					)
-				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
-				yield* p.expect(Locator.tag('ol')).toHaveText(/Craft 2× Bars/)
-				yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
-				yield* p.expect(ore).toBeAbsent()
+				const focused = Locator.attr('aria-current', 'true')
 				yield* p.click(
-					HtmlLocator.role('button', { name: 'Expand ingredients for Helmet' })
-				)
-				yield* p.expect(expandBars).toExist()
-				yield* p.expect(ore).toBeAbsent()
-				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
-				yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
-				yield* p.expect(expandBars).toExist()
-				yield* p.click(HtmlLocator.role('button', { name: 'Expand all' }))
-				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
-				yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
-				yield* p.expect(ore).toExist()
-				yield* p.click(
-					HtmlLocator.role('button', { name: 'Collapse ingredients for Bars' })
-				)
-				yield* p.click(
-					HtmlLocator.role('button', { name: 'Show Ore in graph' })
-				)
-				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (2)' }))
-				yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
-				yield* p.expect(ore).toExist()
-				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
-			})
-	)
-
-	it.effect('edits shared modal stock and locks it on disconnect', () =>
-		Effect.gen(function* () {
-			const registry = yield* AtomRegistry.AtomRegistry
-			const solo = registry.get(localPlans(game.id))
-			registry.set(roomState(game.id), {
-				...emptyRoom,
-				id: 'a'.repeat(32),
-				status: 'connected',
-				inventory: { Wood: 23 },
-			})
-			registry.set(roomWriter(game.id), (changes) => {
-				const room = registry.get(roomState(game.id))
-				registry.set(roomState(game.id), {
-					...room,
-					inventory: { ...room.inventory, ...changes },
-				})
-			})
-			const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-			yield* p.click(HtmlLocator.role('button', { name: /^Inventory \(/ }))
-			const wood = HtmlLocator.role('spinbutton', { name: 'Wood inventory' })
-			yield* p.type(wood, '47')
-			expect(registry.get(roomState(game.id)).inventory.Wood).toBe(47)
-			expect(registry.get(localPlans(game.id))).toEqual(solo)
-			registry.set(roomState(game.id), {
-				...registry.get(roomState(game.id)),
-				status: 'disconnected',
-			})
-			yield* p.expect(wood).toHaveAttribute('readonly', '')
-			yield* p.expect(wood).toHaveValue('47')
-			yield* p
-				.expect(HtmlLocator.role('button', { name: 'Clear inventory' }))
-				.toBeDisabled()
-			yield* p
-				.expect(HtmlLocator.role('button', { name: 'Import inventory' }))
-				.toBeDisabled()
-			yield* p
-				.expect(HtmlLocator.role('combobox', { name: 'Add an inventory item' }))
-				.toBeAbsent()
-		})
-	)
-
-	it.effect(
-		'saves arranged nodes across mounts and edits, then resets only their positions',
-		() =>
-			Effect.gen(function* () {
-				const registry = yield* AtomRegistry.AtomRegistry
-				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				const graph = HtmlLocator.role('img', { name: /^Crafting graph/ })
-				const bars = HtmlLocator.role('button', { name: /^Bars,/ })
-				const position = () =>
-					p.root
-						.get(bars)
-						.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
-						.map(Number)
-				const original = position()
-				yield* p.mounted(TrackViewport, {
-					_tag: 'Resized',
-					left: 0,
-					top: 0,
-					width: 1000,
-					height: 600,
-				})
-				yield* p.fire(bars, 'pointerdown', {
-					pointerId: 1,
-					x: 100,
-					y: 100,
-					button: 0,
-					pointerType: 'mouse',
-				})
-				yield* p.fire(graph, 'pointermove', { pointerId: 1, x: -350, y: 40 })
-				expect(registry.get(SavedPlans.family(game.id))).toEqual(helmetPlan)
-				yield* p.fire(graph, 'pointerup', { pointerId: 1 })
-				const moved = { x: original[0]! - 450, y: original[1]! - 60 }
-				expect(registry.get(SavedPlans.family(game.id)).nodePositions).toEqual({
-					Bars: moved,
-				})
-				expect(position()).toEqual([moved.x, moved.y])
-				yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
-				yield* p.click(HtmlLocator.role('button', { name: 'Fit to view' }))
-				expect(position()).toEqual([moved.x, moved.y])
-				const camera = p.root
-					.get(Locator.attr('transform', /^translate\(.+ scale\(/))
-					.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
-					.map(Number)
-				expect(camera[0]! + moved.x * camera[2]!).toBeGreaterThanOrEqual(0)
-				expect(camera[1]! + moved.y * camera[2]!).toBeGreaterThanOrEqual(0)
-				const remounted = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				expect(remounted.root.get(bars).attrs!.style).toBe(
-					`translate:${moved.x}px ${moved.y}px`
-				)
-				yield* p.type(
-					HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }),
-					'3'
-				)
-				expect(position()).toEqual([moved.x, moved.y])
-				yield* p.keydown(bars, 'ArrowDown')
-				expect(position()).toEqual([moved.x, moved.y + 16])
-				const beforeReset = registry.get(SavedPlans.family(game.id))
-				yield* p.click(HtmlLocator.role('button', { name: 'Reset layout' }))
-				const { nodePositions: _, ...automatic } = beforeReset
-				expect(registry.get(SavedPlans.family(game.id))).toEqual(automatic)
-				expect(position()).toEqual(original)
-			})
-	)
-
-	it.effect(
-		'keeps completed materials in the sidebar and crafted intermediates in the graph',
-		() =>
-			Effect.gen(function* () {
-				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				const sidebar = Locator.tag('aside')
-				const ore = HtmlLocator.role('spinbutton', { name: 'Ore owned' }).pipe(
-					Locator.inside(sidebar)
-				)
-				const oreRow = Locator.make('Ore inventory row', (root) =>
-					Locator.tag('li')
-						.pipe(Locator.inside(sidebar))
-						.all(root)
-						.filter(
-							(node) =>
-								HtmlLocator.role('spinbutton', { name: 'Ore owned' }).all(node)
-									.length > 0
-						)
-				)
-				for (const [owned, missing] of [
-					['2', '4'],
-					['6', '0'],
-					['9', '0'],
-					['1', '5'],
-				] as const) {
-					yield* p.type(ore, owned)
-					yield* p.expect(ore).toHaveValue(owned)
-					const doneMark = p.expect(
-						HtmlLocator.role('img', { name: 'Done' }).pipe(
-							Locator.inside(oreRow)
-						)
-					)
-					yield* Number(owned) >= 6 ? doneMark.toExist() : doneMark.toBeAbsent()
-					yield* p
-						.expect(oreRow)
-						.toHaveAttributes({ title: `${missing} left to gather` })
-				}
-				const hideDone = HtmlLocator.role('button', { name: 'Hide done' })
-				yield* p.type(ore, '6')
-				yield* p.click(hideDone)
-				yield* p.expect(hideDone).toHaveAttributes({ 'aria-pressed': 'true' })
-				yield* p.expect(ore).toBeAbsent()
-				yield* p.expect(Locator.text('1 done hidden')).toExist()
-				yield* p.click(hideDone)
-				yield* p.expect(ore).toHaveValue('6')
-				yield* p.type(ore, '1')
-				yield* p.keydown(
-					HtmlLocator.role('button', { name: /^Bars, 8 needed/ }),
-					'Enter'
-				)
-				yield* p.type(
-					HtmlLocator.role('spinbutton', { name: 'Bars owned' }),
-					'8'
-				)
-				const bars = HtmlLocator.role('spinbutton', {
-					name: 'Bars owned',
-				}).pipe(Locator.inside(HtmlLocator.role('dialog')))
-				yield* p
-					.expect(
-						HtmlLocator.role('spinbutton', { name: 'Bars owned' }).pipe(
-							Locator.inside(sidebar)
-						)
-					)
-					.toBeAbsent()
-				yield* p.expect(bars).toHaveValue('8')
-				yield* p.expect(ore).toHaveValue('1')
-				yield* p
-					.expect(Locator.text('No more needed').pipe(Locator.inside(oreRow)))
-					.toExist()
-				yield* p.expect(oreRow).toHaveAttributes({ title: '0 left to gather' })
-				yield* p.type(bars, '')
-				yield* p.expect(bars).toHaveValue('')
-				yield* p.type(bars, '3')
-				yield* p.expect(bars).toHaveValue('3')
-				yield* p.expect(oreRow).toHaveAttributes({ title: '2 left to gather' })
-			})
-	)
-
-	it.effect(
-		'edits and pages full inventory separately, then uses it when a target is added',
-		() =>
-			Effect.gen(function* () {
-				const registry = yield* AtomRegistry.AtomRegistry
-				const stock = {
-					Wood: 41,
-					...Object.fromEntries(
-						Array.from({ length: 55 }, (_, i) => [
-							`Stored item ${String(i).padStart(2, '0')}`,
-							i + 1,
-						])
-					),
-				}
-				registry.set(SavedPlans.family(game.id), {
-					...helmetPlan,
-					inventory: stock,
-				})
-				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				const sidebar = Locator.tag('aside')
-				const modal = HtmlLocator.role('dialog', { name: 'Inventory' })
-				const wood = HtmlLocator.role('spinbutton', {
-					name: 'Wood owned',
-				}).pipe(Locator.inside(sidebar))
-				yield* p.expect(wood).toBeAbsent()
-				yield* p.click(HtmlLocator.role('button', { name: 'Inventory (56)' }))
-				yield* p.expect(modal).toExist()
-				yield* p
-					.expect(HtmlLocator.role('button', { name: /^All$/ }))
-					.toHaveAttribute('aria-pressed', 'true')
-				yield* p
-					.expect(
-						HtmlLocator.role('spinbutton', { name: 'Stored item 54 inventory' })
-					)
-					.toBeAbsent()
-				yield* p.click(HtmlLocator.role('button', { name: /^Next$/ }))
-				yield* p
-					.expect(
-						HtmlLocator.role('spinbutton', { name: 'Stored item 54 inventory' })
-					)
-					.toHaveValue('55')
-				yield* p.click(HtmlLocator.role('button', { name: /^In this plan$/ }))
-				yield* p
-					.expect(HtmlLocator.role('spinbutton', { name: 'Wood inventory' }))
-					.toBeAbsent()
-				yield* p
-					.expect(HtmlLocator.role('spinbutton', { name: 'Bars inventory' }))
-					.toExist()
-				yield* p.click(HtmlLocator.role('button', { name: /^All$/ }))
-				yield* p.type(
-					HtmlLocator.role('searchbox', { name: 'Search inventory' }),
-					'wood'
-				)
-				yield* p.type(
-					HtmlLocator.role('spinbutton', { name: 'Wood inventory' }),
-					'47'
-				)
-				expect(registry.get(SavedPlans.family(game.id)).inventory.Wood).toBe(47)
-				yield* p.click(HtmlLocator.role('button', { name: 'Close inventory' }))
-				yield* p.expect(modal).toBeAbsent()
-				yield* p.expect(wood).toBeAbsent()
-				yield* p.type(
-					HtmlLocator.role('combobox', { name: 'Search an item to craft' }),
-					'barstool'
-				)
-				yield* p.click(HtmlLocator.role('option', { name: /^Barstool$/ }))
-				yield* p.click(HtmlLocator.role('button', { name: /^Add$/ }))
-				yield* p.expect(wood).toHaveValue('47')
-				yield* p.click(HtmlLocator.role('button', { name: 'Remove Helmet' }))
-				yield* p.click(HtmlLocator.role('button', { name: 'Remove Barstool' }))
-				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
-					...stock,
-					Wood: 47,
-				})
-				yield* p
-					.expect(HtmlLocator.role('button', { name: 'Inventory (56)' }))
-					.toExist()
-			})
-	)
-
-	it.effect(
-		'confirms clearing stock and flame progress, preserves the plan and altar progress, and discards stale craft undo',
-		() =>
-			Effect.gen(function* () {
-				const registry = yield* AtomRegistry.AtomRegistry
-				registry.set(SavedPlans.family(game.id), {
-					...helmetPlan,
-					recipeChoice: { Bars: 'bars' },
-					gather: ['Wood'],
-					inventory: {
-						Ore: 31,
-						Wood: 8,
-						Coal: 0,
-						'progress:flame:3': 1,
-						'progress:altar:2': 1,
-					},
-				})
-				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
-				yield* p.click(HtmlLocator.role('button', { name: 'Record Bars' }))
-				yield* p.click(HtmlLocator.role('button', { name: /^Record$/ }))
-				const before = registry.get(SavedPlans.family(game.id))
-				const open = HtmlLocator.role('button', { name: /^Inventory \(/ })
-				const clear = HtmlLocator.role('button', { name: 'Clear inventory' })
-				const confirm = HtmlLocator.role('button', { name: 'Clear all items' })
-				yield* p.click(open)
-				yield* p.click(clear)
-				expect(registry.get(SavedPlans.family(game.id))).toEqual(before)
-				yield* p.click(HtmlLocator.role('button', { name: 'Keep inventory' }))
-				expect(registry.get(SavedPlans.family(game.id))).toEqual(before)
-				yield* p.expect(confirm).toBeAbsent()
-				yield* p.click(clear)
-				yield* p.click(HtmlLocator.role('button', { name: 'Close inventory' }))
-				yield* p.expect(HtmlLocator.role('button', { name: 'Undo' })).toExist()
-				yield* p.click(open)
-				yield* p.expect(confirm).toBeAbsent()
-				yield* p.click(HtmlLocator.role('button', { name: /^In this plan$/ }))
-				yield* p.type(
-					HtmlLocator.role('searchbox', { name: 'Search inventory' }),
-					'Bars'
-				)
-				yield* p.click(clear)
-				yield* p.click(confirm)
-				expect(registry.get(SavedPlans.family(game.id))).toEqual({
-					...before,
-					inventory: { 'progress:altar:2': 1 },
-				})
-				yield* p
-					.expect(HtmlLocator.role('heading', { name: /^Inventory$/ }))
-					.toBeFocused()
-				yield* p
-					.expect(HtmlLocator.role('searchbox', { name: 'Search inventory' }))
-					.toHaveValue('')
-				yield* p.expect(clear).toBeDisabled()
-				yield* p
-					.expect(
-						Locator.text(
-							'Inventory cleared. Your crafting targets are unchanged.'
-						)
-					)
-					.toExist()
-				yield* p.click(HtmlLocator.role('button', { name: 'Close inventory' }))
-				yield* p
-					.expect(HtmlLocator.role('button', { name: 'Undo' }))
-					.toBeAbsent()
-				registry.set(SavedPlans.family(game.id), {
-					...before,
-					inventory: { 'progress:flame:2': 1, 'progress:flame:3': 1 },
-				})
-				yield* p.click(open)
-				yield* p.expect(clear).toBeDisabled(false)
-				yield* p.click(clear)
-				yield* p.click(confirm)
-				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({})
-				yield* p.expect(clear).toBeDisabled()
-			})
-	)
-
-	it.effect(
-		'keeps craft undo on import cancellation but clears it on replacement',
-		() =>
-			Effect.gen(function* () {
-				const registry = yield* AtomRegistry.AtomRegistry
-				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
-				yield* p.click(HtmlLocator.role('button', { name: 'Record Bars' }))
-				yield* p.click(HtmlLocator.role('button', { name: /^Record$/ }))
-				const recorded = registry.get(SavedPlans.family(game.id))
-				const undo = HtmlLocator.role('button', { name: 'Undo' })
-				yield* p.expect(undo).toExist()
-				yield* p.click(HtmlLocator.role('button', { name: /^Inventory \(/ }))
-				const snapshot = new File(
-					[
-						JSON.stringify({
-							version: 1,
-							game: game.id,
-							exportedAt: '2026-12-07T12:00:00Z',
-							language: 'en_us',
-							radius: 50,
-							containers: [
-								{
-									id: 'player',
-									name: 'Backpack',
-									kind: 'backpack',
-									items: [{ id: 'Ore', name: 'Minerai', qty: 17 }],
-								},
-							],
-						}),
-					],
-					'inventory.json',
-					{ type: 'application/json' }
-				)
-				for (const replace of [false, true]) {
-					yield* p.click(
-						HtmlLocator.role('button', { name: 'Import inventory' })
-					)
-					yield* p.change(HtmlLocator.label('Inventory export file'), {
-						files: [snapshot],
+					HtmlLocator.role('button', {
+						name: 'Collapse ingredients for Helmet',
 					})
-					yield* p.click(HtmlLocator.role('button', { name: 'Match items' }))
-					yield* p.click(
-						HtmlLocator.role('button', { name: 'Review replacement' })
-					)
-					expect(registry.get(SavedPlans.family(game.id))).toEqual(recorded)
-					yield* p.click(
-						HtmlLocator.role('button', {
-							name: replace ? /^Replace inventory$/ : 'Cancel import',
-						})
-					)
-					if (!replace) {
-						expect(registry.get(SavedPlans.family(game.id))).toEqual(recorded)
-						yield* p.click(
-							HtmlLocator.role('button', { name: 'Close inventory' })
-						)
-						yield* p.expect(undo).toExist()
-						yield* p.click(
-							HtmlLocator.role('button', { name: /^Inventory \(/ })
-						)
-					}
-				}
+				)
 				yield* p
-					.expect(
-						Locator.text(
-							'Inventory replaced. Your crafting targets are unchanged.'
-						)
-					)
-					.toExist()
-				yield* p.click(HtmlLocator.role('button', { name: 'Close inventory' }))
-				yield* p.expect(undo).toBeAbsent()
-				expect(registry.get(SavedPlans.family(game.id))).toEqual({
-					...recorded,
-					inventory: { Ore: 17 },
-				})
-			})
-	)
-
-	it.effect(
-		'clears completed targets without clearing stock or saved positions',
-		() =>
-			Effect.gen(function* () {
-				const registry = yield* AtomRegistry.AtomRegistry
-				const saved = {
-					...helmetPlan,
-					inventory: { Helmet: 2, Ore: 9, Wood: 13 },
-					recipeChoice: { Bars: 'bars' },
-					ingredientChoice: { Parts: 'Bones' },
-					gather: ['Wood'],
-					nodePositions: { Helmet: { x: 130, y: 75 } },
-				}
-				registry.set(SavedPlans.family(game.id), saved)
-				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				yield* p.expect(Locator.text('Plan complete')).toExist()
-				yield* p.click(HtmlLocator.role('button', { name: 'Clear targets' }))
-				expect(registry.get(SavedPlans.family(game.id))).toEqual({
-					...saved,
-					targets: [],
-					recipeChoice: {},
-					ingredientChoice: {},
-					gather: [],
-				})
-				yield* p
-					.expect(HtmlLocator.role('button', { name: 'Clear targets' }))
+					.expect(HtmlLocator.role('button', { name: /^Ore, 6 needed/ }))
 					.toBeAbsent()
 				yield* p
-					.expect(HtmlLocator.role('button', { name: 'Inventory (3)' }))
+					.expect(HtmlLocator.role('spinbutton', { name: 'Ore owned' }))
 					.toExist()
-			})
-	)
-
-	it.effect(
-		'records crafts from steps and the graph and undoes them newest first',
-		() =>
-			Effect.gen(function* () {
-				const registry = yield* AtomRegistry.AtomRegistry
-				const inventory = () =>
-					registry.get(SavedPlans.family(game.id)).inventory
-				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				const ore = HtmlLocator.role('spinbutton', { name: 'Ore owned' }).pipe(
-					Locator.inside(Locator.tag('aside'))
-				)
-				const record = HtmlLocator.role('button', { name: 'Record' })
-				const undo = HtmlLocator.role('button', { name: 'Undo' })
-				yield* p.type(ore, '9')
-
-				// 7 Bars from a recipe that makes 5 is two crafts, so 6 Ore.
-				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
-				yield* p.click(HtmlLocator.role('button', { name: 'Record Bars' }))
-				yield* p.click(HtmlLocator.role('button', { name: 'Items' }))
-				yield* p.type(
-					HtmlLocator.role('spinbutton', { name: 'Bars items to record' }),
-					'7'
-				)
 				yield* p
-					.expect(Locator.text('Adds '))
-					.toHaveText('Adds 7 Bars · Uses 6 Ore')
-				yield* p.click(record)
-				expect(inventory()).toEqual({ Ore: 3, Bars: 7 })
-				yield* p.expect(Locator.tag('ol')).toHaveText(/7 \/ 8/)
-
-				// Two Helmets need 8 Bars; only the 7 owned are taken.
-				yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
-				yield* p.keydown(
-					HtmlLocator.role('button', { name: /^Helmet, 2 needed/ }),
-					'Enter'
-				)
-				yield* p.click(record.pipe(Locator.inside(HtmlLocator.role('dialog'))))
-				expect(inventory()).toEqual({ Ore: 3, Bars: 0, Helmet: 2 })
-				// The Bars and Ore the Helmets used up fold away until asked for.
-				const usedBars = HtmlLocator.role('button', { name: /^Bars, / })
-				yield* p.expect(usedBars).toBeAbsent()
-				yield* p
-					.expect(HtmlLocator.role('button', { name: /^Ore, / }))
-					.toBeAbsent()
-				yield* p
-					.expect(
-						Locator.text('Plan complete').pipe(
-							Locator.inside(HtmlLocator.role('status'))
-						)
-					)
+					.expect(HtmlLocator.role('tab', { name: 'Steps (2)' }))
 					.toExist()
-				yield* p.click(
-					HtmlLocator.role('button', { name: 'Show finished (2)' })
-				)
 				yield* p
-					.expect(usedBars)
-					.toHaveAccessibleName('Bars, 0 needed. Done. No more needed')
-				yield* p.click(HtmlLocator.role('tab', { name: 'Steps (0)' }))
-				yield* p
-					.expect(HtmlLocator.role('button', { name: 'Done (2)' }))
-					.toHaveAttribute('aria-expanded', 'true')
-				yield* p.expect(Locator.tag('ol')).toHaveText(/Bars: no more needed/)
-				yield* p
-					.expect(Locator.text('Recorded '))
-					.toHaveText('Recorded 2 Helmet, used 7 Bars')
-
-				yield* p.click(undo)
-				expect(inventory()).toEqual({ Ore: 3, Bars: 7, Helmet: 0 })
-				// A Have edit is not undone; the craft before it still gives
-				// back exactly what it took.
-				yield* p.type(ore, '5')
-				yield* p.click(undo)
-				expect(inventory()).toEqual({ Ore: 11, Bars: 0, Helmet: 0 })
-				yield* p.expect(undo).toBeAbsent()
-			})
-	)
-
-	it.effect('shows a sidebar item in the graph or in steps', () =>
-		Effect.gen(function* () {
-			const registry = yield* AtomRegistry.AtomRegistry
-			const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-			const saved = registry.get(SavedPlans.family(game.id))
-			const focused = Locator.attr('aria-current', 'true')
-			yield* p.click(
-				HtmlLocator.role('button', { name: 'Collapse ingredients for Helmet' })
-			)
-			yield* p
-				.expect(HtmlLocator.role('button', { name: /^Ore, 6 needed/ }))
-				.toBeAbsent()
-			yield* p
-				.expect(HtmlLocator.role('spinbutton', { name: 'Ore owned' }))
-				.toExist()
-			yield* p.expect(HtmlLocator.role('tab', { name: 'Steps (2)' })).toExist()
-			yield* p
-				.expect(Locator.text('Total crafting time '))
-				.toHaveText(
-					'Total crafting time 2m, if every timed step runs one after another'
-				)
-			expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
-			yield* p.click(HtmlLocator.role('button', { name: 'Show Ore in graph' }))
-			yield* p
-				.expect(HtmlLocator.role('button', { name: /^Ore, 6 needed/ }))
-				.toExist()
-			yield* p.expect(HtmlLocator.role('dialog', { name: 'Ore' })).toExist()
-
-			// A gathered item points at the steps that use it.
-			yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
-			yield* p.click(HtmlLocator.role('button', { name: 'Show Ore in steps' }))
-			yield* p.expect(focused).toHaveText(/Craft 2× Bars/)
-			yield* p.click(
-				HtmlLocator.role('button', { name: 'Show Helmet in steps' })
-			)
-			yield* p.expect(focused).toHaveText(/Craft 2× Helmet/)
-
-			// From Uses, it opens the graph.
-			yield* p.click(HtmlLocator.role('tab', { name: 'Uses' }))
-			yield* p.click(HtmlLocator.role('button', { name: 'Show Ore in graph' }))
-			yield* p
-				.expect(HtmlLocator.role('tab', { name: 'Graph' }))
-				.toHaveAttribute('aria-selected', 'true')
-			yield* p.expect(HtmlLocator.role('dialog', { name: 'Ore' })).toExist()
-		})
-	)
-
-	it.effect(
-		'shows the rounded total on graph and steps and updates it with the plan',
-		() =>
-			Effect.gen(function* () {
-				const registry = yield* AtomRegistry.AtomRegistry
-				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				const total = Locator.text('Total crafting time ')
-				yield* p
-					.expect(total)
+					.expect(Locator.text('Total crafting time '))
 					.toHaveText(
 						'Total crafting time 2m, if every timed step runs one after another'
 					)
-				registry.set(Settings.family(game.id), { productionSpeed: 175 })
+				expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Show Ore in graph' })
+				)
 				yield* p
-					.expect(total)
-					.toHaveText(
-						'Total crafting time 1m 9s, if every timed step runs one after another'
-					)
+					.expect(HtmlLocator.role('button', { name: /^Ore, 6 needed/ }))
+					.toExist()
+				yield* p.expect(HtmlLocator.role('dialog', { name: 'Ore' })).toExist()
+
+				// A gathered item points at the steps that use it.
 				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
-				yield* p
-					.expect(total)
-					.toHaveText(
-						'Total crafting time 1m 9s, if every timed step runs one after another'
-					)
-				yield* p.click(HtmlLocator.role('button', { name: 'More for Bars' }))
-				yield* p.type(
-					HtmlLocator.role('spinbutton', { name: 'Bars owned' }),
-					'5'
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Show Ore in steps' })
 				)
-				yield* p
-					.expect(total)
-					.toHaveText(
-						'Total crafting time 34s, if every timed step runs one after another'
-					)
-				yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
-				yield* p
-					.expect(total)
-					.toHaveText(
-						'Total crafting time 34s, if every timed step runs one after another'
-					)
+				yield* p.expect(focused).toHaveText(/Craft 2× Bars/)
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Show Helmet in steps' })
+				)
+				yield* p.expect(focused).toHaveText(/Craft 2× Helmet/)
+
+				// From Uses, it opens the graph.
 				yield* p.click(HtmlLocator.role('tab', { name: 'Uses' }))
-				yield* p.expect(total).toBeAbsent()
-			})
-	)
-
-	it.effect.each([true, false])(
-		'reports clipboard success %s and resets its label after two seconds',
-		(ok) =>
-			Effect.gen(function* () {
-				const clipboard = vi.spyOn(navigator.clipboard, 'writeText')
-				if (ok) clipboard.mockResolvedValue(undefined)
-				else clipboard.mockRejectedValue(new Error('Clipboard refused'))
-				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				yield* p.click(HtmlLocator.role('button', { name: 'Copy link' }))
-				expect(clipboard).toHaveBeenCalledWith(
-					new URL(
-						AppRoute.Planner.href({
-							params: { gameId: game.id },
-							search: {
-								plan: { ...helmetPlan, settings: { productionSpeed: 100 } },
-							},
-						}),
-						location.origin
-					).href
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Show Ore in graph' })
 				)
 				yield* p
-					.expect(
-						HtmlLocator.role('button', {
-							name: ok ? 'Link copied' : 'Copy the address bar instead',
-						})
-					)
-					.toExist()
-				yield* TestClock.adjust('2 seconds')
-				yield* p
-					.expect(HtmlLocator.role('button', { name: 'Copy link' }))
-					.toExist()
+					.expect(HtmlLocator.role('tab', { name: 'Graph' }))
+					.toHaveAttribute('aria-selected', 'true')
+				yield* p.expect(HtmlLocator.role('dialog', { name: 'Ore' })).toExist()
 			})
-	)
+		)
 
-	it.effect(
-		'recomputes steps for owned counts, recipe choices, and gather overrides',
-		() =>
+		it.effect(
+			'shows the rounded total on graph and steps and updates it with the plan',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					const total = Locator.text('Total crafting time ')
+					yield* p
+						.expect(total)
+						.toHaveText(
+							'Total crafting time 2m, if every timed step runs one after another'
+						)
+					registry.set(Settings.family(game.id), { productionSpeed: 175 })
+					yield* p
+						.expect(total)
+						.toHaveText(
+							'Total crafting time 1m 9s, if every timed step runs one after another'
+						)
+					yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+					yield* p
+						.expect(total)
+						.toHaveText(
+							'Total crafting time 1m 9s, if every timed step runs one after another'
+						)
+					yield* p.click(HtmlLocator.role('button', { name: 'More for Bars' }))
+					yield* p.type(
+						HtmlLocator.role('spinbutton', { name: 'Bars owned' }),
+						'5'
+					)
+					yield* p
+						.expect(total)
+						.toHaveText(
+							'Total crafting time 34s, if every timed step runs one after another'
+						)
+					yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+					yield* p
+						.expect(total)
+						.toHaveText(
+							'Total crafting time 34s, if every timed step runs one after another'
+						)
+					yield* p.click(HtmlLocator.role('tab', { name: 'Uses' }))
+					yield* p.expect(total).toBeAbsent()
+				})
+		)
+
+		it.effect.each([true, false])(
+			'reports clipboard success %s and resets its label after two seconds',
+			(ok) =>
+				Effect.gen(function* () {
+					const clipboard = vi.spyOn(navigator.clipboard, 'writeText')
+					if (ok) clipboard.mockResolvedValue(undefined)
+					else clipboard.mockRejectedValue(new Error('Clipboard refused'))
+					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					yield* p.click(HtmlLocator.role('button', { name: 'Copy link' }))
+					expect(clipboard).toHaveBeenCalledWith(
+						new URL(
+							AppRoute.Planner.href({
+								params: { gameId: game.id },
+								search: {
+									plan: { ...helmetPlan, settings: { productionSpeed: 100 } },
+								},
+							}),
+							location.origin
+						).href
+					)
+					yield* p
+						.expect(
+							HtmlLocator.role('button', {
+								name: ok ? 'Link copied' : 'Copy the address bar instead',
+							})
+						)
+						.toExist()
+					yield* TestClock.adjust('2 seconds')
+					yield* p
+						.expect(HtmlLocator.role('button', { name: 'Copy link' }))
+						.toExist()
+				})
+		)
+
+		it.effect(
+			'recomputes steps for owned counts, recipe choices, and gather overrides',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+					yield* p
+						.expect(Locator.tag('ol'))
+						.toHaveText(/Craft 2× Bars → 10, 2 spare/)
+					yield* p.expect(Locator.text('2m')).toExist()
+					registry.set(Settings.family(game.id), { productionSpeed: 200 })
+					yield* p.expect(Locator.text('1m')).toExist()
+					yield* p.click(HtmlLocator.role('button', { name: 'More for Bars' }))
+					yield* p.type(
+						HtmlLocator.role('spinbutton', { name: 'Bars owned' }),
+						'5'
+					)
+					yield* p
+						.expect(Locator.tag('ol'))
+						.toHaveText(/Craft 1× Bars → 5, 2 spare/)
+					yield* p.click(
+						HtmlLocator.role('combobox', { name: 'Recipe for Bars' })
+					)
+					yield* p.click(
+						HtmlLocator.role('option', { name: 'Furnace (makes 10)' })
+					)
+					expect(registry.get(SavedPlans.family(game.id)).recipeChoice).toEqual(
+						{
+							Bars: 'bars-furnace',
+						}
+					)
+					yield* p.expect(Locator.tag('ol')).toHaveText(/2 Coal/)
+					const barsStep = Locator.make('Bars crafting step', (root) =>
+						Locator.tag('li')
+							.all(root)
+							.filter((node) => Locator.textOf(node).includes('Craft 1× Bars'))
+					)
+					yield* p.click(
+						HtmlLocator.role('button', { name: 'Gather instead' }).pipe(
+							Locator.inside(barsStep)
+						)
+					)
+					expect(registry.get(SavedPlans.family(game.id)).gather).toEqual([
+						'Bars',
+					])
+					yield* p.expect(Locator.tag('ol')).toHaveText(/Helmet/)
+					yield* p.click(HtmlLocator.role('button', { name: 'Craft' }))
+					expect(registry.get(SavedPlans.family(game.id)).gather).toEqual([])
+				})
+		)
+
+		it.effect('browses uses and adds a target from a direct recipe', () =>
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
 				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
-				yield* p
-					.expect(Locator.tag('ol'))
-					.toHaveText(/Craft 2× Bars → 10, 2 spare/)
-				yield* p.expect(Locator.text('2m')).toExist()
-				registry.set(Settings.family(game.id), { productionSpeed: 200 })
-				yield* p.expect(Locator.text('1m')).toExist()
-				yield* p.click(HtmlLocator.role('button', { name: 'More for Bars' }))
-				yield* p.type(
-					HtmlLocator.role('spinbutton', { name: 'Bars owned' }),
-					'5'
-				)
-				yield* p
-					.expect(Locator.tag('ol'))
-					.toHaveText(/Craft 1× Bars → 5, 2 spare/)
-				yield* p.click(
-					HtmlLocator.role('combobox', { name: 'Recipe for Bars' })
-				)
-				yield* p.click(
-					HtmlLocator.role('option', { name: 'Furnace (makes 10)' })
-				)
-				expect(registry.get(SavedPlans.family(game.id)).recipeChoice).toEqual({
-					Bars: 'bars-furnace',
+				yield* p.click(HtmlLocator.role('tab', { name: 'Uses' }))
+				const search = HtmlLocator.role('combobox', {
+					name: 'Search any item to see what it makes',
 				})
-				yield* p.expect(Locator.tag('ol')).toHaveText(/2 Coal/)
-				const barsStep = Locator.make('Bars crafting step', (root) =>
-					Locator.tag('li')
-						.all(root)
-						.filter((node) => Locator.textOf(node).includes('Craft 1× Bars'))
-				)
-				yield* p.click(
-					HtmlLocator.role('button', { name: 'Gather instead' }).pipe(
-						Locator.inside(barsStep)
-					)
-				)
-				expect(registry.get(SavedPlans.family(game.id)).gather).toEqual([
-					'Bars',
+				yield* p.type(search, 'bars')
+				yield* p.click(HtmlLocator.role('option', { name: 'Bars' }))
+				yield* p.expect(HtmlLocator.role('heading', { name: 'Bars' })).toExist()
+				yield* p.click(HtmlLocator.role('button', { name: 'Plan 1' }))
+				expect(registry.get(SavedPlans.family(game.id)).targets).toEqual([
+					{ item: 'Helmet', qty: 3 },
 				])
-				yield* p.expect(Locator.tag('ol')).toHaveText(/Helmet/)
-				yield* p.click(HtmlLocator.role('button', { name: 'Craft' }))
-				expect(registry.get(SavedPlans.family(game.id)).gather).toEqual([])
 			})
-	)
-
-	it.effect('browses uses and adds a target from a direct recipe', () =>
-		Effect.gen(function* () {
-			const registry = yield* AtomRegistry.AtomRegistry
-			const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-			yield* p.click(HtmlLocator.role('tab', { name: 'Uses' }))
-			const search = HtmlLocator.role('combobox', {
-				name: 'Search any item to see what it makes',
-			})
-			yield* p.type(search, 'bars')
-			yield* p.click(HtmlLocator.role('option', { name: 'Bars' }))
-			yield* p.expect(HtmlLocator.role('heading', { name: 'Bars' })).toExist()
-			yield* p.click(HtmlLocator.role('button', { name: 'Plan 1' }))
-			expect(registry.get(SavedPlans.family(game.id)).targets).toEqual([
-				{ item: 'Helmet', qty: 3 },
-			])
-		})
-	)
-})
+		)
+	}
+)

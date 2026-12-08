@@ -1,6 +1,6 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
-import { SquareLibrary } from 'lucide'
+import { type IconNode, SquareLibrary } from 'lucide'
 
 import { Icon } from '../fluid/components/icons'
 import { circle, path, svg } from '../fluid/components/svg'
@@ -9,6 +9,27 @@ import { AppRoute } from '../routes.ts'
 /** Square icon buttons in the rail, such as Games, the room and Settings. */
 export const railButton =
 	'grid size-10 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember aria-[current=page]:bg-active aria-[current=page]:text-foreground data-popup-open:bg-active data-popup-open:text-foreground'
+
+/** A page link in the rail, marked while its page is open. */
+export function RailLink<M>(
+	h: Html.H<M>,
+	options: {
+		readonly href: string
+		readonly label: string
+		readonly current: boolean
+		readonly icon: IconNode
+	}
+) {
+	return h.a
+		.attrs({
+			href: options.href,
+			'aria-label': options.label,
+			title: options.label,
+			'aria-current': options.current ? 'page' : undefined,
+		})
+		.class(railButton)
+		.children(Icon(options.icon, { className: 'size-5' }))
+}
 
 /** The app's mark: two ingredients feeding one craft. */
 function Logo<M>(h: Html.H<M>) {
@@ -46,6 +67,8 @@ export function AppRail<M, R = never>(
 	h: Html.H<M>,
 	options: {
 		readonly home: boolean
+		/** The current game's pages, under Games. */
+		readonly pages?: ReadonlyArray<View.Content<M, R>>
 		readonly actions?: ReadonlyArray<View.Content<M, R>>
 	}
 ) {
@@ -66,6 +89,7 @@ export function AppRail<M, R = never>(
 				})
 				.class(railButton)
 				.children(Icon(SquareLibrary, { className: 'size-5' })),
+			...(options.pages ?? []),
 			h.div
 				.class('mt-auto flex flex-col items-center gap-1')
 				.children(...(options.actions ?? []))
