@@ -4,6 +4,7 @@ import { Schema, type Scope } from 'effect'
 import { type View, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Dialog } from 'effect/ui/kit'
+import { Settings as SettingsIcon } from 'lucide'
 
 import { Icon } from '../fluid/components/icons'
 import { Select } from '../fluid/components/select'
@@ -134,7 +135,7 @@ export const SettingsDialog = Html.component({
 							title: 'Settings',
 						})
 						.class(railButton)
-						.children(Icon('settings').class('size-5')),
+						.children(Icon(SettingsIcon, { className: 'size-5' })),
 					dialog.portal(h.div)?.children(
 						dialog.backdrop(h.div.class('fixed inset-0 bg-black/50')),
 						dialog

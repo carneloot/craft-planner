@@ -6,6 +6,7 @@ import { Effect, Schema } from 'effect'
 import { Command, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Popover } from 'effect/ui/kit'
+import { User, Users } from 'lucide'
 
 import { Button } from '../fluid/components/button'
 import { Icon } from '../fluid/components/icons'
@@ -249,7 +250,7 @@ export const RoomPanel = Html.component({
 						})
 						.class('relative', railButton)
 						.children(
-							Icon(active ? 'users' : 'user').class('size-5'),
+							Icon(active ? Users : User, { className: 'size-5' }),
 							(active || error) &&
 								h.span
 									.attr('aria-hidden', 'true')

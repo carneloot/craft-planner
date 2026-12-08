@@ -1,5 +1,6 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
+import { SquareLibrary } from 'lucide'
 
 import { Icon } from '../fluid/components/icons'
 import { circle, path, svg } from '../fluid/components/svg'
@@ -64,7 +65,7 @@ export function AppRail<M, R = never>(
 					'aria-current': options.home ? 'page' : undefined,
 				})
 				.class(railButton)
-				.children(Icon('square-library').class('size-5')),
+				.children(Icon(SquareLibrary, { className: 'size-5' })),
 			h.div
 				.class('mt-auto flex flex-col items-center gap-1')
 				.children(...(options.actions ?? []))
