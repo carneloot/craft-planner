@@ -639,7 +639,7 @@ const InventoryContent = Html.component({
 						.trigger(h.button)
 						.attrs({ type: 'button' })
 						.class(
-							'min-h-11 cursor-pointer rounded-md px-2 text-sm text-ember hover:bg-hover focus-visible:outline-2 focus-visible:outline-ember'
+							'min-h-8 cursor-pointer rounded-md px-2 text-xs text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ember'
 						)
 						.children(`Inventory (${formatQty(count)})`),
 					(model.live || shared) &&

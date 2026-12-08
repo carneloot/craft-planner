@@ -12,7 +12,8 @@ import { Duration, Effect, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { ChevronRight, Ellipsis, LocateFixed, Timer, X } from 'lucide'
+import { Input as KitInput } from 'effect/ui/kit'
+import { Check, ChevronRight, Ellipsis, LocateFixed, Timer, X } from 'lucide'
 
 import { Button as FluidButton } from '../fluid/components/button'
 import { Icon } from '../fluid/components/icons'
@@ -96,6 +97,7 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	ClickedRemoveTarget: { item: Schema.String },
 	ClickedClearTargets: {},
 	ClickedShowFinished: { show: Schema.Boolean },
+	ClickedHideDone: { hide: Schema.Boolean },
 	UpdatedOwned: { item: Schema.String, value: Schema.String },
 	ClickedGatherInstead: { item: Schema.String },
 	ClickedCraft: { item: Schema.String },
@@ -169,6 +171,7 @@ type SavedPlanMessage = Exclude<
 			| 'ClickedUndo'
 			| 'ClickedShow'
 			| 'ClickedShowFinished'
+			| 'ClickedHideDone'
 			| 'ChangedRoomInventory'
 			| 'ChangedGraphCollapsed'
 	}
@@ -304,6 +307,8 @@ export const Planner = Html.component({
 		recorded: Schema.Array(RecordedCraft),
 		/** Shows finished items in the graph and finished steps in Steps. */
 		showFinished: Schema.Boolean,
+		/** Hides gathered materials from the sidebar, for every plan tab. */
+		hideDone: Schema.Boolean,
 	}),
 	message: PlannerMessage,
 	reads: {
@@ -331,6 +336,7 @@ export const Planner = Html.component({
 		inventorySync: null,
 		recorded: [],
 		showFinished: false,
+		hideDone: false,
 	}),
 	onPropsChange: (props, previous) =>
 		props.planId !== previous.planId
@@ -349,6 +355,8 @@ export const Planner = Html.component({
 				})
 			case 'ChangedRoomInventory':
 				return $.evolve({ recorded: [] })
+			case 'ClickedHideDone':
+				return $.evolve({ hideDone: message.hide })
 			case 'ClickedCopyLink':
 				// Built from the plan, not read off the address bar, which the
 				// router may not have rewritten yet after the last edit.
@@ -537,6 +545,39 @@ export const Planner = Html.component({
 						plan.nodes.find((node) => node.item === item)?.fromInventory ?? 0,
 						needed(item)
 					) || needed(item) === 0
+				/** A count edited in place: plain text until hovered or focused. */
+				const Count = (options: {
+					readonly label: string
+					readonly value: number
+					readonly disabled?: boolean
+					/** Width and alignment, which differ between targets and materials. */
+					readonly className: string
+					readonly onInput: (value: string) => PlannerMessage
+				}) =>
+					KitInput(h, {
+						element: h.input
+							.attrs({
+								type: 'number',
+								min: '0',
+								placeholder: '0',
+								'aria-label': options.label,
+							})
+							.class(
+								'h-8 shrink-0 [appearance:textfield] rounded-md border border-transparent bg-transparent px-1 text-sm tabular-nums placeholder:text-muted-foreground hover:border-border focus:border-ember focus:outline-none disabled:hover:border-transparent [&::-webkit-inner-spin-button]:appearance-none',
+								options.className
+							),
+						props: {
+							value: options.value ? String(options.value) : '',
+							disabled: options.disabled,
+						},
+						onUpdate: ({ value }) => options.onInput(value),
+					})
+				const DoneTick = (item: string) =>
+					done(item) &&
+					h.span
+						.attrs({ role: 'img', 'aria-label': 'Done' })
+						.class('mr-1.5 inline-flex align-[-2px] text-moss')
+						.children(Icon(Check, { className: 'size-4 stroke-2' }))
 				// Keep all plan materials, even when owned crafts remove their
 				// demand. Unrelated stock belongs in the inventory modal only.
 				const materials = [
@@ -591,63 +632,95 @@ export const Planner = Html.component({
 											.children(
 												'Add what you want to make. The plan shows every intermediate craft and the base resources to gather.'
 											)
-									: h.ul.class('flex flex-col gap-1').children(
+									: h.ul.class('flex flex-col').children(
 											saved.targets.map((target) =>
 												h.li
-													.attr('tabindex', '0')
+													.key(target.item)
 													.class(
-														'craft-target flex min-h-10 items-center gap-2 rounded-md bg-surface-3 py-1 pr-1 pl-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember',
-														done(target.item) && 'plan-item-done'
+														'sidebar-row flex min-h-10 items-center gap-1 rounded-md pl-3 hover:bg-hover'
 													)
 													.children(
-														DoneMark(h, done(target.item)),
 														h.span
 															.attr('title', nameOf(target.item))
-															.class('min-w-0 flex-1 truncate text-sm')
-															.children(nameOf(target.item)),
+															.class(
+																'min-w-0 flex-1 truncate text-sm',
+																done(target.item) && 'text-moss'
+															)
+															.children(
+																DoneTick(target.item),
+																nameOf(target.item)
+															),
+														h.span
+															.attr('aria-hidden', 'true')
+															.class('text-sm text-muted-foreground')
+															.children('×'),
+														Count({
+															label: `${nameOf(target.item)} quantity`,
+															value: target.qty,
+															className: 'w-12',
+															onInput: (value) =>
+																PlannerMessage.UpdatedTargetQty({
+																	item: target.item,
+																	value,
+																}),
+														}),
 														h.span
 															.class(
-																'craft-target-count shrink-0 px-2 text-sm text-muted-foreground tabular-nums'
-															)
-															.children(`×${formatQty(target.qty)}`),
-														h.div
-															.class(
-																'craft-target-actions flex shrink-0 items-center gap-2'
+																'sidebar-row-actions flex shrink-0 items-center'
 															)
 															.children(
 																ShowButton(target.item),
-																QtyInput(h, {
-																	label: `${nameOf(target.item)} quantity`,
-																	value: target.qty,
-																	onInput: (value) =>
-																		PlannerMessage.UpdatedTargetQty({
-																			item: target.item,
-																			value,
-																		}),
-																}),
-																h.button
-																	.attrs({
-																		type: 'button',
-																		'aria-label': `Remove ${nameOf(target.item)}`,
-																	})
-																	.on(
-																		'click',
-																		PlannerMessage.ClickedRemoveTarget({
-																			item: target.item,
-																		})
-																	)
-																	.class(
-																		'grid size-8 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
-																	)
-																	.children(Icon(X, { className: 'size-4' }))
+																FluidButton(h, {
+																	children: Icon(X, { className: 'size-4' }),
+																	label: `Remove ${nameOf(target.item)}`,
+																	variant: 'ghost',
+																	size: 'icon-compact',
+																	onPress: PlannerMessage.ClickedRemoveTarget({
+																		item: target.item,
+																	}),
+																})
 															)
 													)
 											)
 										)
 							),
-							h.section.class('flex flex-col gap-2').children(
-								h.div.class('flex items-baseline justify-between').children(
-									SectionTitle(h).children('Gather'),
+							h.section.class('flex flex-col gap-1').children(
+								h.div.class('flex flex-wrap items-center gap-1').children(
+									SectionTitle(h)
+										.class('mr-auto')
+										.children(
+											materials.length === 0
+												? 'Gather'
+												: `Gather · ${formatQty(materials.filter((stack) => !done(stack.item)).length)} left`
+										),
+									materials.length > 0 &&
+										h.button
+											.attrs({
+												type: 'button',
+												'aria-pressed': model.hideDone ? 'true' : 'false',
+											})
+											.class(
+												'group flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember aria-pressed:text-foreground'
+											)
+											.on(
+												'click',
+												PlannerMessage.ClickedHideDone({
+													hide: !model.hideDone,
+												})
+											)
+											.children(
+												h.span
+													.attr('aria-hidden', 'true')
+													.class(
+														'relative h-3.5 w-6 rounded-full bg-surface-5 group-aria-pressed:bg-ember'
+													)
+													.children(
+														h.span.class(
+															'absolute top-0.5 left-0.5 size-2.5 rounded-full bg-foreground transition-transform group-aria-pressed:translate-x-2.5 motion-reduce:transition-none'
+														)
+													),
+												'Hide done'
+											),
 									Inventory(h, {
 										key: 'inventory',
 										props: {
@@ -666,72 +739,113 @@ export const Planner = Html.component({
 									})
 								),
 								h.ul.class('flex flex-col').children(
-									materials.map((stack) =>
-										h.li
-											.key(stack.item)
-											.class(
-												'flex items-center gap-2 border-b border-border py-1.5 last:border-0',
-												done(stack.item) && 'plan-item-done'
+									materials
+										.filter((stack) => !model.hideDone || !done(stack.item))
+										.map((stack) => {
+											const node = plan.nodes.find(
+												(node) => node.item === stack.item
 											)
-											.children(
-												DoneMark(h, done(stack.item)),
-												h.span
-													.attr(
-														'title',
-														`${formatQty(stack.qty)} left to gather`
-													)
-													.class(
-														'w-14 shrink-0 text-right text-sm font-semibold text-base-item'
-													)
-													.children(formatQty(stack.qty)),
-												h.span
-													.class('min-w-0 flex-1 text-sm')
-													.children(
-														h.span
-															.class(
-																'block truncate',
-																kindClass(kindOf(stack.item))
-															)
-															.children(nameOf(stack.item)),
-														needed(stack.item) === 0 &&
+											const group = game.ingredientGroups?.[stack.item]
+											const owned = group
+												? (node?.fromInventory ?? 0)
+												: (saved.inventory[stack.item] ?? 0)
+											const share =
+												needed(stack.item) === 0
+													? 1
+													: Math.min(1, owned / needed(stack.item))
+											return h.li
+												.key(stack.item)
+												.attr('title', `${formatQty(stack.qty)} left to gather`)
+												.class(
+													'sidebar-row relative flex min-h-10 items-center gap-1 pl-3 hover:bg-hover'
+												)
+												.children(
+													h.span
+														.class('min-w-0 flex-1 text-sm')
+														.children(
 															h.span
-																.class('text-xs text-muted-foreground')
-																.children('No more needed')
-													),
-												ShowButton(stack.item),
-												index.has(stack.item) &&
-													saved.gather.includes(stack.item) &&
-													Button(
-														h,
-														'Craft',
-														PlannerMessage.ClickedCraft({ item: stack.item }),
-														'ghost'
-													),
-												game.ingredientGroups?.[stack.item]
-													? h.span
-															.class(
-																'text-xs text-muted-foreground tabular-nums'
-															)
-															.attr(
-																'aria-label',
-																`${nameOf(stack.item)} covered by inventory`
-															)
-															.children(
-																`${formatQty(plan.nodes.find((node) => node.item === stack.item)?.fromInventory ?? 0)} owned`
-															)
-													: QtyInput(h, {
-															label: `${nameOf(stack.item)} owned`,
-															value: saved.inventory[stack.item] ?? 0,
-															disabled: inventoryReadOnly,
-															onInput: (value) =>
-																PlannerMessage.UpdatedOwned({
-																	item: stack.item,
-																	value,
-																}),
-														})
-											)
-									)
-								)
+																.class(
+																	'block truncate',
+																	done(stack.item)
+																		? 'text-moss'
+																		: kindClass(kindOf(stack.item))
+																)
+																.children(
+																	DoneTick(stack.item),
+																	nameOf(stack.item)
+																),
+															needed(stack.item) === 0 &&
+																h.span
+																	.class('text-xs text-muted-foreground')
+																	.children('No more needed')
+														),
+													h.span
+														.class(
+															'sidebar-row-actions flex shrink-0 items-center'
+														)
+														.children(
+															ShowButton(stack.item),
+															index.has(stack.item) &&
+																saved.gather.includes(stack.item) &&
+																Button(
+																	h,
+																	'Craft',
+																	PlannerMessage.ClickedCraft({
+																		item: stack.item,
+																	}),
+																	'ghost'
+																)
+														),
+													group
+														? h.span
+																.class(
+																	'w-14 shrink-0 px-1 text-right text-sm tabular-nums',
+																	owned === 0 && 'text-muted-foreground'
+																)
+																.attr(
+																	'aria-label',
+																	`${nameOf(stack.item)} covered by inventory`
+																)
+																.children(formatQty(owned))
+														: Count({
+																label: `${nameOf(stack.item)} owned`,
+																value: owned,
+																className: 'w-14 text-right',
+																disabled: inventoryReadOnly,
+																onInput: (value) =>
+																	PlannerMessage.UpdatedOwned({
+																		item: stack.item,
+																		value,
+																	}),
+															}),
+													h.span
+														.class(
+															'w-14 shrink-0 pr-2 text-sm text-muted-foreground tabular-nums'
+														)
+														.children(`/ ${formatQty(needed(stack.item))}`),
+													h.span
+														.attr('aria-hidden', 'true')
+														.class(
+															'absolute inset-x-0 bottom-0 h-0.5 bg-border'
+														)
+														.children(
+															h.span
+																.class(
+																	'block h-full',
+																	done(stack.item) ? 'bg-moss' : 'bg-ember'
+																)
+																.style({ width: `${share * 100}%` })
+														)
+												)
+										})
+								),
+								model.hideDone &&
+									materials.some((stack) => done(stack.item)) &&
+									h.p
+										.class('px-3 pt-2 text-xs text-muted-foreground')
+										.children(
+											`${formatQty(materials.filter((stack) => done(stack.item)).length)} done hidden`
+										)
 							),
 							h.p.class('mt-auto text-xs text-muted-foreground').children(
 								`${formatQty(game.recipes.length)} recipes from the `,

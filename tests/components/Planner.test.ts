@@ -780,21 +780,25 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 				] as const) {
 					yield* p.type(ore, owned)
 					yield* p.expect(ore).toHaveValue(owned)
-					yield* p
-						.expect(
-							HtmlLocator.role('img', {
-								name: Number(owned) >= 6 ? 'Done' : 'Not done',
-							}).pipe(Locator.inside(oreRow))
+					const doneMark = p.expect(
+						HtmlLocator.role('img', { name: 'Done' }).pipe(
+							Locator.inside(oreRow)
 						)
-						.toExist()
+					)
+					yield* Number(owned) >= 6 ? doneMark.toExist() : doneMark.toBeAbsent()
 					yield* p
-						.expect(
-							Locator.attr('title', `${missing} left to gather`).pipe(
-								Locator.inside(oreRow)
-							)
-						)
-						.toHaveText(missing)
+						.expect(oreRow)
+						.toHaveAttributes({ title: `${missing} left to gather` })
 				}
+				const hideDone = HtmlLocator.role('button', { name: 'Hide done' })
+				yield* p.type(ore, '6')
+				yield* p.click(hideDone)
+				yield* p.expect(hideDone).toHaveAttributes({ 'aria-pressed': 'true' })
+				yield* p.expect(ore).toBeAbsent()
+				yield* p.expect(Locator.text('1 done hidden')).toExist()
+				yield* p.click(hideDone)
+				yield* p.expect(ore).toHaveValue('6')
+				yield* p.type(ore, '1')
 				yield* p.keydown(
 					HtmlLocator.role('button', { name: /^Bars, 8 needed/ }),
 					'Enter'
@@ -818,24 +822,12 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('Planner plan', (it) => {
 				yield* p
 					.expect(Locator.text('No more needed').pipe(Locator.inside(oreRow)))
 					.toExist()
-				yield* p
-					.expect(
-						Locator.attr('title', '0 left to gather').pipe(
-							Locator.inside(oreRow)
-						)
-					)
-					.toHaveText('0')
+				yield* p.expect(oreRow).toHaveAttributes({ title: '0 left to gather' })
 				yield* p.type(bars, '')
 				yield* p.expect(bars).toHaveValue('')
 				yield* p.type(bars, '3')
 				yield* p.expect(bars).toHaveValue('3')
-				yield* p
-					.expect(
-						Locator.attr('title', '2 left to gather').pipe(
-							Locator.inside(oreRow)
-						)
-					)
-					.toHaveText('2')
+				yield* p.expect(oreRow).toHaveAttributes({ title: '2 left to gather' })
 			})
 	)
 
