@@ -193,7 +193,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 	'Live inventory with settings',
 	(it) => {
 		it.effect.each(['solo', 'room'])(
-			'keeps %s polling and ownership while settings are open and after closing',
+			'keeps %s polling and ownership across settings and plan tabs',
 			(mode) =>
 				Effect.gen(function* () {
 					const registry = yield* AtomRegistry.AtomRegistry
@@ -268,6 +268,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						expect(router.location().url).toBe(url)
 					}
 					yield* p.click(button('Close settings'))
+					yield* p.click(button('New plan'))
+					yield* p.expect(Locator.text('Nothing planned yet.')).toExist()
 					current = {
 						...current,
 						live: { session: 'world-a:load-1', sequence: 3 },
@@ -278,6 +280,17 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					}
 					yield* TestClock.adjust('2 seconds')
 					yield* p.expect(Locator.text('Live sync connected')).toExist()
+					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(1)
+					const changed = Locator.attr(
+						'aria-description',
+						'Plan changed after inventory update'
+					)
+					yield* p.expect(changed).toHaveText('Plan 1')
+					yield* p.click(HtmlLocator.role('tab', { name: 'Plan 1' }))
+					yield* p.expect(changed).toBeAbsent()
+					yield* p
+						.expect(HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }))
+						.toHaveValue('2')
 					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(1)
 					if (mode === 'room') {
 						expect(registry.get(roomState(game.id)).hosting).toBe(true)

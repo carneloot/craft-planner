@@ -124,6 +124,7 @@ const PlannerMessage = UiSchema.TaggedEnum({
 		qty: Schema.Number,
 		change: Schema.Record(Schema.String, Schema.Number),
 	},
+	ChangedPlanTab: {},
 	ClickedUndo: {},
 	ClickedShow: { item: Schema.String },
 	ChangedRoomInventory: {},
@@ -163,6 +164,7 @@ type SavedPlanMessage = Exclude<
 			| 'SyncChanged'
 			| 'InventorySyncChanged'
 			| 'RecordedCraft'
+			| 'ChangedPlanTab'
 			| 'ClickedUndo'
 			| 'ClickedShow'
 			| 'ClickedShowFinished'
@@ -280,7 +282,10 @@ export const Planner = Html.component({
 		liveInventory: false,
 		inventorySync: null,
 	}),
-	props: Schema.Struct({ gameId: Schema.String }),
+	props: Schema.Struct({
+		gameId: Schema.String,
+		planId: Schema.optionalKey(Schema.String),
+	}),
 	model: Schema.Struct({
 		tab: Tab,
 		/** Session-only graph presentation, retained while another tab is open. */
@@ -326,8 +331,21 @@ export const Planner = Html.component({
 		recorded: [],
 		showFinished: false,
 	}),
+	onPropsChange: (props, previous) =>
+		props.planId !== previous.planId
+			? PlannerMessage.ChangedPlanTab()
+			: undefined,
 	update: ($, message) => {
 		switch (message._tag) {
+			case 'ChangedPlanTab':
+				return $.evolve({
+					graphCollapsed: [],
+					focus: null,
+					open: null,
+					recorded: [],
+					copy: 'idle',
+					showFinished: false,
+				})
 			case 'ChangedRoomInventory':
 				return $.evolve({ recorded: [] })
 			case 'ClickedCopyLink':
@@ -805,6 +823,7 @@ export const Planner = Html.component({
 										.children('Nothing planned yet.')
 								: model.tab === 'graph'
 									? PlanGraph(h, {
+											key: h.props.planId ?? 'default',
 											props: {
 												gameId: h.props.gameId,
 												targets: saved.targets.map((target) => target.item),

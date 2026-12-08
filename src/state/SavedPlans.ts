@@ -51,27 +51,72 @@ export const localPlans = Atom.family((gameId: string) =>
 	}).pipe(Atom.keepAlive)
 )
 
+const SavedPlanTabs = Schema.Struct({
+	activeId: Schema.String,
+	tabs: Schema.Array(
+		Schema.Struct({
+			id: Schema.String,
+			name: Schema.String,
+			/** The original tab keeps using the existing saved plan storage. */
+			plan: Schema.optionalKey(SavedPlan),
+		})
+	),
+})
+
+/** Inventory remains in localPlans, independently of the selected plan tab. */
+export const PlanTabs = UiAtom.family(
+	Atom.family((gameId: string) =>
+		Atom.kvs({
+			runtime: browserStorage,
+			key: `craft-planner:2:${gameId}:tabs`,
+			schema: SavedPlanTabs,
+			defaultValue: () => ({
+				activeId: 'default',
+				tabs: [{ id: 'default', name: 'Plan 1' }],
+			}),
+		}).pipe(Atom.keepAlive)
+	),
+	{ name: 'PlanTabs', schema: SavedPlanTabs }
+)
+
 /** Targets and preferences stay personal; only inventory comes from the room. */
 export const SavedPlans = UiAtom.family(
 	Atom.family((gameId: string) =>
 		Atom.writable(
 			(get): SavedPlan => {
 				const local = get(localPlans(gameId))
+				const tabs = get(PlanTabs.family(gameId))
+				const plan = tabs.tabs.find((tab) => tab.id === tabs.activeId)?.plan
 				const room = get(roomState(gameId))
-				return room.id === null
-					? local
-					: { ...local, inventory: room.inventory }
+				return {
+					...(plan ?? local),
+					inventory: room.id === null ? local.inventory : room.inventory,
+				}
 			},
 			(ctx, next: SavedPlan) => {
 				const room = ctx.get(roomState(gameId))
-				if (room.id === null) {
-					ctx.set(localPlans(gameId), next)
-					return
-				}
 				const local = ctx.get(localPlans(gameId))
-				ctx.set(localPlans(gameId), { ...next, inventory: local.inventory })
+				const tabs = ctx.get(PlanTabs.family(gameId))
+				if (tabs.activeId === 'default') {
+					ctx.set(localPlans(gameId), {
+						...next,
+						inventory: room.id === null ? next.inventory : local.inventory,
+					})
+				} else {
+					ctx.set(PlanTabs.family(gameId), {
+						...tabs,
+						tabs: tabs.tabs.map((tab) =>
+							tab.id === tabs.activeId
+								? { ...tab, plan: { ...next, inventory: {} } }
+								: tab
+						),
+					})
+					if (room.id === null && next.inventory !== local.inventory)
+						ctx.set(localPlans(gameId), { ...local, inventory: next.inventory })
+				}
 				const changes = inventoryChanges(room.inventory, next.inventory)
 				if (
+					room.id !== null &&
 					room.status === 'connected' &&
 					!room.liveSync &&
 					Object.keys(changes).length > 0

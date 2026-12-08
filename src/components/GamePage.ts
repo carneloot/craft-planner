@@ -9,7 +9,7 @@ import { Command, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../routes.ts'
-import { Planner } from './Planner.ts'
+import { PlanWorkspace } from './PlanWorkspace.ts'
 import { RoomPanel } from './RoomPanel.ts'
 import { SettingsDialog } from './SettingsDialog.ts'
 import { formatQty } from './ui.ts'
@@ -175,7 +175,7 @@ export const GamePage = Html.component({
 					ChangedRoom: ({ id }) => GamePageMessage.ChangedRoom({ id }),
 				},
 			}),
-			Planner(h, { key: props.gameId, props: { gameId: props.gameId } })
+			PlanWorkspace(h, { key: props.gameId, props: { gameId: props.gameId } })
 		)
 	},
 })
