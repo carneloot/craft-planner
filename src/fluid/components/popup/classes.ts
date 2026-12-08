@@ -45,7 +45,7 @@ export const icon = (destructive?: boolean) =>
     tint(destructive),
   );
 export const check =
-  'text-foreground shrink-0 flex size-4 group-data-[size=compact]/popup:size-3.5 [&_svg]:size-full [&_path]:[stroke-dasharray:1] [&_path]:[stroke-dashoffset:1] [&_path]:transition-[stroke-dashoffset] [&_path]:duration-40 [&_path]:ease-in group-aria-selected/popup-row:[&_path]:[stroke-dashoffset:0] group-aria-checked/popup-row:[&_path]:[stroke-dashoffset:0] group-data-[selected=true]/popup-row:[&_path]:[stroke-dashoffset:0] motion-reduce:[&_path]:transition-none';
+  'text-foreground shrink-0 flex size-4 group-data-[size=compact]/popup:size-3.5 [&_svg]:size-full [&_path]:[stroke-dasharray:1] [&_path]:[stroke-dashoffset:-1] [&_path]:transition-[stroke-dashoffset] [&_path]:duration-40 [&_path]:ease-in group-aria-selected/popup-row:[&_path]:[stroke-dashoffset:0] group-aria-checked/popup-row:[&_path]:[stroke-dashoffset:0] group-data-[selected=true]/popup-row:[&_path]:[stroke-dashoffset:0] motion-reduce:[&_path]:transition-none';
 export const heading =
   'block px-2 py-1.5 shrink-0 text-muted-foreground text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)] group-data-[size=compact]/popup:text-[length:var(--fs-caption-compact,11px)] group-data-[size=compact]/popup:leading-[var(--lh-caption-compact,14px)]';
 export const separator = '-mx-1 my-1 h-px shrink-0 bg-border/60';

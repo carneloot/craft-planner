@@ -5,11 +5,10 @@ import { Html } from 'effect/ui/html';
 import { Combobox as KitCombobox } from 'effect/ui/kit';
 import { ComboboxChangeReason } from 'effect/ui/kit/Combobox';
 import { Schema } from 'effect';
-import { Plus, X } from 'lucide';
+import { ChevronDown, Plus, X } from 'lucide';
 import { Icon } from '../icons';
 import { createCandidate } from '../options';
 import { PopupVisuals, RowContent } from '../popup';
-import { path, svg } from '../svg';
 import { domMount } from '../dom-mount';
 import { mountCaretAfterInsert } from './behaviour';
 import { matches, type Filter } from './filter';
@@ -239,18 +238,7 @@ export interface ComboboxOptions<Msg> {
   readonly footer?: View.Content<Msg>;
 }
 
-const chevron = <Msg>() =>
-  svg<Msg>()
-    .attrs({
-      viewBox: '0 0 24 24',
-      fill: 'none',
-      stroke: 'currentColor',
-      'stroke-width': '2',
-      'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
-      'aria-hidden': 'true',
-    })
-    .children(path<Msg>().attr('d', 'm6 9 6 6 6-6'));
+const chevron = <Msg>() => Icon<Msg>(ChevronDown).attr('stroke-width', '2');
 
 /** Keeps the caret after typed text; see `mountCaretAfterInsert`. */
 export const CaretAfterInsert = domMount('CaretAfterInsert', mountCaretAfterInsert);
