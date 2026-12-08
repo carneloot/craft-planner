@@ -24,6 +24,31 @@ const pointsOf = (path: string) => {
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 	it.effect(
+		'keeps craft quantities visible alongside live activity and collection',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet'],
+					activities: {
+						Bars: {
+							label: 'Crafting',
+							detail: 'Crafting at Smelter',
+							running: true,
+						},
+					},
+					collections: {
+						Helmet: { label: 'Collect from storage', detail: 'Bars in chest' },
+					},
+				})
+				yield* p.expect(Locator.text('Craft 2× · Smelter')).toExist()
+				yield* p.expect(Locator.text('Craft 2× · By hand')).toExist()
+				yield* p.expect(Locator.text('Crafting')).toExist()
+				yield* p.expect(Locator.text('Collect from storage')).toExist()
+			})
+	)
+
+	it.effect(
 		'refits after crafting following collapse, but respects manual zoom',
 		() =>
 			Effect.gen(function* () {
@@ -96,7 +121,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 					cy! +
 						((Math.min(...positions.map((p) => p[1]!)) +
 							Math.max(...positions.map((p) => p[1]!)) +
-							64) /
+							80) /
 							2) *
 							scale!
 				).toBeCloseTo(300)
@@ -430,7 +455,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 						const [x, y] = node
 							.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
 							.map(Number)
-						return { x: x! + 110, y: y! + 32 }
+						return { x: x! + 110, y: y! + 40 }
 					})
 				for (const path of paths()) {
 					const points = pointsOf(path!)
@@ -456,8 +481,8 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 								const dx = Math.abs(endpoint[0]! - centre.x)
 								const dy = Math.abs(endpoint[1]! - centre.y)
 								return (
-									(Math.abs(dx - 110) < 0.001 && dy <= 32) ||
-									(Math.abs(dy - 32) < 0.001 && dx <= 110)
+									(Math.abs(dx - 110) < 0.001 && dy <= 40) ||
+									(Math.abs(dy - 40) < 0.001 && dx <= 110)
 								)
 							})
 						).toBe(true)
@@ -554,6 +579,40 @@ layer(
 	),
 	{ buildPerTest: true }
 )('PlanGraph craftable alternatives', (it) => {
+	it.effect(
+		'shows queued ingredient-group stock on its junction and details',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				registry.set(SavedPlans.family(game.id), {
+					...emptyPlan,
+					targets: [{ item: 'Wax', qty: 1 }],
+					inventory: { Reed: 2 },
+				})
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Wax'],
+					collections: {
+						'Any Fiber': {
+							label: 'In workstation',
+							detail: 'Loaded in station',
+							queued: true,
+						},
+					},
+				})
+				const junction = HtmlLocator.role('button', { name: /^Any Fiber for / })
+				yield* p.expect(junction).toHaveAccessibleName(/In workstation$/)
+				yield* p.keydown(junction, 'Enter')
+				yield* p
+					.expect(
+						HtmlLocator.role('note', {
+							name: 'Any Fiber ingredients in workstation',
+						})
+					)
+					.toExist()
+			})
+	)
+
 	it.effect(
 		'expands the selected alternative and recalculates when stock covers the group',
 		() =>

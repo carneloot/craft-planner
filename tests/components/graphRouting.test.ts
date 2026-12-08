@@ -19,14 +19,14 @@ it('reroutes around a moved obstacle without changing the connected cards', () =
 	const edges = [{ from: 'ingredient', to: 'craft' }]
 	try {
 		const before = router.route({ nodes, edges })[0]!
-		expect(before.every((p) => p.y === 32)).toBe(true)
+		expect(before.every((p) => p.y === 40)).toBe(true)
 		nodes[1]!.y = 0
 		const after = router.route({ nodes, edges })[0]!
 		expect(after).not.toEqual(before)
-		expect(after[0]).toMatchObject({ x: 220, y: 32 })
-		expect(after.at(-1)).toMatchObject({ x: 650, y: 32 })
+		expect(after[0]).toMatchObject({ x: 220, y: 40 })
+		expect(after.at(-1)).toMatchObject({ x: 650, y: 40 })
 		const inside = (p: Point, n: Point) =>
-			p.x > n.x && p.x < n.x + 220 && p.y > n.y && p.y < n.y + 64
+			p.x > n.x && p.x < n.x + 220 && p.y > n.y && p.y < n.y + 80
 		for (let i = 1; i < after.length; i++) {
 			const a = after[i - 1]!,
 				b = after[i]!

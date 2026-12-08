@@ -7,6 +7,7 @@ import { AtomRegistry } from 'effect/reactivity'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { collectionNotices } from '../../src/components/CollectionNotice.ts'
 import { InventoryImport } from '../../src/components/InventoryImport.ts'
 import {
 	type InventorySnapshot,
@@ -14,6 +15,7 @@ import {
 	readInventorySnapshot,
 	replaceInventory,
 } from '../../src/domain/inventory.ts'
+import { indexRecipes, planCrafting } from '../../src/domain/plan.ts'
 import { game, helmetPlan, uiLayer } from '../fixtures.ts'
 
 const snapshot: InventorySnapshot = {
@@ -57,6 +59,71 @@ const saved = {
 	...helmetPlan,
 	inventory: { Wood: 91, Ore: 2, 'progress:flame:3': 1, 'progress:altar:2': 1 },
 }
+
+it.each([
+	['running', '12345', 4, false, 'In workstation'],
+	['paused', '12345', 4, false, 'In workstation'],
+	['running', '12345', 4, true, 'Last known · In workstation'],
+	['running', '12345', 3, false, 'Collect from storage'],
+	['running', '98765', 4, false, 'Collect from storage'],
+	['running', 'unknown', 4, false, 'Collect from storage'],
+	['idle', '12345', 4, false, 'Collect from storage'],
+] as const)(
+	'distinguishes queued ingredients from stored output: %s %s %i stale=%s',
+	(state, recipeId, qty, stale, label) => {
+		const exported: InventorySnapshot = {
+			...snapshot,
+			containers: [
+				{
+					id: 'bag',
+					name: 'Bag',
+					kind: 'backpack',
+					items: [{ id: 'Ore', name: 'Ore', qty: 2 }],
+				},
+				{
+					id: 'chest',
+					name: 'Chest',
+					kind: 'chest',
+					items: [{ id: 'Ore', name: 'Ore', qty: 1 }],
+				},
+				{
+					id: 'station',
+					name: 'Smelter',
+					kind: 'workstation',
+					workstation: { state, recipeId },
+					items: [
+						{ id: 'Ore', name: 'Ore', qty },
+						{ id: 'Bars', name: 'Bars', qty: 1 },
+					],
+				},
+			],
+		}
+		const preview = inventoryPreview(
+			exported,
+			['bag', 'chest', 'station'],
+			{},
+			game
+		)
+		const plan = planCrafting(indexRecipes(game.recipes), helmetPlan.targets, {
+			...helmetPlan,
+			inventory: preview.inventory,
+		})
+		const notices = collectionNotices(
+			plan,
+			preview.inventory,
+			preview.access,
+			stale,
+			game
+		)
+		expect(notices.Bars?.label).toBe(label)
+		expect(notices.Ore?.label).toBe(label)
+		expect(notices.Helmet).toBeUndefined()
+		if (state === 'running' && recipeId === '12345' && qty === 3) {
+			expect(notices.Bars?.detail).toContain('1 Ore from Chest (1)')
+			expect(notices.Bars?.detail).not.toContain('Smelter')
+		}
+	}
+)
 
 it('matches native IDs independently of names, with explicit manual overrides', () => {
 	const exported: InventorySnapshot = {

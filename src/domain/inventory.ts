@@ -122,7 +122,14 @@ export const InventoryAccess = Schema.Record(
 	Schema.String,
 	Schema.Struct({
 		accessible: Count,
-		stored: Schema.Array(Schema.Struct({ name: Schema.String, qty: Count })),
+		stored: Schema.Array(
+			Schema.Struct({
+				name: Schema.String,
+				qty: Count,
+				/** Output currently being made by this source workstation. */
+				output: Schema.optionalKey(Schema.String),
+			})
+		),
 	})
 )
 export type InventoryAccess = typeof InventoryAccess.Type
@@ -203,7 +210,10 @@ export function inventoryPreview(
 	const inventory = new Map<string, number>()
 	const access: Record<
 		string,
-		{ accessible: number; stored: Array<{ name: string; qty: number }> }
+		{
+			accessible: number
+			stored: Array<{ name: string; qty: number; output?: string }>
+		}
 	> = {}
 	const sources = new Map<
 		string,
@@ -238,7 +248,16 @@ export function inventoryPreview(
 					(container.kind === 'chest' && container.craftingAccessible === true)
 				)
 					stock.accessible += stack.qty
-				else stock.stored.push({ name: container.name, qty: stack.qty })
+				else {
+					const output =
+						container.workstation &&
+						workstationOutput(container.workstation, game)
+					stock.stored.push({
+						name: container.name,
+						qty: stack.qty,
+						...(output ? { output } : {}),
+					})
+				}
 			}
 		}
 	}

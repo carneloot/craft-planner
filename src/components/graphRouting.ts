@@ -3,7 +3,7 @@ import { AvoidLib, type ConnRef, type Router, type ShapeRef } from 'libavoid-js'
 import type { RoutingInput } from './graphRoutingRpc.ts'
 
 export const NODE_WIDTH = 220
-export const NODE_HEIGHT = 64
+export const NODE_HEIGHT = 80
 
 export interface Point {
 	readonly x: number

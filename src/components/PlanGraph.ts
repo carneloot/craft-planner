@@ -1483,7 +1483,8 @@ export const PlanGraph = Html.component({
 													node.alternative?.item ?? node.item
 												] ?? 0)
 										const activity = h.props.activities?.[node.item]
-										const collection = h.props.collections?.[node.item]
+										const collection =
+											h.props.collections?.[node.choice?.group ?? node.item]
 										const done =
 											!node.spare &&
 											!node.alternative &&
@@ -1499,7 +1500,7 @@ export const PlanGraph = Html.component({
 													: formatQty(node.needed)
 										const stroke = isSelected
 											? 'var(--foreground)'
-											: collection
+											: collection && !collection.queued
 												? 'var(--color-ember)'
 												: done
 													? 'var(--color-moss)'
@@ -1624,7 +1625,7 @@ export const PlanGraph = Html.component({
 														? h.foreignObject
 																.attrs({
 																	x: '12',
-																	y: '34',
+																	y: '52',
 																	width: String(
 																		WIDTH - (canCollapse ? 64 : 24)
 																	),
@@ -1652,33 +1653,34 @@ export const PlanGraph = Html.component({
 																				true
 																			)
 																)
-														: [
-																done &&
-																	Icon(Check)
-																		.attrs({
-																			x: '12',
-																			y: '37',
-																			width: '12',
-																			height: '12',
-																			'stroke-width': '2',
-																		})
-																		.style({ color: 'var(--color-moss)' }),
-																h.svgText
-																	.attrs({
-																		x: done ? '28' : '12',
-																		y: '46',
-																		'font-size': '11',
-																		fill: done
-																			? 'var(--color-moss)'
-																			: 'var(--muted-foreground)',
-																	})
-																	.children(
-																		truncate(
-																			`${done ? 'Done · ' : ''}${subtitle(node, index)}`,
-																			(canCollapse ? 26 : 34) - (done ? 3 : 0)
-																		)
-																	),
-															]
+														: null,
+													[
+														done &&
+															Icon(Check)
+																.attrs({
+																	x: '12',
+																	y: '37',
+																	width: '12',
+																	height: '12',
+																	'stroke-width': '2',
+																})
+																.style({ color: 'var(--color-moss)' }),
+														h.svgText
+															.attrs({
+																x: done ? '28' : '12',
+																y: '46',
+																'font-size': '11',
+																fill: done
+																	? 'var(--color-moss)'
+																	: 'var(--muted-foreground)',
+															})
+															.children(
+																truncate(
+																	`${done ? 'Done · ' : ''}${subtitle(node, index)}`,
+																	(canCollapse ? 26 : 34) - (done ? 3 : 0)
+																)
+															),
+													]
 												)
 										)
 									})
@@ -1786,7 +1788,7 @@ export const PlanGraph = Html.component({
 							h.reads.room.liveSync ||
 							(h.reads.room.id !== null && h.reads.room.status !== 'connected'),
 						h.props.activities?.[selected.item],
-						h.props.collections?.[selected.item]
+						h.props.collections?.[selected.choice?.group ?? selected.item]
 					)
 			)
 		return h.div
