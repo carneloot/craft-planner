@@ -1,6 +1,6 @@
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
-import { type IconNode, SquareLibrary } from 'lucide'
+import { type IconNode, LogOut, SquareLibrary } from 'lucide'
 
 import { Icon } from '../fluid/components/icons'
 import { circle, path, svg } from '../fluid/components/svg'
@@ -67,6 +67,8 @@ export function AppRail<M, R = never>(
 	h: Html.H<M>,
 	options: {
 		readonly home: boolean
+		/** What leaving the current game ends, such as its room, if anything. */
+		readonly leaving?: string | null
 		/** The current game's pages, under Games. */
 		readonly pages?: ReadonlyArray<View.Content<M, R>>
 		readonly actions?: ReadonlyArray<View.Content<M, R>>
@@ -83,12 +85,21 @@ export function AppRail<M, R = never>(
 			h.a
 				.attrs({
 					href: AppRoute.Home.href(),
-					'aria-label': 'Games',
-					title: 'Games',
+					'aria-label': options.leaving ? 'Games, leaves this game' : 'Games',
+					'aria-description': options.leaving ?? undefined,
+					title: options.leaving ? `Games · ${options.leaving}` : 'Games',
 					'aria-current': options.home ? 'page' : undefined,
 				})
-				.class(railButton)
-				.children(Icon(SquareLibrary, { className: 'size-5' })),
+				.class(railButton, 'relative')
+				.children(
+					Icon(SquareLibrary, { className: 'size-5' }),
+					// An exit mark: leaving from here ends the room or live sync.
+					options.leaving &&
+						Icon(LogOut, {
+							className:
+								'absolute right-0.5 bottom-0.5 size-4 rounded-full bg-ember p-0.5 text-background',
+						})
+				),
 			...(options.pages ?? []),
 			h.div
 				.class('mt-auto flex flex-col items-center gap-1')

@@ -289,6 +289,65 @@ layer(uiLayer(), { buildPerTest: true })('App home', (it) => {
 })
 
 layer(uiLayer(undefined, '/enshrouded'), { buildPerTest: true })(
+	'App leaving a game',
+	(it) => {
+		it.effect(
+			'asks before leaving a room, keeps in-game moves, and stops asking when turned off',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					const router = yield* Router.Router
+					const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+					const games = HtmlLocator.role('link', { name: /^Games/ })
+					const dialog = HtmlLocator.role('dialog', {
+						name: 'Leave Enshrouded?',
+					})
+					// Solo with no live sync, Games just leaves.
+					yield* p.expect(games).toHaveAccessibleName('Games')
+					registry.set(roomState(game.id), {
+						...emptyRoom,
+						id: 'a'.repeat(32),
+						status: 'connected',
+					})
+					yield* p
+						.expect(games)
+						.toHaveAttribute(
+							'title',
+							'Games · Leaving Enshrouded will leave the room'
+						)
+					// Moving between the game's own pages never asks.
+					yield* router.navigate('/enshrouded/inventory')
+					yield* p.expect(dialog).toBeAbsent()
+					expect(router.location().url).toBe('/enshrouded/inventory')
+					yield* router.navigate('/')
+					yield* p.expect(dialog).toExist()
+					expect(router.location().url).toBe('/enshrouded/inventory')
+					yield* p.click(HtmlLocator.role('button', { name: 'Stay' }))
+					yield* p.expect(dialog).toBeAbsent()
+					expect(router.location().url).toBe('/enshrouded/inventory')
+					yield* router.navigate('/')
+					yield* p.change(
+						HtmlLocator.role('checkbox', { name: 'Don’t ask again' }),
+						{ checked: true }
+					)
+					yield* p.click(HtmlLocator.role('button', { name: 'Leave' }))
+					yield* p
+						.expect(
+							HtmlLocator.role('heading', { name: 'What are you crafting?' })
+						)
+						.toExist()
+					// The room is still set, but the setting now lets Games leave at once.
+					yield* router.navigate('/enshrouded')
+					yield* p.expect(Locator.text('Nothing planned yet.')).toExist()
+					yield* router.navigate('/')
+					yield* p.expect(dialog).toBeAbsent()
+					expect(router.location().url).toBe('/')
+				})
+		)
+	}
+)
+
+layer(uiLayer(undefined, '/enshrouded'), { buildPerTest: true })(
 	'App',
 	(it) => {
 		it.effect(

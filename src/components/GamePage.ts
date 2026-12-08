@@ -2,12 +2,14 @@ import { InventorySync } from '#domain/inventory'
 import { isEmptyPlan, PlanCode } from '#state/planLink'
 import { Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
-import { Settings } from '#state/Settings'
+import { ConfirmLeave, Settings } from '#state/Settings'
 import { Effect, Schema } from 'effect'
 import { Command, Component, Router, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
+import { Dialog } from 'effect/ui/kit'
 import { Package, Workflow } from 'lucide'
 
+import { Button as FluidButton } from '../fluid/components/button'
 import { AppRoute } from '../routes.ts'
 import { AppRail, RailLink } from './AppRail.ts'
 import { Inventory, LiveStock } from './Inventory.ts'
@@ -23,6 +25,12 @@ const GamePageMessage = UiSchema.TaggedEnum({
 	SyncChanged: { active: Schema.Boolean },
 	InventorySyncChanged: { state: InventorySync },
 	ReplacedInventory: {},
+	ChangedRoomState: {},
+	ChangedHold: {},
+	Leaving: { attempt: Router.Attempt },
+	ToggledDontAsk: { checked: Schema.Boolean },
+	CancelledLeave: {},
+	ConfirmedLeave: {},
 })
 
 type GamePageMessage = typeof GamePageMessage.Type
@@ -35,9 +43,91 @@ const roomOf = (route: AppRoute) =>
 
 const idle: LiveStock = { active: false, sync: null, replaced: 0 }
 
+const Rerun = Command.make('RerunRoute', {}, () =>
+	Effect.succeed(GamePageMessage.ChangedRoute())
+)
+
 const Start = Command.make('StartGame', {}, () =>
 	Effect.succeed(GamePageMessage.Started())
 )
+
+/** Asks before leaving a game whose room or live sync would end. */
+function LeaveDialog(
+	h: Html.H<GamePageMessage>,
+	options: {
+		readonly open: boolean
+		readonly game: string
+		readonly stakes: string
+		readonly dontAsk: boolean
+	}
+) {
+	return Dialog(h, {
+		props: { open: options.open, modal: true },
+		onEmit: {
+			RequestedOpen: () => undefined,
+			RequestedClose: () => GamePageMessage.CancelledLeave(),
+			Settled: () => undefined,
+		},
+		view: (dialog) =>
+			h.div.children(
+				dialog.portal(h.div)?.children(
+					dialog.backdrop(h.div.class('fixed inset-0 bg-black/50')),
+					dialog
+						.viewport(h.div.class('fixed inset-0 grid place-items-center p-4'))
+						.children(
+							dialog
+								.popup(
+									h.div.class(
+										'flex w-full max-w-md flex-col gap-4 rounded-xl border border-border bg-background p-5 shadow-xl'
+									)
+								)
+								.children(
+									dialog
+										.title(h.h2.class('text-lg font-semibold'))
+										.children(`Leave ${options.game}?`),
+									dialog
+										.description(h.p.class('text-sm text-muted-foreground'))
+										.children(
+											`This will ${options.stakes}. Your plans and last synced stock stay saved, and you can come back any time.`
+										),
+									h.label
+										.class(
+											'flex min-h-11 cursor-pointer items-center gap-2 text-sm'
+										)
+										.children(
+											h.input
+												.attrs({ type: 'checkbox' })
+												.checked(options.dontAsk)
+												.on('change', (event) =>
+													GamePageMessage.ToggledDontAsk({
+														checked: event.checked,
+													})
+												),
+											'Don’t ask again'
+										),
+									h.p
+										.class('-mt-2 text-xs text-muted-foreground')
+										.children('You can turn this back on in Settings.'),
+									h.div.class('flex flex-wrap justify-end gap-2').children(
+										FluidButton(h, {
+											children: 'Stay',
+											variant: 'ghost',
+											className: 'min-h-11',
+											onPress: GamePageMessage.CancelledLeave(),
+										}),
+										FluidButton(h, {
+											children: 'Leave',
+											variant: 'secondary',
+											className: 'min-h-11',
+											onPress: GamePageMessage.ConfirmedLeave(),
+										})
+									)
+								)
+						)
+				)
+			),
+	})
+}
 
 /** A keyed instance keeps reads and link imports scoped to the selected game. */
 export const GamePage = Html.component({
@@ -47,20 +137,34 @@ export const GamePage = Html.component({
 		name: Schema.String,
 		route: AppRoute,
 	}),
-	model: Schema.Struct({ live: LiveStock }),
+	model: Schema.Struct({
+		live: LiveStock,
+		/** A navigation out of this game waiting for the user to confirm it. */
+		leaving: Schema.NullOr(Router.Attempt),
+		dontAsk: Schema.Boolean,
+		/** Copies of the room and setting reads, which subscriptions can't see. */
+		inRoom: Schema.Boolean,
+		confirm: Schema.Boolean,
+		/** Lets one confirmed or in-game navigation through the block. */
+		passing: Schema.Boolean,
+	}),
 	/** Live sync restarts from scratch, as the inventory's own model does. */
-	restore: (model) => ({ ...model, live: idle }),
+	restore: (model) => ({ ...model, live: idle, leaving: null, passing: false }),
 	message: GamePageMessage,
 	reads: {
 		room: {
 			provider: Rooms,
 			select: (_model, props) => props.gameId,
-			onChange: () => GamePageMessage.ChangedPlan(),
+			onChange: () => GamePageMessage.ChangedRoomState(),
 		},
 		saved: {
 			provider: SavedPlans,
 			select: (_model, props) => props.gameId,
 			onChange: () => GamePageMessage.ChangedPlan(),
+		},
+		confirmLeave: {
+			provider: ConfirmLeave,
+			onChange: () => GamePageMessage.ChangedHold(),
 		},
 		settings: {
 			provider: Settings,
@@ -96,12 +200,44 @@ export const GamePage = Html.component({
 		}),
 	}),
 }).make({
-	init: ($) => $.set({ live: idle }).run(Start.make()),
+	init: ($) =>
+		$.set({
+			live: idle,
+			leaving: null,
+			dontAsk: false,
+			inRoom: false,
+			confirm: false,
+			passing: false,
+		}).run(Start.make()),
+	// Leaving the game closes its room connection and stops live sync, so ask.
+	subscriptions: ({ model }) => [
+		model.confirm &&
+			!model.passing &&
+			(model.inRoom || model.live.active) &&
+			Router.blocked('leave-game', (attempt) =>
+				GamePageMessage.Leaving({ attempt })
+			),
+	],
 	onPropsChange: () => GamePageMessage.ChangedRoute(),
 	update: ($, message) => {
+		// Subscriptions see only the Model, so it mirrors what leaving depends on.
+		const inRoom = $.reads.room.id !== null
+		const confirm = $.reads.confirmLeave
+		if (
+			message._tag === 'Started' &&
+			(inRoom !== $.model.inRoom || confirm !== $.model.confirm)
+		)
+			return $.evolve({ inRoom, confirm }).run(Start.make())
 		const route = $.props.route
 		const live = $.model.live
+		if (message._tag === 'ChangedRoute' && $.model.passing)
+			return $.evolve({ passing: false }).run(Rerun.make())
 		switch (message._tag) {
+			case 'ChangedHold':
+				return $.evolve({ confirm })
+			case 'ChangedRoomState':
+				if (inRoom !== $.model.inRoom) return $.evolve({ inRoom })
+				break
 			case 'SyncChanged':
 				return $.evolve({
 					live: { active: message.active, sync: null, replaced: live.replaced },
@@ -110,6 +246,34 @@ export const GamePage = Html.component({
 				return $.evolve({ live: { ...live, sync: message.state } })
 			case 'ReplacedInventory':
 				return $.evolve({ live: { ...live, replaced: live.replaced + 1 } })
+			case 'Leaving': {
+				const { attempt } = message
+				const href = attempt._tag === 'Go' ? null : attempt.href
+				const path = href && new URL(href, 'http://local').pathname
+				// Moving between this game's own pages keeps the room and sync.
+				const staying =
+					path !== null &&
+					(path === `/${$.props.gameId}` ||
+						path.startsWith(`/${$.props.gameId}/`))
+				// A retry is blocked too, so release the block for it in this update.
+				return staying
+					? $.evolve({ passing: true }).run(
+							Router.Retry.make({ attempt }).pipe(Command.asNoop)
+						)
+					: $.evolve({ leaving: attempt, dontAsk: false })
+			}
+			case 'ToggledDontAsk':
+				return $.evolve({ dontAsk: message.checked })
+			case 'CancelledLeave':
+				return $.evolve({ leaving: null })
+			case 'ConfirmedLeave': {
+				const attempt = $.model.leaving
+				if (!attempt) return $.model
+				const step = $.evolve({ leaving: null, passing: true }).run(
+					Router.Retry.make({ attempt }).pipe(Command.asNoop)
+				)
+				return $.model.dontAsk ? step.run(ConfirmLeave.set(false)) : step
+			}
 			case 'ChangedRoom': {
 				const params = { gameId: $.props.gameId }
 				const search = message.id ? { room: message.id } : {}
@@ -134,6 +298,7 @@ export const GamePage = Html.component({
 			plan && Schema.encodeSync(PlanCode)(plan)
 		if (
 			message._tag !== 'ChangedPlan' &&
+			message._tag !== 'ChangedRoomState' &&
 			linked !== undefined &&
 			code(linked) !== code(current)
 		) {
@@ -151,8 +316,18 @@ export const GamePage = Html.component({
 					)
 				)
 	},
-	view: (h) => {
+	view: (h, model) => {
 		const props = h.props
+		const room = h.reads.room
+		const live = model.live.active || (room.liveSync && room.hosting)
+		const stakes =
+			room.id !== null && live
+				? 'leave the room and stop live sync'
+				: room.id !== null
+					? 'leave the room'
+					: live
+						? 'stop live sync'
+						: null
 		const route = props.route
 		const roomId = roomOf(route)
 		const params = { gameId: props.gameId }
@@ -161,6 +336,7 @@ export const GamePage = Html.component({
 		return h.div.class('flex min-h-0 flex-1').children(
 			AppRail(h, {
 				home: false,
+				leaving: stakes && `Leaving ${props.name} will ${stakes}`,
 				pages: [
 					RailLink(h, {
 						href: AppRoute.Planner.href({ params, search }),
@@ -199,7 +375,13 @@ export const GamePage = Html.component({
 					.key('inventory')
 					.attr('hidden', inventory ? undefined : '')
 					.children(h.children.inventory())
-			)
+			),
+			LeaveDialog(h, {
+				open: model.leaving !== null,
+				game: props.name,
+				stakes: stakes ?? 'leave the room and stop live sync',
+				dontAsk: model.dontAsk,
+			})
 		)
 	},
 })

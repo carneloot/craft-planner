@@ -36,3 +36,14 @@ export const Theme = UiAtom.share(
 	}).pipe(Atom.keepAlive),
 	{ name: 'Theme', schema: ThemeChoice }
 )
+
+/** Whether leaving a game asks first while it has a room or live sync. */
+export const ConfirmLeave = UiAtom.share(
+	Atom.kvs({
+		runtime: browserStorage,
+		key: 'craft-planner:confirm-leave',
+		schema: Schema.Boolean,
+		defaultValue: () => true,
+	}).pipe(Atom.keepAlive),
+	{ name: 'ConfirmLeave', schema: Schema.Boolean }
+)
