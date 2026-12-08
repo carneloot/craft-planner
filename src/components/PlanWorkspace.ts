@@ -5,6 +5,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Mount, UiAtom, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
 import { Sortable, SortableList, Tabs } from 'effect/ui/kit'
+import { Plus, X } from 'lucide'
 
 import { Button as FluidButton } from '../fluid/components/button'
 import { Icon } from '../fluid/components/icons'
@@ -337,7 +338,7 @@ export const PlanWorkspace = Html.component({
 																	'click',
 																	Message.RequestedDelete({ id: tab.id })
 																)
-																.children(Icon('x').class('size-3.5'))
+																.children(Icon(X, { className: 'size-3.5' }))
 														)
 												)
 											),
@@ -351,7 +352,7 @@ export const PlanWorkspace = Html.component({
 												'mb-px grid size-11 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember'
 											)
 											.on('click', Message.RequestedAdd())
-											.children(Icon('plus').class('size-4'))
+											.children(Icon(Plus, { className: 'size-4' }))
 									),
 								sortable
 									.status(h.div.class('sr-only'))
