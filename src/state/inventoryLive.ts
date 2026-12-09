@@ -1,5 +1,5 @@
 import { InventoryBase, InventorySnapshot } from '#domain/inventory'
-import { ItemId } from '#domain/Recipe'
+import { GameId, ItemId } from '#domain/Recipe'
 import { DateTime, Effect, Predicate, Schema } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import {
@@ -107,7 +107,7 @@ const folderReadError = (error: unknown) => {
 
 export const readLiveInventory = Effect.fn('readLiveInventory')(function* (
 	source: typeof InventorySource.Type,
-	gameId: string
+	gameId: GameId
 ) {
 	const snapshot = yield* source.kind === 'folder'
 		? Effect.gen(function* () {

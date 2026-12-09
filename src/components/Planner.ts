@@ -10,10 +10,11 @@ import { IngredientChoice } from '#domain/planning/policy'
 import { craftSteps, materials as planMaterials } from '#domain/planning/views'
 import {
 	type GameData,
+	GameId,
 	ItemId,
+	itemName,
 	type Recipe,
 	RecipeId,
-	itemName,
 } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
@@ -287,7 +288,7 @@ type PlannerMessage = typeof PlannerMessage.Type
 function InventoryLink<M>(
 	h: Html.H<M>,
 	options: {
-		readonly gameId: string
+		readonly gameId: GameId
 		readonly roomId: string | null
 		readonly count: number
 		/** Present while this browser or the room host syncs live. */
@@ -367,7 +368,7 @@ const recipeLabel = (recipe: Recipe) =>
 export const Planner = Html.component({
 	name: 'Planner',
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		planId: Schema.optionalKey(Schema.String),
 		/** Live sync, owned by the game page so it outlives this view. */
 		live: Schema.optionalKey(LiveStock),

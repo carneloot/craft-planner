@@ -1,6 +1,6 @@
 import { InventorySync } from '#domain/inventory'
 import { IngredientChoice } from '#domain/planning/policy'
-import { ItemId, RecipeId, Stack } from '#domain/Recipe'
+import { GameId, ItemId, RecipeId, Stack } from '#domain/Recipe'
 import { Effect, Schema } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Atom, AtomRegistry } from 'effect/reactivity'
@@ -34,7 +34,7 @@ export const browserStorage = Atom.runtime(
 )
 
 /** Solo inventory stays in this browser, even while a room is open. */
-export const localPlans = Atom.family((gameId: string) =>
+export const localPlans = Atom.family((gameId: GameId) =>
 	Atom.kvs({
 		runtime: browserStorage,
 		key: `craft-planner:2:${gameId}`,
@@ -57,7 +57,7 @@ const SavedPlanTabs = Schema.Struct({
 
 /** Inventory remains in localPlans, independently of the selected plan tab. */
 export const PlanTabs = UiAtom.family(
-	Atom.family((gameId: string) =>
+	Atom.family((gameId: GameId) =>
 		Atom.kvs({
 			runtime: browserStorage,
 			key: `craft-planner:2:${gameId}:tabs`,
@@ -73,7 +73,7 @@ export const PlanTabs = UiAtom.family(
 
 /** Targets and preferences stay personal; only inventory comes from the room. */
 export const SavedPlans = UiAtom.family(
-	Atom.family((gameId: string) =>
+	Atom.family((gameId: GameId) =>
 		Atom.writable(
 			(get): SavedPlan => {
 				const local = get(localPlans(gameId))
@@ -126,7 +126,7 @@ export class SetLiveInventory extends Command.Service<SetLiveInventory>()(
 	'SetLiveInventory',
 	{
 		args: {
-			gameId: Schema.String,
+			gameId: GameId,
 			roomId: Schema.NullOr(Schema.String),
 			inventory: Schema.Record(ItemId, Schema.Number),
 			inventorySync: InventorySync,

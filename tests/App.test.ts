@@ -11,7 +11,7 @@ import { Locator } from 'effect/ui/testing'
 import { App } from '../src/App.ts'
 import { AppRoute } from '../src/routes.ts'
 import { emptyPlan, game, helmetPlan, uiLayer } from './fixtures.ts'
-import { itemId, recipeId } from './ids.ts'
+import { asGameId, itemId, recipeId } from './ids.ts'
 
 layer(
 	uiLayer(
@@ -438,19 +438,23 @@ layer(
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
 				const router = yield* Router.Router
-				registry.set(Settings.family('another-game'), { productionSpeed: 50 })
-				registry.set(SavedPlans.family('another-game'), emptyPlan)
+				registry.set(Settings.family(asGameId('another-game')), {
+					productionSpeed: 50,
+				})
+				registry.set(SavedPlans.family(asGameId('another-game')), emptyPlan)
 				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
 				expect(registry.get(SavedPlans.family(game.id))).toEqual(helmetPlan)
 				expect(registry.get(Settings.family(game.id))).toEqual({
 					productionSpeed: 200,
 				})
-				expect(registry.get(Settings.family('another-game'))).toEqual({
-					productionSpeed: 50,
-				})
-				expect(registry.get(SavedPlans.family('another-game'))).toEqual(
-					emptyPlan
+				expect(registry.get(Settings.family(asGameId('another-game')))).toEqual(
+					{
+						productionSpeed: 50,
+					}
 				)
+				expect(
+					registry.get(SavedPlans.family(asGameId('another-game')))
+				).toEqual(emptyPlan)
 				yield* p
 					.expect(HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }))
 					.toHaveValue('2')

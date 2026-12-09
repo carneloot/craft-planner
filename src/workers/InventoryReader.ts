@@ -1,3 +1,4 @@
+import { GameId } from '#domain/Recipe'
 import { BrowserWorker } from '@effect/platform-browser'
 import { Effect, Layer } from 'effect'
 import { RpcClient } from 'effect/rpc'
@@ -27,7 +28,7 @@ const RpcProtocol = RpcClient.layerProtocolWorker({
 
 /** A fresh scoped worker per file, released on success, failure or interruption. */
 export const readInventoryInWorker = Effect.fn('Inventory.readInWorker')(
-	function* (file: File, gameId: string) {
+	function* (file: File, gameId: GameId) {
 		const client = yield* RpcClient.make(InventoryRpc)
 		return yield* client.ReadInventory({ file, gameId })
 	},

@@ -1,4 +1,5 @@
 import { InventorySync } from '#domain/inventory'
+import { GameId } from '#domain/Recipe'
 import { isEmptyPlan, PlanCode } from '#state/planLink'
 import { Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
@@ -133,7 +134,7 @@ function LeaveDialog(
 export const GamePage = Html.component({
 	name: 'GamePage',
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		name: Schema.String,
 		route: AppRoute,
 	}),

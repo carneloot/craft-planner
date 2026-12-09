@@ -7,7 +7,7 @@ import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
 
 import { InventorySync } from './inventory'
-import { ItemId } from './Recipe.ts'
+import { GameId, ItemId } from './Recipe.ts'
 
 export const ROOM_LIMITS = {
 	messageBytes: 512 * 1024,
@@ -20,7 +20,7 @@ export const ROOM_LIMITS = {
 } as const
 
 export const RoomId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))
-export const RoomGameId = Schema.String.check(Schema.isBetweenLength(1, 128))
+export const RoomGameId = GameId.check(Schema.isBetweenLength(1, 128))
 export const RoomRevision = Schema.Number.check(
 	Schema.isInt(),
 	Schema.isGreaterThanOrEqualTo(0)

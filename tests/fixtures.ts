@@ -12,10 +12,10 @@ import { ReadInventory } from '../src/components/InventoryImport.ts'
 import { layoutGraph, LayoutGraph } from '../src/components/LayoutGraph.ts'
 import { readInventoryFile } from '../src/domain/inventory.ts'
 import { AppRoute } from '../src/routes.ts'
-import { itemId, recipeId } from './ids.ts'
+import { asGameId, itemId, recipeId } from './ids.ts'
 
 export const game: GameData = {
-	id: 'enshrouded',
+	id: asGameId('enshrouded'),
 	name: 'Enshrouded',
 	source: {
 		name: 'Test wiki',

@@ -1,5 +1,5 @@
 import { groupMembers } from '#domain/ingredients'
-import { type GameData, ItemId, itemName } from '#domain/Recipe'
+import { type GameData, GameId, ItemId, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -89,7 +89,7 @@ const empty = { query: '', selected: [], open: false }
 export const ItemPicker = Html.component({
 	name: 'ItemPicker',
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		scope: Scope,
 		label: Schema.String,
 		/** Shorter text for the empty field; defaults to the label. */

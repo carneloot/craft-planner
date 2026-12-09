@@ -6,10 +6,10 @@ import {
 	ingredientOptions,
 	recipeIngredients,
 } from './ingredients.ts'
-import { type GameData, ItemId, itemName } from './Recipe.ts'
+import { type GameData, type GameId, ItemId, itemName } from './Recipe.ts'
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-const isAltarProgress = (gameId: string, item: ItemId) =>
+const isAltarProgress = (gameId: GameId, item: ItemId) =>
 	gameId === 'enshrouded' && /^progress:(flame|altar):\d+$/.test(item)
 
 export const Workstation = Schema.Struct({
@@ -230,7 +230,7 @@ export const emptyInventorySync: InventorySync = {
 
 export const readInventoryFile = Effect.fn('Inventory.readFile')(function* (
 	file: File,
-	gameId: string
+	gameId: GameId
 ) {
 	if (file.size > 5 * 1024 * 1024)
 		return yield* Effect.fail(
@@ -243,7 +243,7 @@ export const readInventoryFile = Effect.fn('Inventory.readFile')(function* (
 	return yield* readInventorySnapshot(text, gameId)
 })
 
-export const readInventorySnapshot = (text: string, gameId: string) =>
+export const readInventorySnapshot = (text: string, gameId: GameId) =>
 	Schema.decodeUnknownEffect(Schema.fromJsonString(InventorySnapshot))(
 		text
 	).pipe(
@@ -377,7 +377,7 @@ export function inventoryPreview(
 export function replaceInventory(
 	current: Readonly<Record<ItemId, number>>,
 	incoming: Readonly<Record<ItemId, number>>,
-	gameId: string,
+	gameId: GameId,
 	flame?: Readonly<Record<ItemId, number>>
 ) {
 	return {

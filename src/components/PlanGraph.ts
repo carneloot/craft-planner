@@ -5,12 +5,13 @@ import { IngredientChoice, recipePolicy } from '#domain/planning/policy'
 import { GroupJunction, groupJunction } from '#domain/planning/views'
 import {
 	type GameData,
+	GameId,
 	type IngredientGroups,
 	ItemId,
+	itemName,
 	Recipe,
 	RecipeId,
 	Stack,
-	itemName,
 } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
@@ -787,7 +788,7 @@ function layoutOf(
 export const PlanGraph = Html.component({
 	name: 'PlanGraph',
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		targets: Schema.Array(ItemId),
 		/** Restores the previous graph instance's presentation after a tab switch. */
 		initialCollapsed: Schema.optionalKey(Schema.Array(Schema.String)),

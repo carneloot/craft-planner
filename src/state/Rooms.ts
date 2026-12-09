@@ -1,5 +1,5 @@
 import { InventorySync } from '#domain/inventory'
-import { ItemId } from '#domain/Recipe'
+import { GameId, ItemId } from '#domain/Recipe'
 import {
 	RoomRpcs,
 	RoomsApi,
@@ -49,7 +49,7 @@ export const emptyRoom: RoomState = {
 	error: null,
 }
 
-export const roomState = Atom.family((_gameId: string) =>
+export const roomState = Atom.family((_gameId: GameId) =>
 	Atom.make<RoomState>(emptyRoom).pipe(Atom.keepAlive)
 )
 export const Rooms = UiAtom.family(roomState, {
@@ -58,7 +58,7 @@ export const Rooms = UiAtom.family(roomState, {
 })
 
 /** A scoped connection consumes these writes in order through its RPC client. */
-export const roomWriter = Atom.family((_gameId: string) =>
+export const roomWriter = Atom.family((_gameId: GameId) =>
 	Atom.make<
 		| ((
 				changes: Readonly<Record<ItemId, number>>,
@@ -69,7 +69,7 @@ export const roomWriter = Atom.family((_gameId: string) =>
 	>(null).pipe(Atom.keepAlive)
 )
 
-export const roomLiveSync = Atom.family((_gameId: string) =>
+export const roomLiveSync = Atom.family((_gameId: GameId) =>
 	Atom.make<((active: boolean) => Effect.Effect<string | null>) | null>(
 		null
 	).pipe(Atom.keepAlive)
@@ -79,7 +79,7 @@ export class SetRoomLiveSync extends Command.Service<SetRoomLiveSync>()(
 	'SetRoomLiveSync',
 	{
 		args: {
-			gameId: Schema.String,
+			gameId: GameId,
 			id: Schema.NullOr(Schema.String),
 			active: Schema.Boolean,
 		},
@@ -137,7 +137,7 @@ export const CreateRoom = Command.make(
 	'CreateRoom',
 	{
 		args: {
-			gameId: Schema.String,
+			gameId: GameId,
 			inventory: Schema.Record(ItemId, Schema.Number),
 		},
 	},
@@ -159,7 +159,7 @@ export const CreateRoom = Command.make(
 )
 
 /** Disconnects discard unsent edits. Rejoining always loads server inventory. */
-export const roomConnection = (gameId: string, id: string) => {
+export const roomConnection = (gameId: GameId, id: string) => {
 	const url = new URL(`/api/rooms/${id}`, location.origin)
 	url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
 	url.searchParams.set('gameId', gameId)

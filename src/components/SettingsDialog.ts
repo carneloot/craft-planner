@@ -1,3 +1,4 @@
+import { GameId } from '#domain/Recipe'
 import { productionSpeeds } from '#domain/time'
 import { ConfirmLeave, Settings, Theme, ThemeChoice } from '#state/Settings'
 import { Schema, type Scope } from 'effect'
@@ -52,7 +53,7 @@ function SettingRow<M>(
 /** How the app looks, and the world settings that change a game's numbers. */
 export const SettingsDialog = Html.component({
 	name: 'SettingsDialog',
-	props: Schema.Struct({ gameId: Schema.String }),
+	props: Schema.Struct({ gameId: GameId }),
 	model: Schema.Struct({ open: Schema.Boolean }),
 	restore: false,
 	message: SettingsMessage,

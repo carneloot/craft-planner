@@ -20,7 +20,7 @@ import { TestClock } from 'effect/testing'
 import { afterEach, vi } from 'vitest'
 
 import { emptyPlan } from '../fixtures.ts'
-import { itemId } from '../ids.ts'
+import { asGameId, itemId } from '../ids.ts'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -56,7 +56,7 @@ const connectRoom = Effect.gen(function* () {
 		}
 	}
 	vi.stubGlobal('WebSocket', TestSocket)
-	const gameId = 'queue-test'
+	const gameId = asGameId('queue-test')
 	const snapshot: RoomSnapshot = {
 		id: 'a'.repeat(32),
 		gameId,
@@ -360,9 +360,9 @@ it.effect(
 				targets: [{ item: itemId('Helmet'), qty: 3 }],
 				inventory: { Ore: 17, Coal: 4 },
 			}
-			const gameId = 'future-game'
+			const gameId = asGameId('future-game')
 			registry.set(localPlans(gameId), solo)
-			registry.set(localPlans('other-game'), {
+			registry.set(localPlans(asGameId('other-game')), {
 				...emptyPlan,
 				inventory: { Ore: 99 },
 			})
@@ -406,7 +406,9 @@ it.effect(
 				Wood: 21,
 				Ash: 0,
 			})
-			expect(registry.get(SavedPlans.family('other-game')).inventory).toEqual({
+			expect(
+				registry.get(SavedPlans.family(asGameId('other-game'))).inventory
+			).toEqual({
 				Ore: 99,
 			})
 			registry.set(roomState(gameId), {

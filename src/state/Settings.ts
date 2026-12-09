@@ -1,3 +1,4 @@
+import { GameId } from '#domain/Recipe'
 import { Schema } from 'effect'
 import { Atom } from 'effect/reactivity'
 import { UiAtom } from 'effect/ui'
@@ -12,7 +13,7 @@ export const GameSettings = Schema.Struct({
 export type GameSettings = Schema.Schema.Type<typeof GameSettings>
 
 export const Settings = UiAtom.family(
-	Atom.family((gameId: string) =>
+	Atom.family((gameId: GameId) =>
 		Atom.kvs({
 			runtime: browserStorage,
 			key: `craft-planner:${gameId}:settings`,

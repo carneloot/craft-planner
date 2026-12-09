@@ -1,3 +1,4 @@
+import { GameId } from '#domain/Recipe'
 import { RoomId } from '#domain/room'
 import { CreateRoom, roomConnection, Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
@@ -37,7 +38,7 @@ const Events = UiSchema.TaggedEnum({
 
 const CopyInvite = Command.make(
 	'CopyRoomInvite',
-	{ args: { gameId: Schema.String, id: Schema.String } },
+	{ args: { gameId: GameId, id: Schema.String } },
 	({ gameId, id }) =>
 		Effect.gen(function* () {
 			const clipboard = yield* Clipboard.Clipboard
@@ -61,7 +62,7 @@ const CopyInvite = Command.make(
 export const RoomPanel = Html.component({
 	name: 'RoomPanel',
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		roomId: Schema.NullOr(Schema.String),
 	}),
 	model: Schema.Struct({

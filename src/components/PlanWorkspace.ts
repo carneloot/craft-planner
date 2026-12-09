@@ -1,3 +1,4 @@
+import { GameId } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { localPlans, PlanTabs, SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Effect, Schema, Stream } from 'effect'
@@ -114,7 +115,7 @@ function CloseDialog(h: Html.H<Message>, name: string | undefined) {
 export const PlanWorkspace = Html.component({
 	name: 'PlanWorkspace',
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		gameName: Schema.String,
 		live: LiveStock,
 		roomId: Schema.NullOr(Schema.String),

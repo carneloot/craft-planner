@@ -12,6 +12,10 @@ export type ItemId = typeof ItemId.Type
 export const RecipeId = Schema.String.pipe(Schema.brand('RecipeId'))
 export type RecipeId = typeof RecipeId.Type
 
+/** A game's stable ID, which also names its recipe file. */
+export const GameId = Schema.String.pipe(Schema.brand('GameId'))
+export type GameId = typeof GameId.Type
+
 export const Stack = Schema.Struct({ item: ItemId, qty: Schema.Number })
 export type Stack = Schema.Schema.Type<typeof Stack>
 
@@ -52,7 +56,7 @@ export const Recipe = Schema.Struct({
 export type Recipe = Schema.Schema.Type<typeof Recipe>
 
 export const GameData = Schema.Struct({
-	id: Schema.String,
+	id: GameId,
 	name: Schema.String,
 	source: Schema.Struct({
 		name: Schema.String,
@@ -75,5 +79,5 @@ export const itemName = (game: GameData | undefined, item: ItemId) =>
 
 export class GameNotFound extends Schema.TaggedError<GameNotFound>()(
 	'GameNotFound',
-	{ id: Schema.String }
+	{ id: GameId }
 ) {}

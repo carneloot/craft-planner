@@ -5,7 +5,7 @@ import {
 	recipeIngredients,
 } from '#domain/ingredients'
 import { stockForCraft } from '#domain/planning/views'
-import { type GameData, ItemId, itemName } from '#domain/Recipe'
+import { type GameData, GameId, ItemId, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { Rooms } from '#state/Rooms'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
@@ -46,7 +46,7 @@ export const RecordCraftEvents = UiSchema.TaggedEnum({
 export const RecordCraft = Html.component({
 	name: 'RecordCraft',
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		item: ItemId,
 		cancellable: Schema.Boolean,
 		disabled: Schema.optionalKey(Schema.Boolean),

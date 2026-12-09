@@ -8,7 +8,7 @@ import {
 	workstationLabels,
 	workstationOutput,
 } from '#domain/inventory'
-import { ItemId, itemName } from '#domain/Recipe'
+import { GameId, ItemId, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import {
 	InventoryLiveSelection,
@@ -123,7 +123,7 @@ const InventoryContent = Html.component({
 	name: 'Inventory',
 	restore: false,
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		/** Whether the page is open; leaving it drops a pending clear or import. */
 		shown: Schema.Boolean,
 	}),

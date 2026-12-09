@@ -13,7 +13,7 @@ import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { createRoomRuntime } from '../../src/server/local'
-import { itemId } from '../ids.ts'
+import { asGameId, itemId } from '../ids.ts'
 
 let runtime: Miniflare
 let persist: string
@@ -53,7 +53,7 @@ const create = (inventory: Record<string, number> = { Wood: 10 }) =>
 		const baseUrl = String(yield* Effect.promise(() => runtime.ready))
 		const client = yield* HttpApiClient.make(RoomsApi, { baseUrl })
 		return yield* client.rooms.create({
-			payload: { gameId: 'test-game', inventory },
+			payload: { gameId: asGameId('test-game'), inventory },
 		})
 	}).pipe(Effect.provide(FetchHttpClient.layer))
 
@@ -70,8 +70,9 @@ const connect = (id: string) =>
 		const context = yield* Layer.build(protocol)
 		const rpc = yield* RpcClient.make(RoomRpcs).pipe(Effect.provide(context))
 		const snapshots = yield* Queue.make<RoomSnapshot>()
-		yield* Stream.runForEach(rpc.watch({ gameId: 'test-game' }), (snapshot) =>
-			Queue.offer(snapshots, snapshot)
+		yield* Stream.runForEach(
+			rpc.watch({ gameId: asGameId('test-game') }),
+			(snapshot) => Queue.offer(snapshots, snapshot)
 		).pipe(Effect.forkScoped)
 		return {
 			rpc,

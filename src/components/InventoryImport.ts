@@ -5,7 +5,7 @@ import {
 	replaceInventory,
 	workstationLabels,
 } from '#domain/inventory'
-import { ItemId, itemName } from '#domain/Recipe'
+import { GameId, ItemId, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import {
 	InventoryLiveSelection,
@@ -65,7 +65,7 @@ export const InventoryImportEvents = UiSchema.TaggedEnum({
 
 const ChooseInventoryFolder = Command.make(
 	'ChooseInventoryFolder',
-	{ args: { gameId: Schema.String, request: Schema.Number } },
+	{ args: { gameId: GameId, request: Schema.Number } },
 	({ gameId, request }) =>
 		Effect.gen(function* () {
 			const folder = yield* Effect.tryPromise({
@@ -103,7 +103,7 @@ const ConnectInventoryApi = Command.make(
 	{
 		args: {
 			source: InventorySource,
-			gameId: Schema.String,
+			gameId: GameId,
 			request: Schema.Number,
 		},
 	},
@@ -130,7 +130,7 @@ export class ReadInventory extends Command.Service<ReadInventory>()(
 	{
 		args: {
 			file: Schema.instanceOf(File),
-			gameId: Schema.String,
+			gameId: GameId,
 			request: Schema.Number,
 		},
 		success: ImportMessage.cases.ReadFile,
@@ -154,7 +154,7 @@ export const InventoryImport = Html.component({
 	name: 'InventoryImport',
 	restore: false,
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		live: Schema.optionalKey(Schema.Boolean),
 	}),
 	model: Schema.Struct({
