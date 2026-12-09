@@ -9,7 +9,7 @@ import {
 	SavedPlan,
 	SavedPlans,
 } from '#state/SavedPlans'
-import { Effect, Schema, Stream } from 'effect'
+import { Effect, Equal, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Mount, UiAtom, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
@@ -66,16 +66,13 @@ export class ComparePlans extends Command.Service<ComparePlans>()(
 		Effect.gen(function* () {
 			const context = yield* Effect.context<GetPlan>()
 			const planned = (gameId: GameId, plan: SavedPlan) =>
-				GetPlan.get(planArgs(gameId, plan)).pipe(
-					Effect.result,
-					Effect.map((result) => JSON.stringify(result))
-				)
+				Effect.result(GetPlan.get(planArgs(gameId, plan)))
 			return ({ gameId, tabs, previous, inventory }) =>
 				Effect.filter(tabs, ({ plan }) =>
 					Effect.zipWith(
 						planned(gameId, { ...plan, inventory: previous }),
 						planned(gameId, { ...plan, inventory }),
-						(before, after) => before !== after
+						(before, after) => !Equal.equals(before, after)
 					)
 				).pipe(
 					Effect.map((tabs) =>
@@ -218,8 +215,7 @@ export const PlanWorkspace = Html.component({
 				const inventory = $.reads.saved.inventory
 				const previous = $.model.inventory
 				const inventoryChanged =
-					previous !== null &&
-					JSON.stringify(previous) !== JSON.stringify(inventory)
+					previous !== null && !Equal.equals(previous, inventory)
 				const next = $.evolve({
 					inventory,
 					changed: $.model.changed.filter(

@@ -2,7 +2,7 @@ import { InventorySync } from '#domain/inventory'
 import { IngredientChoice } from '#domain/planning/policy'
 import { GameId, ItemId, RecipeId, Stack } from '#domain/Recipe'
 import { RoomId } from '#domain/room'
-import { Effect, Schema } from 'effect'
+import { Effect, Equal, Schema } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { Command, UiAtom } from 'effect/ui'
@@ -154,8 +154,7 @@ export class SetLiveInventory extends Command.Service<SetLiveInventory>()(
 						const changes = inventoryChanges(room.inventory, inventory)
 						if (
 							Object.keys(changes).length > 0 ||
-							JSON.stringify(inventorySync) !==
-								JSON.stringify(room.inventorySync)
+							!Equal.equals(inventorySync, room.inventorySync)
 						)
 							registry.get(roomWriter(gameId))?.(changes, 'live', inventorySync)
 					}
