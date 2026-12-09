@@ -11,6 +11,7 @@ import {
 import { GameId, ItemId, itemName } from '#domain/Recipe'
 import { RoomId } from '#domain/room'
 import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
 import {
 	InventoryLiveSelection,
 	isInventoryReload,
@@ -36,7 +37,7 @@ import { Button as FluidButton } from '../fluid/components/button'
 import { Input } from '../fluid/components/input'
 import { InventoryImport } from './InventoryImport.ts'
 import { ItemPicker } from './ItemPicker.ts'
-import { catalogFor, planFor } from './plans.ts'
+import { planArgs } from './plans.ts'
 import { parseQty, QtyInput } from './ui.ts'
 
 const PAGE_SIZE = 40
@@ -162,6 +163,10 @@ const InventoryContent = Html.component({
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
+		plan: {
+			query: GetPlan,
+			args: ({ props, reads }) => planArgs(props.gameId, reads.saved),
+		},
 	},
 }).make({
 	init: () => ({
@@ -642,10 +647,8 @@ const InventoryContent = Html.component({
 				([item, qty]) => qty > 0 && !Object.hasOwn(retained, item)
 			)
 		const planItems = new Set(
-			AsyncResult.isSuccess(h.queries.game)
-				? planFor(catalogFor(h.queries.game.value), saved).nodes.map(
-						(node) => node.item
-					)
+			AsyncResult.isSuccess(h.queries.plan)
+				? h.queries.plan.value.nodes.map((node) => node.item)
 				: []
 		)
 		for (const item of planItems)
