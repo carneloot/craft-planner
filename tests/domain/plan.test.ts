@@ -1,9 +1,16 @@
-import { planCrafting, type PlanOptions } from '#domain/plan'
+import {
+	planCrafting as planCraftingResult,
+	type PlanOptions,
+} from '#domain/plan'
 import { catalogOf } from '#domain/planning/catalog'
 import type { IngredientGroups, ItemId, Recipe } from '#domain/Recipe'
+import { Result } from 'effect'
 import { describe, expect, it } from 'vitest'
 
 import { itemId, recipeId } from '../ids.ts'
+
+const planCrafting = (...args: Parameters<typeof planCraftingResult>) =>
+	Result.getOrThrow(planCraftingResult(...args))
 
 const recipe = (
 	id: string,
@@ -769,10 +776,19 @@ describe('planCrafting', () => {
 		)
 		// Two quantity-1 crafts cost 10 I, not the quantity-2 table's 9 I.
 		expect(raw(repeated)).toEqual({ Essence: 1 })
-		expect(() =>
-			plan([['Unknown', 1]], { ingredientGroups }, [
-				recipe('unknown', ['Unknown', 1], [['Essence', 3]]),
-			])
-		).toThrow('No verified costs for Essence at required quantity 3')
+		const missing = planCraftingResult(
+			catalogOf(
+				[recipe('unknown', ['Unknown', 1], [['Essence', 3]])],
+				ingredientGroups
+			),
+			[{ item: itemId('Unknown'), qty: 1 }],
+			none
+		)
+		expect(Result.isFailure(missing) && missing.failure).toMatchObject({
+			_tag: 'MissingGroupCost',
+			group: 'Essence',
+			qty: 3,
+			message: 'No verified costs for Essence at required quantity 3',
+		})
 	})
 })

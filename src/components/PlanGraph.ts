@@ -18,7 +18,7 @@ import { GetGame } from '#queries/GetGame'
 import { Rooms } from '#state/Rooms'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
-import { Duration, Schema } from 'effect'
+import { Duration, Result, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -670,14 +670,16 @@ function alternativeGraph(
 		for (const option of craftable) {
 			if (option === chosen) continue
 			const switched = choiceGraph(
-				planCrafting(catalog, saved.targets, {
-					...saved,
-					inProgress,
-					ingredientChoice: {
-						...saved.ingredientChoice,
-						[choice.group]: option.item,
-					},
-				}),
+				Result.getOrThrow(
+					planCrafting(catalog, saved.targets, {
+						...saved,
+						inProgress,
+						ingredientChoice: {
+							...saved.ingredientChoice,
+							[choice.group]: option.item,
+						},
+					})
+				),
 				game.ingredientGroups ?? {},
 				saved.inventory,
 				targets

@@ -1,12 +1,15 @@
 import { craftChange } from '#domain/craft'
-import { planCrafting } from '#domain/plan'
+import { planCrafting as planCraftingResult } from '#domain/plan'
 import { catalogOf } from '#domain/planning/catalog'
 import { GameData } from '#domain/Recipe'
-import { Schema } from 'effect'
+import { Schema, Result } from 'effect'
 import { describe, expect, it } from 'vitest'
 
 import bundled from '../../public/games/dont-starve-together.json'
 import { itemId, recipeId } from '../ids.ts'
+
+const planCrafting = (...args: Parameters<typeof planCraftingResult>) =>
+	Result.getOrThrow(planCraftingResult(...args))
 
 const game = Schema.decodeUnknownSync(GameData)(bundled)
 const catalog = catalogOf(game.recipes, game.ingredientGroups)

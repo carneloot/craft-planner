@@ -1,4 +1,4 @@
-import { planCrafting } from '#domain/plan'
+import { planCrafting as planCraftingResult } from '#domain/plan'
 import { catalogOf } from '#domain/planning/catalog'
 import { resolveGroup } from '#domain/planning/groups'
 import { stockLedger } from '#domain/planning/ledger'
@@ -6,9 +6,13 @@ import { craftingOrder } from '#domain/planning/order'
 import { recipePolicy } from '#domain/planning/policy'
 import { groupJunction } from '#domain/planning/views'
 import type { IngredientGroups, Stack } from '#domain/Recipe'
+import { Result } from 'effect'
 import { expect, it } from 'vitest'
 
 import { itemId, recipeId } from '../ids.ts'
+
+const planCrafting = (...args: Parameters<typeof planCraftingResult>) =>
+	Result.getOrThrow(planCraftingResult(...args))
 
 it('orders consumers before shared ingredients and marks only the edge that loops', () => {
 	const inputs: Record<string, string[]> = {

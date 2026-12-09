@@ -1,12 +1,19 @@
 import { groupMembers } from '#domain/ingredients'
-import { Plan, planCrafting, type PlanOptions } from '#domain/plan'
+import {
+	Plan,
+	planCrafting as planCraftingResult,
+	type PlanOptions,
+} from '#domain/plan'
 import { Catalog, catalogOf } from '#domain/planning/catalog'
 import { GameData, type ItemId, type Stack } from '#domain/Recipe'
-import { Schema } from 'effect'
+import { Schema, Result } from 'effect'
 import { expect, it } from 'vitest'
 
 import dontStarveTogether from '../../public/games/dont-starve-together.json'
 import enshrouded from '../../public/games/enshrouded.json'
+
+const planCrafting = (...args: Parameters<typeof planCraftingResult>) =>
+	Result.getOrThrow(planCraftingResult(...args))
 
 const close = (a: number, b: number) => Math.abs(a - b) < 1e-6
 

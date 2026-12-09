@@ -4,6 +4,7 @@ import { planOptions } from '#domain/planning/request'
 import type { GameData, ItemId } from '#domain/Recipe'
 import { indexUses, type UsesIndex } from '#domain/uses'
 import type { SavedPlan } from '#state/SavedPlans'
+import { Result } from 'effect'
 
 import type { ItemKind } from './ui.ts'
 
@@ -40,7 +41,9 @@ export function planFor(
 	const key = JSON.stringify(inProgress ?? {})
 	let plan = byProgress.get(key)
 	if (!plan) {
-		plan = planCrafting(catalog, saved.targets, planOptions(saved, inProgress))
+		plan = Result.getOrThrow(
+			planCrafting(catalog, saved.targets, planOptions(saved, inProgress))
+		)
 		byProgress.set(key, plan)
 	}
 	return plan

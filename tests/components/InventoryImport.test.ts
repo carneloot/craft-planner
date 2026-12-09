@@ -3,7 +3,7 @@ import { GetGame } from '#queries/GetGame'
 import { emptyRoom, roomState } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
 import { expect, it, layer } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Result } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
@@ -18,7 +18,7 @@ import {
 	replaceInventory,
 	workstationInProgress,
 } from '../../src/domain/inventory.ts'
-import { planCrafting } from '../../src/domain/plan.ts'
+import { planCrafting as planCraftingResult } from '../../src/domain/plan.ts'
 import { catalogOf } from '../../src/domain/planning/catalog.ts'
 import { game, helmetPlan, uiLayer } from '../fixtures.ts'
 import {
@@ -29,6 +29,9 @@ import {
 	itemId,
 	recipeId,
 } from '../ids.ts'
+
+const planCrafting = (...args: Parameters<typeof planCraftingResult>) =>
+	Result.getOrThrow(planCraftingResult(...args))
 
 const snapshot: InventorySnapshot = {
 	version: 1,

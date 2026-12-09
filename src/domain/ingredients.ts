@@ -45,7 +45,20 @@ export function groupMembers(
 			]
 }
 
-/** Native costs for one recipe input, before multiplying by recipe batches. */
+/** A batch group is used at a quantity its data has no verified costs for. */
+export class MissingGroupCost extends Schema.TaggedError<MissingGroupCost>()(
+	'MissingGroupCost',
+	{ group: ItemId, qty: Schema.Number }
+) {
+	override get message() {
+		return `No verified costs for ${this.group} at required quantity ${this.qty}`
+	}
+}
+
+/**
+ * Native costs for one recipe input, before multiplying by recipe batches.
+ * Throws MissingGroupCost; planCrafting turns it into a failed Result.
+ */
 export function ingredientOptions(
 	input: Stack,
 	groups: IngredientGroups = {}
@@ -55,10 +68,7 @@ export function ingredientOptions(
 	if (group.mode !== 'batches')
 		return group.members.map((item) => ({ item, qty: input.qty }))
 	const costs = group.costs[String(input.qty)]
-	if (!costs)
-		throw new Error(
-			`No verified costs for ${input.item} at required quantity ${input.qty}`
-		)
+	if (!costs) throw new MissingGroupCost({ group: input.item, qty: input.qty })
 	return costs
 }
 

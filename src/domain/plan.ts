@@ -1,6 +1,6 @@
-import { Schema } from 'effect'
+import { Result, Schema } from 'effect'
 
-import { Consumer } from './ingredients.ts'
+import { Consumer, MissingGroupCost } from './ingredients.ts'
 import type { Catalog } from './planning/catalog.ts'
 import { expandPlan } from './planning/expand.ts'
 import { hasCraftableShortfall, reservationsOf } from './planning/groups.ts'
@@ -113,9 +113,16 @@ export function planCrafting(
 	catalog: Catalog,
 	targets: ReadonlyArray<Stack>,
 	options: PlanOptions
-): Plan {
-	const stockRound = expandPlan(catalog, targets, options)
-	return hasCraftableShortfall(stockRound, catalog, options)
-		? expandPlan(catalog, targets, options, reservationsOf(stockRound))
-		: stockRound
+): Result.Result<Plan, MissingGroupCost> {
+	try {
+		const stockRound = expandPlan(catalog, targets, options)
+		return Result.succeed(
+			hasCraftableShortfall(stockRound, catalog, options)
+				? expandPlan(catalog, targets, options, reservationsOf(stockRound))
+				: stockRound
+		)
+	} catch (error) {
+		if (error instanceof MissingGroupCost) return Result.fail(error)
+		throw error
+	}
 }
