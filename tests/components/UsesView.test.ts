@@ -6,6 +6,7 @@ import { Locator } from 'effect/ui/testing'
 
 import { UsesView } from '../../src/components/UsesView.ts'
 import { game } from '../fixtures.ts'
+import { itemId } from '../ids.ts'
 
 const Uses = Html.component({
 	name: 'UsesViewTest',
@@ -19,7 +20,7 @@ const Uses = Html.component({
 	view: (h, item) =>
 		UsesView(h, {
 			game,
-			item,
+			item: itemId(item),
 			onShowUses: (item) => item,
 			onPlan: (item) => `plan:${item}`,
 		}),

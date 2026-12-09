@@ -1,7 +1,7 @@
 import { planCrafting, type Plan } from '#domain/plan'
 import { type Catalog, catalogOf } from '#domain/planning/catalog'
 import { planOptions } from '#domain/planning/request'
-import type { GameData } from '#domain/Recipe'
+import type { GameData, ItemId } from '#domain/Recipe'
 import { indexUses, type UsesIndex } from '#domain/uses'
 import type { SavedPlan } from '#state/SavedPlans'
 
@@ -25,7 +25,7 @@ const plans = new WeakMap<Catalog, WeakMap<SavedPlan, Map<string, Plan>>>()
 export function planFor(
 	catalog: Catalog,
 	saved: SavedPlan,
-	inProgress?: Readonly<Record<string, number>>
+	inProgress?: Readonly<Record<ItemId, number>>
 ) {
 	let byPlan = plans.get(catalog)
 	if (!byPlan) {
@@ -54,8 +54,8 @@ export function planFor(
 export function kindsFor(
 	catalog: Catalog,
 	plan?: Plan,
-	targets: ReadonlyArray<{ readonly item: string }> = []
-): (item: string) => ItemKind {
+	targets: ReadonlyArray<{ readonly item: ItemId }> = []
+): (item: ItemId) => ItemKind {
 	const targetItems = new Set(targets.map((target) => target.item))
 	const crafted = new Map(
 		plan?.nodes.map((node) => [node.item, node.kind === 'craft'])

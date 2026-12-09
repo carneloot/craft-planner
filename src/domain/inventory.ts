@@ -1,4 +1,4 @@
-import { DateTime, Effect, Option, Schema } from 'effect'
+import { DateTime, Effect, Option, Record as Rec, Schema } from 'effect'
 
 import {
 	allocateIngredients,
@@ -6,10 +6,10 @@ import {
 	ingredientOptions,
 	recipeIngredients,
 } from './ingredients.ts'
-import { type GameData, itemName } from './Recipe.ts'
+import { type GameData, ItemId, itemName } from './Recipe.ts'
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-const isAltarProgress = (gameId: string, item: string) =>
+const isAltarProgress = (gameId: string, item: ItemId) =>
 	gameId === 'enshrouded' && /^progress:(flame|altar):\d+$/.test(item)
 
 export const Workstation = Schema.Struct({
@@ -50,8 +50,8 @@ export function workstationOutput(
 export function workstationInProgress(
 	stations: ReadonlyArray<typeof LiveWorkstation.Type>,
 	game: GameData
-): Record<string, number> {
-	const result: Record<string, number> = {}
+): Record<ItemId, number> {
+	const result: Record<ItemId, number> = {}
 	for (const station of stations) {
 		const output = workstationOutput(station, game)
 		if (!output) continue
@@ -67,7 +67,7 @@ export function workstationInProgress(
 
 function workstationQuantity(
 	station: typeof Workstation.Type,
-	inventory: Readonly<Record<string, number>>,
+	inventory: Readonly<Record<ItemId, number>>,
 	game: GameData
 ) {
 	const output = workstationOutput(station, game)
@@ -95,7 +95,7 @@ function workstationQuantity(
 			inventory,
 			game.ingredientGroups
 		)
-		const demand = new Map<string, number>()
+		const demand = new Map<ItemId, number>()
 		for (const input of inputs)
 			demand.set(input.item, (demand.get(input.item) ?? 0) + input.qty)
 		if ([...demand].every(([item, qty]) => allocation.get(item)!.qty >= qty))
@@ -185,7 +185,7 @@ export type InventorySnapshot = typeof InventorySnapshot.Type
 
 /** Selected live stock, split without changing the planner's total owned count. */
 export const InventoryAccess = Schema.Record(
-	Schema.String,
+	ItemId,
 	Schema.Struct({
 		accessible: Count,
 		stored: Schema.Array(
@@ -193,7 +193,7 @@ export const InventoryAccess = Schema.Record(
 				name: Schema.String,
 				qty: Count,
 				/** Output currently being made by this source workstation. */
-				output: Schema.optionalKey(Schema.String),
+				output: Schema.optionalKey(ItemId),
 			})
 		),
 	})
@@ -262,10 +262,10 @@ export const readInventorySnapshot = (text: string, gameId: string) =>
 export function inventoryPreview(
 	snapshot: InventorySnapshot,
 	selected: ReadonlyArray<string>,
-	aliases: Readonly<Record<string, string>>,
+	aliases: Readonly<Record<string, ItemId>>,
 	game: GameData
 ) {
-	const items = new Set<string>()
+	const items = new Set<ItemId>()
 	for (const recipe of game.recipes) {
 		for (const stack of [recipe.output, ...recipe.inputs])
 			if (!isAltarProgress(game.id, stack.item)) items.add(stack.item)
@@ -273,18 +273,18 @@ export function inventoryPreview(
 	for (const item of items)
 		for (const member of groupMembers(game.ingredientGroups?.[item]))
 			items.add(member)
-	const inventory = new Map<string, number>()
+	const inventory = new Map<ItemId, number>()
 	const stations: Array<typeof LiveWorkstation.Type> = []
 	const access: Record<
-		string,
+		ItemId,
 		{
 			accessible: number
-			stored: Array<{ name: string; qty: number; output?: string }>
+			stored: Array<{ name: string; qty: number; output?: ItemId }>
 		}
 	> = {}
 	const sources = new Map<
 		string,
-		{ id: string; name: string; qty: number; item: string | null }
+		{ id: string; name: string; qty: number; item: ItemId | null }
 	>()
 	for (const container of snapshot.containers) {
 		if (
@@ -292,18 +292,20 @@ export function inventoryPreview(
 			!(snapshot.base && container.kind !== 'backpack')
 		)
 			continue
-		const stationInventory: Record<string, number> = {}
+		const stationInventory: Record<ItemId, number> = {}
 		for (const stack of container.items) {
 			if (stack.qty === 0) continue
 			const alias = Object.hasOwn(aliases, stack.id)
 				? aliases[stack.id]
 				: undefined
-			const item = alias ?? stack.id
+			// An export ID without an alias is read as the game's own item ID.
+			const native = ItemId.make(stack.id)
+			const item = alias ?? native
 			const matched = items.has(item) ? item : null
 			sources.set(stack.id, {
 				...stack,
-				name: Object.hasOwn(game.items, stack.id)
-					? itemName(game, stack.id)
+				name: Object.hasOwn(game.items, native)
+					? itemName(game, native)
 					: stack.name,
 				qty: (sources.get(stack.id)?.qty ?? 0) + stack.qty,
 				item: matched,
@@ -352,17 +354,17 @@ export function inventoryPreview(
 	// World flame strength unlocks every preceding level, independently of stock.
 	const flame =
 		game.id === 'enshrouded' && level !== undefined && level > 0
-			? Object.fromEntries(
+			? Rec.fromEntries(
 					game.recipes.flatMap((recipe) => {
 						const match = /^progress:flame:(\d+)$/.exec(recipe.output.item)
 						return match && Number(match[1]) <= level
-							? [[recipe.output.item, 1]]
+							? [[recipe.output.item, 1] as const]
 							: []
 					})
 				)
 			: undefined
 	return {
-		inventory: Object.fromEntries(inventory),
+		inventory: Rec.fromEntries(inventory),
 		stations,
 		flame,
 		access,
@@ -373,14 +375,14 @@ export function inventoryPreview(
 
 /** An explicit flame map replaces flame progress; omitting it retains progress. */
 export function replaceInventory(
-	current: Readonly<Record<string, number>>,
-	incoming: Readonly<Record<string, number>>,
+	current: Readonly<Record<ItemId, number>>,
+	incoming: Readonly<Record<ItemId, number>>,
 	gameId: string,
-	flame?: Readonly<Record<string, number>>
+	flame?: Readonly<Record<ItemId, number>>
 ) {
 	return {
-		...Object.fromEntries(
-			Object.entries(current).filter(
+		...Rec.fromEntries(
+			Rec.toEntries(current).filter(
 				([item]) =>
 					isAltarProgress(gameId, item) &&
 					!(flame && /^progress:flame:\d+$/.test(item))

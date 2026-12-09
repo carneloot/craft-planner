@@ -2,10 +2,12 @@ import type { Recipe } from '#domain/Recipe'
 import { indexUses, usesOf } from '#domain/uses'
 import { describe, expect, it } from 'vitest'
 
+import { itemId, recipeId } from '../ids.ts'
+
 const recipe = (id: string, output: string, inputs: string[]): Recipe => ({
-	id,
-	output: { item: output, qty: 1 },
-	inputs: inputs.map((item) => ({ item, qty: 1 })),
+	id: recipeId(id),
+	output: { item: itemId(output), qty: 1 },
+	inputs: inputs.map((item) => ({ item: itemId(item), qty: 1 })),
 	stations: [],
 })
 
@@ -23,7 +25,7 @@ const index = indexUses([
 describe('usesOf', () => {
 	it('lists every recipe that takes the item, once each', () => {
 		// Ore Dust lists Ore twice but is one use.
-		expect(usesOf(index, 'Ore').direct.map((r) => r.id)).toEqual([
+		expect(usesOf(index, itemId('Ore')).direct.map((r) => r.id)).toEqual([
 			'bars-smelter',
 			'bars-furnace',
 			'ore-dust',
@@ -34,17 +36,19 @@ describe('usesOf', () => {
 		// Charcoal makes Helmet directly, so Helmet is not repeated at depth 2
 		// even though Charcoal -> Bars -> Helmet also reaches it. Statue is
 		// reached in two crafts through Helmet, not three through Crown.
-		expect(usesOf(index, 'Charcoal').further).toEqual([['Crown', 'Statue']])
-		expect(usesOf(index, 'Ore').further).toEqual([
+		expect(usesOf(index, itemId('Charcoal')).further).toEqual([
+			['Crown', 'Statue'],
+		])
+		expect(usesOf(index, itemId('Ore')).further).toEqual([
 			['Helmet'],
 			['Crown', 'Statue'],
 		])
 	})
 
 	it('stops at cycles and leaves out the item itself', () => {
-		expect(usesOf(index, 'Seedling')).toMatchObject({ further: [] })
-		expect(usesOf(index, 'Gem').further).toEqual([['Statue']])
-		expect(usesOf(index, 'Statue')).toEqual({ direct: [], further: [] })
+		expect(usesOf(index, itemId('Seedling'))).toMatchObject({ further: [] })
+		expect(usesOf(index, itemId('Gem')).further).toEqual([['Statue']])
+		expect(usesOf(index, itemId('Statue'))).toEqual({ direct: [], further: [] })
 	})
 
 	it('includes recipes using a member through a group, without duplicate uses', () => {
@@ -53,27 +57,35 @@ describe('usesOf', () => {
 				recipe('dust', 'Dust', ['Parts', 'Bones']),
 				recipe('potion', 'Potion', ['Dust']),
 			],
-			{ Parts: { mode: 'oneKind', members: ['Bones', 'Teeth'] } }
+			{
+				[itemId('Parts')]: {
+					mode: 'oneKind',
+					members: [itemId('Bones'), itemId('Teeth')],
+				},
+			}
 		)
-		expect(usesOf(grouped, 'Bones').direct.map((entry) => entry.id)).toEqual([
-			'dust',
-		])
-		expect(usesOf(grouped, 'Teeth').further).toEqual([['Potion']])
+		expect(
+			usesOf(grouped, itemId('Bones')).direct.map((entry) => entry.id)
+		).toEqual(['dust'])
+		expect(usesOf(grouped, itemId('Teeth')).further).toEqual([['Potion']])
 	})
 
 	it('only lists members accepted at the recipe’s required group quantity', () => {
 		const grouped = indexUses([recipe('dust', 'Dust', ['Parts'])], {
-			Parts: {
+			[itemId('Parts')]: {
 				mode: 'batches',
 				costs: {
-					'1': [{ item: 'Bones', qty: 5 }],
-					'2': [{ item: 'Teeth', qty: 3 }],
+					'1': [{ item: itemId('Bones'), qty: 5 }],
+					'2': [{ item: itemId('Teeth'), qty: 3 }],
 				},
 			},
 		})
-		expect(usesOf(grouped, 'Bones').direct.map((entry) => entry.id)).toEqual([
-			'dust',
-		])
-		expect(usesOf(grouped, 'Teeth')).toEqual({ direct: [], further: [] })
+		expect(
+			usesOf(grouped, itemId('Bones')).direct.map((entry) => entry.id)
+		).toEqual(['dust'])
+		expect(usesOf(grouped, itemId('Teeth'))).toEqual({
+			direct: [],
+			further: [],
+		})
 	})
 })

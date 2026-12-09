@@ -1,5 +1,5 @@
 import { ingredientOptions } from '../ingredients.ts'
-import type { IngredientGroups, Stack } from '../Recipe.ts'
+import type { IngredientGroups, ItemId, Stack } from '../Recipe.ts'
 
 /**
  * Group requirement units that native stacks pay, for a recipe that needs
@@ -7,7 +7,7 @@ import type { IngredientGroups, Stack } from '../Recipe.ts'
  * one for one; a weighted option pays `perBatch` units per its native cost.
  */
 export function groupUnits(
-	group: string,
+	group: ItemId,
 	perBatch: number,
 	stocks: ReadonlyArray<Stack>,
 	groups: IngredientGroups

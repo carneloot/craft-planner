@@ -1,22 +1,23 @@
 import { Schema } from 'effect'
 
+import { Consumer } from './ingredients.ts'
 import type { Catalog } from './planning/catalog.ts'
 import { expandPlan } from './planning/expand.ts'
 import { hasCraftableShortfall, reservationsOf } from './planning/groups.ts'
 import { PlanChoices } from './planning/policy.ts'
-import { Recipe, Stack } from './Recipe.ts'
+import { ItemId, Recipe, Stack } from './Recipe.ts'
 
 export const PlanOptions = Schema.Struct({
 	...PlanChoices.fields,
 	/** Items already owned, used before crafting or gathering more. */
-	inventory: Schema.Record(Schema.String, Schema.Number),
+	inventory: Schema.Record(ItemId, Schema.Number),
 	/** Active batch output whose ingredients have already been consumed. Not owned. */
-	inProgress: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+	inProgress: Schema.optionalKey(Schema.Record(ItemId, Schema.Number)),
 })
 export type PlanOptions = typeof PlanOptions.Type
 
 const Supply = Schema.Struct({
-	item: Schema.String,
+	item: ItemId,
 	/** Total amount every consumer and target asks for. */
 	needed: Schema.Number,
 	/** Owned stock used; for a group, requirement units its reserved stock covers. */
@@ -49,7 +50,7 @@ export type GatherNode = typeof GatherNode.Type
 
 /** One recipe's share of a group requirement; consumer '' is a group target. */
 export const GroupUse = Schema.Struct({
-	consumer: Schema.String,
+	consumer: Consumer,
 	/** Requirement units the consumer asks for. */
 	needed: Schema.Number,
 	/** Owned native stock reserved for it. */
@@ -85,12 +86,12 @@ export type PlanNode = typeof PlanNode.Type
 
 export const PlanEdge = Schema.Struct({
 	/** The ingredient. */
-	from: Schema.String,
+	from: ItemId,
 	/** The item it is crafted into. */
-	to: Schema.String,
+	to: ItemId,
 	qty: Schema.Number,
 	/** For a crafted group option, the recipe whose requirement it supplies. */
-	consumer: Schema.optionalKey(Schema.String),
+	consumer: Schema.optionalKey(ItemId),
 })
 export type PlanEdge = typeof PlanEdge.Type
 

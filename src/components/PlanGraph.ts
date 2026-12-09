@@ -1,12 +1,14 @@
 import { groupMembers, ingredientOptions } from '#domain/ingredients'
 import { planCrafting, type Plan, type PlanNode } from '#domain/plan'
 import type { Catalog } from '#domain/planning/catalog'
-import { recipePolicy } from '#domain/planning/policy'
+import { IngredientChoice, recipePolicy } from '#domain/planning/policy'
 import { GroupJunction, groupJunction } from '#domain/planning/views'
 import {
 	type GameData,
 	type IngredientGroups,
+	ItemId,
 	Recipe,
+	RecipeId,
 	Stack,
 	itemName,
 } from '#domain/Recipe'
@@ -65,8 +67,8 @@ const CLICK_SLOP = 4
 
 /** One recipe's group requirement and its ingredient substitution rule. */
 const Choice = Schema.Struct({
-	group: Schema.String,
-	consumers: Schema.Array(Schema.String),
+	group: ItemId,
+	consumers: Schema.Array(ItemId),
 	mode: GroupJunction.fields.mode,
 	/** Recipe batches, and the group amount each one needs. */
 	batches: Schema.Number,
@@ -80,7 +82,8 @@ type Choice = typeof Choice.Type
 /**
  * A box in the graph: a plan node, a group's per-recipe junction, or an
  * option the plan does not use. Every box has every count; kinds without one
- * read 0.
+ * read 0. `item` is the box's graph key: an item ID, or a synthetic key for a
+ * junction or an alternative preview.
  */
 const GraphNode = Schema.Struct({
 	item: Schema.String,
@@ -98,8 +101,9 @@ const GraphNode = Schema.Struct({
 	/** A separate recipe preview, excluded from the selected plan's totals. */
 	alternative: Schema.optionalKey(
 		Schema.Struct({
-			group: Schema.String,
-			option: Schema.String,
+			group: ItemId,
+			option: ItemId,
+			/** The previewed box's graph key in the switched plan. */
 			item: Schema.String,
 		})
 	),
@@ -138,6 +142,16 @@ type Laid = typeof Laid.Type
 const choiceId = (group: string, consumer: string) =>
 	`${group}\u0000${consumer}`
 
+/**
+ * A graph key as an item ID, for item lookups and plan edits. Plan and option
+ * boxes are keyed by their item ID; a junction's or alternative's synthetic
+ * key matches no item.
+ */
+const keyItem = (key: string) => ItemId.make(key)
+
+/** The item a graph key starts with: the box's own item, or a junction's group. */
+const rootItem = (key: string) => ItemId.make(key.split('\u0000')[0]!)
+
 const graphs = new WeakMap<Plan, GraphPlan>()
 
 function graphNode(node: PlanNode): GraphNode {
@@ -166,7 +180,7 @@ function graphNode(node: PlanNode): GraphNode {
 function choiceGraph(
 	plan: Plan,
 	groups: IngredientGroups,
-	inventory: Readonly<Record<string, number>>,
+	inventory: Readonly<Record<ItemId, number>>,
 	targets: ReadonlySet<string>
 ): GraphPlan {
 	const cached = graphs.get(plan)
@@ -385,7 +399,7 @@ function subtitle(node: GraphNode, catalog: Catalog): string {
 	if (node.spare)
 		return node.spare === 'owned'
 			? 'Owned, not used'
-			: catalog.recipes.has(node.item)
+			: catalog.recipes.has(keyItem(node.item))
 				? 'Craftable alternative'
 				: 'Not owned'
 	const choice = node.choice
@@ -549,16 +563,16 @@ const PlanGraphMessage = UiSchema.TaggedEnum({
 	ClickedClosePanel: {},
 	FocusedItem: { item: Schema.String },
 	RecordedCraft: {
-		item: Schema.String,
+		item: ItemId,
 		qty: Schema.Number,
-		change: Schema.Record(Schema.String, Schema.Number),
+		change: Schema.Record(ItemId, Schema.Number),
 	},
-	UpdatedOwned: { item: Schema.String, value: Schema.String },
-	ClickedGatherInstead: { item: Schema.String },
-	ClickedCraft: { item: Schema.String },
-	PickedRecipe: { item: Schema.String, recipeId: Schema.String },
-	PickedIngredient: { group: Schema.String, item: Schema.String },
-	ClickedSeeUses: { item: Schema.String },
+	UpdatedOwned: { item: ItemId, value: Schema.String },
+	ClickedGatherInstead: { item: ItemId },
+	ClickedCraft: { item: ItemId },
+	PickedRecipe: { item: ItemId, recipeId: RecipeId },
+	PickedIngredient: { group: ItemId, item: IngredientChoice },
+	ClickedSeeUses: { item: ItemId },
 	ClickedShowFinished: {},
 	ClickedClearTargets: {},
 })
@@ -567,16 +581,16 @@ const PlanGraphMessage = UiSchema.TaggedEnum({
 export const PlanGraphEvents = UiSchema.TaggedEnum({
 	ChangedCollapsed: { items: Schema.Array(Schema.String) },
 	RequestedRecord: {
-		item: Schema.String,
+		item: ItemId,
 		qty: Schema.Number,
-		change: Schema.Record(Schema.String, Schema.Number),
+		change: Schema.Record(ItemId, Schema.Number),
 	},
-	RequestedOwned: { item: Schema.String, value: Schema.String },
-	RequestedGatherInstead: { item: Schema.String },
-	RequestedCraft: { item: Schema.String },
-	RequestedRecipe: { item: Schema.String, recipeId: Schema.String },
-	RequestedIngredient: { group: Schema.String, item: Schema.String },
-	RequestedUses: { item: Schema.String },
+	RequestedOwned: { item: ItemId, value: Schema.String },
+	RequestedGatherInstead: { item: ItemId },
+	RequestedCraft: { item: ItemId },
+	RequestedRecipe: { item: ItemId, recipeId: RecipeId },
+	RequestedIngredient: { group: ItemId, item: IngredientChoice },
+	RequestedUses: { item: ItemId },
 	RequestedShowFinished: { show: Schema.Boolean },
 	RequestedClearTargets: {},
 })
@@ -774,17 +788,13 @@ export const PlanGraph = Html.component({
 	name: 'PlanGraph',
 	props: Schema.Struct({
 		gameId: Schema.String,
-		targets: Schema.Array(Schema.String),
+		targets: Schema.Array(ItemId),
 		/** Restores the previous graph instance's presentation after a tab switch. */
 		initialCollapsed: Schema.optionalKey(Schema.Array(Schema.String)),
 		inventoryReadOnly: Schema.optionalKey(Schema.Boolean),
-		inProgress: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
-		activities: Schema.optionalKey(
-			Schema.Record(Schema.String, CraftingActivity)
-		),
-		collections: Schema.optionalKey(
-			Schema.Record(Schema.String, CollectionNotice)
-		),
+		inProgress: Schema.optionalKey(Schema.Record(ItemId, Schema.Number)),
+		activities: Schema.optionalKey(Schema.Record(ItemId, CraftingActivity)),
+		collections: Schema.optionalKey(Schema.Record(ItemId, CollectionNotice)),
 		/** An item to select and centre; a new `seq` asks again. */
 		focus: Schema.optional(Focus),
 		/** Shows items with nothing more needed instead of folding them away. */
@@ -1127,8 +1137,7 @@ export const PlanGraph = Html.component({
 						? 'Graph layout unavailable. Reload to try again.'
 						: 'Arranging crafting graph…'
 				)
-		const nameOf = (item: string) =>
-			itemName(game.value, item.split('\u0000')[0]!)
+		const nameOf = (item: string) => itemName(game.value, rootItem(item))
 		const catalog = catalogFor(game.value)
 		const showFinished = h.props.showFinished ?? false
 		const full = fullGraphFor(game.value, h.reads.saved, h.props.inProgress)
@@ -1163,7 +1172,7 @@ export const PlanGraph = Html.component({
 			planFor(catalog, h.reads.saved, h.props.inProgress),
 			h.reads.saved.targets
 		)
-		const kindOf = (item: string) => itemKind(item.split('\u0000')[0]!)
+		const kindOf = (item: string) => itemKind(rootItem(item))
 		const laid = layoutOf(
 			game,
 			h.queries.layout,
@@ -1204,16 +1213,16 @@ export const PlanGraph = Html.component({
 		).length
 		const complete = full.plan.nodes.every(
 			(node) =>
-				!h.props.targets.includes(node.item) ||
+				!h.props.targets.includes(keyItem(node.item)) ||
 				(node.needed > 0 &&
 					node.fromInventory >= node.needed &&
-					!h.props.collections?.[node.item])
+					!h.props.collections?.[keyItem(node.item)])
 		)
 		// Connections fade back in once the cards finish moving, whenever the
 		// set of cards or connections changes.
 		const shape = `${laid.nodes.map(({ node }) => node.item).join('\u0001')}\u0002${laid.edges.map((edge) => `${edge.from}\u0003${edge.to}`).join('\u0001')}`
 		const routing = h.queries.layout.waiting
-		const targets = new Set(h.props.targets)
+		const targets = new Set<string>(h.props.targets)
 		const focus = model.hovered ?? model.selected
 		const chain = focus ? supplyChain(plan, focus) : undefined
 		const dimmed = (item: string) => chain !== undefined && !chain.has(item)
@@ -1384,11 +1393,13 @@ export const PlanGraph = Html.component({
 										const owned = node.inventoryUsed
 											? node.fromInventory
 											: (h.reads.saved.inventory[
-													node.alternative?.item ?? node.item
+													keyItem(node.alternative?.item ?? node.item)
 												] ?? 0)
-										const activity = h.props.activities?.[node.item]
+										const activity = h.props.activities?.[keyItem(node.item)]
 										const collection =
-											h.props.collections?.[node.choice?.group ?? node.item]
+											h.props.collections?.[
+												node.choice?.group ?? keyItem(node.item)
+											]
 										const done =
 											!node.spare &&
 											!node.alternative &&
@@ -1684,8 +1695,10 @@ export const PlanGraph = Html.component({
 						(h.props.inventoryReadOnly ?? false) ||
 							h.reads.room.liveSync ||
 							(h.reads.room.id !== null && h.reads.room.status !== 'connected'),
-						h.props.activities?.[selected.item],
-						h.props.collections?.[selected.choice?.group ?? selected.item]
+						h.props.activities?.[keyItem(selected.item)],
+						h.props.collections?.[
+							selected.choice?.group ?? keyItem(selected.item)
+						]
 					)
 			)
 		return h.div.class('flex min-h-0 flex-1 flex-col').children(
@@ -1785,7 +1798,7 @@ function NodePanel<M extends PlanGraphMessage>(
 	const message = (value: PlanGraphMessage) => value as M
 	const alternative = node.alternative
 	if (alternative) {
-		const name = itemName(game, alternative.item.split('\u0000')[0]!)
+		const name = itemName(game, rootItem(alternative.item))
 		return h.div
 			.attrs({ role: 'dialog', 'aria-label': name })
 			.on('keydown', ({ key }) =>
@@ -1832,14 +1845,15 @@ function NodePanel<M extends PlanGraphMessage>(
 			)
 	}
 	const choice = node.choice
-	const name = itemName(game, choice?.group ?? node.item)
+	const item = keyItem(node.item)
+	const name = itemName(game, choice?.group ?? item)
 	const owned = node.inventoryUsed
 		? node.fromInventory
-		: (saved.inventory[node.item] ?? 0)
-	const group = choice ? undefined : game.ingredientGroups?.[node.item]
+		: (saved.inventory[item] ?? 0)
+	const group = choice ? undefined : game.ingredientGroups?.[item]
 	const members = groupMembers(group)
 	const duration = stepDuration(node, speed)
-	const options = catalog.recipes.get(node.item) ?? []
+	const options = catalog.recipes.get(item) ?? []
 	const craftable = (choice?.options ?? []).filter((option) =>
 		catalog.recipes.has(option.item)
 	)
@@ -1898,7 +1912,7 @@ function NodePanel<M extends PlanGraphMessage>(
 					key: `record-${node.item}`,
 					props: {
 						gameId: game.id,
-						item: node.item,
+						item,
 						cancellable: false,
 						disabled: inventoryReadOnly,
 					},
@@ -1940,7 +1954,8 @@ function NodePanel<M extends PlanGraphMessage>(
 								message(
 									PlanGraphMessage.PickedIngredient({
 										group: choice.group,
-										item,
+										// '' is the Automatic option.
+										item: item === '' ? '' : ItemId.make(item),
 									})
 								),
 						}),
@@ -1956,7 +1971,7 @@ function NodePanel<M extends PlanGraphMessage>(
 								)
 								.map((input) =>
 									h.p.class('text-xs text-muted-foreground').children(
-										`${itemName(game, consumer.item)}: ${ingredientOptions(
+										`${itemName(game, keyItem(consumer.item))}: ${ingredientOptions(
 											input,
 											game.ingredientGroups
 										)
@@ -2000,7 +2015,7 @@ function NodePanel<M extends PlanGraphMessage>(
 					)
 				),
 			!choice &&
-				(!group || (saved.inventory[node.item] ?? 0) > 0) &&
+				(!group || (saved.inventory[item] ?? 0) > 0) &&
 				h.label
 					.class(
 						'flex items-center justify-between gap-2 text-xs text-muted-foreground'
@@ -2009,12 +2024,10 @@ function NodePanel<M extends PlanGraphMessage>(
 						'Have',
 						QtyInput(h, {
 							label: `${name} owned`,
-							value: saved.inventory[node.item] ?? 0,
+							value: saved.inventory[item] ?? 0,
 							disabled: inventoryReadOnly,
 							onInput: (value) =>
-								message(
-									PlanGraphMessage.UpdatedOwned({ item: node.item, value })
-								),
+								message(PlanGraphMessage.UpdatedOwned({ item, value })),
 						})
 					),
 			node.recipe &&
@@ -2036,7 +2049,10 @@ function NodePanel<M extends PlanGraphMessage>(
 							},
 							onPick: (recipeId) =>
 								message(
-									PlanGraphMessage.PickedRecipe({ item: node.item, recipeId })
+									PlanGraphMessage.PickedRecipe({
+										item,
+										recipeId: RecipeId.make(recipeId),
+									})
 								),
 						})
 					),
@@ -2044,30 +2060,28 @@ function NodePanel<M extends PlanGraphMessage>(
 				? Button(
 						h,
 						'Gather instead',
-						message(PlanGraphMessage.ClickedGatherInstead({ item: node.item }))
+						message(PlanGraphMessage.ClickedGatherInstead({ item }))
 					)
 				: !node.spare &&
-						catalog.recipes.has(node.item) &&
+						catalog.recipes.has(item) &&
 						Button(
 							h,
 							'Craft instead',
-							message(PlanGraphMessage.ClickedCraft({ item: node.item }))
+							message(PlanGraphMessage.ClickedCraft({ item }))
 						),
-			catalog.recipes.has(node.item) &&
+			catalog.recipes.has(item) &&
 				alternativeGroups.map((group) =>
 					Button(
 						h,
 						`Use for ${itemName(game, group)}`,
-						message(
-							PlanGraphMessage.PickedIngredient({ group, item: node.item })
-						)
+						message(PlanGraphMessage.PickedIngredient({ group, item }))
 					)
 				),
 			Button(
 				h,
 				'See what it makes',
 				message(
-					PlanGraphMessage.ClickedSeeUses({ item: choice?.group ?? node.item })
+					PlanGraphMessage.ClickedSeeUses({ item: choice?.group ?? item })
 				)
 			)
 		)
@@ -2082,8 +2096,8 @@ function ChoiceDetails<M extends PlanGraphMessage>(
 	saved: SavedPlan,
 	inventoryReadOnly: boolean
 ) {
-	const name = (item: string) => itemName(game, item)
-	const used = (item: string) =>
+	const name = (item: ItemId) => itemName(game, item)
+	const used = (item: ItemId) =>
 		node.inventoryUsed?.find((stock) => stock.item === item)?.qty ?? 0
 	return h.div
 		.class('flex flex-col gap-2 text-xs text-muted-foreground')

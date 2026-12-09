@@ -1,12 +1,13 @@
 import { Schema } from 'effect'
 
 import {
+	Consumer,
 	type IngredientNeed,
 	ingredientOptions,
 	recipeIngredients,
 } from '../ingredients.ts'
 import type { CraftNode, Plan, PlanNode } from '../plan.ts'
-import { type IngredientGroups, Stack } from '../Recipe.ts'
+import { type IngredientGroups, ItemId, Stack } from '../Recipe.ts'
 
 /** The plan's crafting steps, each ingredient's step after its consumers. */
 export const craftSteps = (plan: Plan): ReadonlyArray<CraftNode> =>
@@ -50,7 +51,7 @@ export function ingredientNeeds(
 }
 
 /** The items whose crafts consume a node's needs. */
-export function needConsumers(plan: Plan, node: PlanNode): ReadonlySet<string> {
+export function needConsumers(plan: Plan, node: PlanNode): ReadonlySet<ItemId> {
 	return new Set(
 		node.kind === 'craft' && node.crafts > 0
 			? [node.item]
@@ -69,8 +70,8 @@ export function stockForCraft(
 	plan: Plan,
 	node: CraftNode,
 	inputs: ReadonlyArray<Stack>,
-	inventory: Readonly<Record<string, number>>
-): Record<string, number> {
+	inventory: Readonly<Record<ItemId, number>>
+): Record<ItemId, number> {
 	const available = { ...inventory }
 	for (const other of plan.nodes) {
 		if (other.kind !== 'group') {
@@ -95,8 +96,8 @@ export function stockForCraft(
 
 /** One recipe's requirement for a group, where its stock and crafts meet. */
 export const GroupJunction = Schema.Struct({
-	group: Schema.String,
-	consumer: Schema.String,
+	group: ItemId,
+	consumer: Consumer,
 	mode: Schema.Literals(['units', 'oneKind', 'batches']),
 	/** Recipe batches, and the group amount each one needs. */
 	batches: Schema.Number,
@@ -116,7 +117,7 @@ export const GroupJunction = Schema.Struct({
 export type GroupJunction = typeof GroupJunction.Type
 
 const byItem = (stacks: ReadonlyArray<Stack>): ReadonlyArray<Stack> => {
-	const totals = new Map<string, number>()
+	const totals = new Map<ItemId, number>()
 	for (const stack of stacks)
 		totals.set(stack.item, (totals.get(stack.item) ?? 0) + stack.qty)
 	return [...totals].map(([item, qty]) => ({ item, qty }))
@@ -129,8 +130,8 @@ const byItem = (stacks: ReadonlyArray<Stack>): ReadonlyArray<Stack> => {
 export function groupJunction(
 	plan: Plan,
 	groups: IngredientGroups,
-	group: string,
-	consumer: string
+	group: ItemId,
+	consumer: Consumer
 ): GroupJunction | undefined {
 	const definition = groups[group]
 	const node = plan.nodes.find((node) => node.item === group)

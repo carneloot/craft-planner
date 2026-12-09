@@ -1,3 +1,4 @@
+import type { GameData } from '#domain/Recipe'
 import { expect, layer } from '@effect/vitest'
 import { Effect } from 'effect'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
@@ -5,17 +6,18 @@ import { Locator } from 'effect/ui/testing'
 
 import { ItemPicker } from '../../src/components/ItemPicker.ts'
 import { emptyPlan, game, uiLayer } from '../fixtures.ts'
+import { itemId, recipeId } from '../ids.ts'
 
-const nativeGame = {
+const nativeGame: GameData = {
 	...game,
 	items: {
-		'123': { name: 'Helmet' },
-		'456': { name: 'Helmet' },
-		'789': { name: 'Boots' },
+		[itemId('123')]: { name: 'Helmet' },
+		[itemId('456')]: { name: 'Helmet' },
+		[itemId('789')]: { name: 'Boots' },
 	},
 	recipes: ['123', '456', '789'].map((item) => ({
-		id: `recipe-${item}`,
-		output: { item, qty: 1 },
+		id: recipeId(`recipe-${item}`),
+		output: { item: itemId(item), qty: 1 },
 		inputs: [],
 		stations: [],
 	})),

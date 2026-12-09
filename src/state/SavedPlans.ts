@@ -1,5 +1,6 @@
 import { InventorySync } from '#domain/inventory'
-import { Stack } from '#domain/Recipe'
+import { IngredientChoice } from '#domain/planning/policy'
+import { ItemId, RecipeId, Stack } from '#domain/Recipe'
 import { Effect, Schema } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Atom, AtomRegistry } from 'effect/reactivity'
@@ -11,15 +12,13 @@ import { inventoryChanges, roomState, roomWriter } from './Rooms.ts'
 export const SavedPlan = Schema.Struct({
 	targets: Schema.Array(Stack),
 	/** Recipe ID per item, for items with several recipes. */
-	recipeChoice: Schema.Record(Schema.String, Schema.String),
+	recipeChoice: Schema.Record(ItemId, RecipeId),
 	/** Native item to craft per ingredient group; absent in older plans. */
-	ingredientChoice: Schema.optionalKey(
-		Schema.Record(Schema.String, Schema.String)
-	),
+	ingredientChoice: Schema.optionalKey(Schema.Record(ItemId, IngredientChoice)),
 	/** Items gathered even though they have a recipe. */
-	gather: Schema.Array(Schema.String),
+	gather: Schema.Array(ItemId),
 	/** Items already owned. */
-	inventory: Schema.Record(Schema.String, Schema.Number),
+	inventory: Schema.Record(ItemId, Schema.Number),
 })
 export type SavedPlan = Schema.Schema.Type<typeof SavedPlan>
 
@@ -129,7 +128,7 @@ export class SetLiveInventory extends Command.Service<SetLiveInventory>()(
 		args: {
 			gameId: Schema.String,
 			roomId: Schema.NullOr(Schema.String),
-			inventory: Schema.Record(Schema.String, Schema.Number),
+			inventory: Schema.Record(ItemId, Schema.Number),
 			inventorySync: InventorySync,
 		},
 	}

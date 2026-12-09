@@ -1,10 +1,10 @@
-import type { Stack } from '../Recipe.ts'
+import type { ItemId, Stack } from '../Recipe.ts'
 
 export interface CraftingOrder {
 	/** Every reachable item, each consumer before its ingredients. */
-	readonly order: ReadonlyArray<string>
+	readonly order: ReadonlyArray<ItemId>
 	/** Whether crafting `item` from `input` would loop back into itself. */
-	readonly isCyclic: (item: string, input: string) => boolean
+	readonly isCyclic: (item: ItemId, input: ItemId) => boolean
 }
 
 /**
@@ -15,13 +15,13 @@ export interface CraftingOrder {
  */
 export function craftingOrder(
 	targets: ReadonlyArray<Stack>,
-	inputsFor: (item: string) => ReadonlyArray<Stack>
+	inputsFor: (item: ItemId) => ReadonlyArray<Stack>
 ): CraftingOrder {
-	const order: string[] = []
-	const state = new Map<string, 'visiting' | 'done'>()
+	const order: ItemId[] = []
+	const state = new Map<ItemId, 'visiting' | 'done'>()
 	const cyclic = new Set<string>()
-	const key = (item: string, input: string) => `${item}\u0000${input}`
-	const visit = (item: string) => {
+	const key = (item: ItemId, input: ItemId) => `${item}\u0000${input}`
+	const visit = (item: ItemId) => {
 		state.set(item, 'visiting')
 		for (const input of inputsFor(item)) {
 			const inputState = state.get(input.item)

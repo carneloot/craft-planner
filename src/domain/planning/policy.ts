@@ -1,24 +1,26 @@
 import { Schema } from 'effect'
 
 import { ingredientOptions } from '../ingredients.ts'
-import type { Recipe, Stack } from '../Recipe.ts'
+import { ItemId, type Recipe, RecipeId, type Stack } from '../Recipe.ts'
 import type { Catalog } from './catalog.ts'
+
+/** The group option chosen for a shortfall; '' picks automatically. */
+export const IngredientChoice = Schema.Union([ItemId, Schema.Literal('')])
+export type IngredientChoice = typeof IngredientChoice.Type
 
 export const PlanChoices = Schema.Struct({
 	/** Recipe ID to use per item; the first non-explicit recipe otherwise. */
-	recipeChoice: Schema.Record(Schema.String, Schema.String),
+	recipeChoice: Schema.Record(ItemId, RecipeId),
 	/** Native item to craft for a group shortfall, opting into its recipe if needed. */
-	ingredientChoice: Schema.optionalKey(
-		Schema.Record(Schema.String, Schema.String)
-	),
+	ingredientChoice: Schema.optionalKey(Schema.Record(ItemId, IngredientChoice)),
 	/** Items to gather even though they have a recipe. */
-	gather: Schema.Array(Schema.String),
+	gather: Schema.Array(ItemId),
 })
 export type PlanChoices = typeof PlanChoices.Type
 
 export interface RecipePolicy {
 	/** The recipe the plan crafts the item with, or undefined to gather it. */
-	readonly recipeFor: (item: string) => Recipe | undefined
+	readonly recipeFor: (item: ItemId) => Recipe | undefined
 	/** A group requirement's native options that have a usable recipe, in group order. */
 	readonly craftOptions: (input: Stack) => ReadonlyArray<Stack>
 	/** The option to craft for a group shortfall: the chosen one, or the first. */

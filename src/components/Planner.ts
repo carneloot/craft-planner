@@ -6,15 +6,22 @@ import {
 } from '#domain/inventory'
 import type { CraftNode } from '#domain/plan'
 import type { Catalog } from '#domain/planning/catalog'
+import { IngredientChoice } from '#domain/planning/policy'
 import { craftSteps, materials as planMaterials } from '#domain/planning/views'
-import { type GameData, type Recipe, itemName } from '#domain/Recipe'
+import {
+	type GameData,
+	ItemId,
+	type Recipe,
+	RecipeId,
+	itemName,
+} from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
 import { isEmptyPlan } from '#state/planLink'
 import { Rooms } from '#state/Rooms'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
-import { Duration, Effect, Schema } from 'effect'
+import { Duration, Effect, Record as Rec, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -108,54 +115,54 @@ const SettleCopy = Command.make('SettleCopy', {}, () =>
 )
 
 const PlannerMessage = UiSchema.TaggedEnum({
-	AddedCraftItems: { items: Schema.Array(Schema.String) },
-	UpdatedTargetQty: { item: Schema.String, value: Schema.String },
-	ClickedRemoveTarget: { item: Schema.String },
+	AddedCraftItems: { items: Schema.Array(ItemId) },
+	UpdatedTargetQty: { item: ItemId, value: Schema.String },
+	ClickedRemoveTarget: { item: ItemId },
 	ClickedClearTargets: {},
 	ClickedShowFinished: { show: Schema.Boolean },
 	ClickedHideDone: { hide: Schema.Boolean },
-	UpdatedOwned: { item: Schema.String, value: Schema.String },
-	ClickedGatherInstead: { item: Schema.String },
+	UpdatedOwned: { item: ItemId, value: Schema.String },
+	ClickedGatherInstead: { item: ItemId },
 	ClickedCraft: {
-		item: Schema.String,
-		recipeId: Schema.String,
+		item: ItemId,
+		recipeId: RecipeId,
 	},
-	PickedRecipe: { item: Schema.String, recipeId: Schema.String },
-	PickedIngredient: { group: Schema.String, item: Schema.String },
+	PickedRecipe: { item: ItemId, recipeId: RecipeId },
+	PickedIngredient: { group: ItemId, item: IngredientChoice },
 	ClickedTab: { tab: Tab },
-	PickedUsesItem: { item: Schema.String },
+	PickedUsesItem: { item: ItemId },
 	ClickedCopyLink: {},
 	CopiedLink: { ok: Schema.Boolean },
 	SettledCopy: {},
-	ClickedUsesItem: { item: Schema.String },
-	ClickedPlanFromUses: { item: Schema.String },
-	RequestedUsesInGraph: { item: Schema.String },
+	ClickedUsesItem: { item: ItemId },
+	ClickedPlanFromUses: { item: ItemId },
+	RequestedUsesInGraph: { item: ItemId },
 	ChangedGraphCollapsed: { items: Schema.Array(Schema.String) },
-	ClickedRecord: { item: Schema.String },
-	ClickedMore: { item: Schema.String },
+	ClickedRecord: { item: ItemId },
+	ClickedMore: { item: ItemId },
 	ClosedStep: {},
 	ReplacedInventory: {},
 	RecordedCraft: {
-		item: Schema.String,
+		item: ItemId,
 		qty: Schema.Number,
-		change: Schema.Record(Schema.String, Schema.Number),
+		change: Schema.Record(ItemId, Schema.Number),
 	},
 	ChangedPlanTab: {},
 	ClickedUndo: {},
-	ClickedShow: { item: Schema.String },
+	ClickedShow: { item: ItemId },
 	ChangedRoomInventory: {},
 })
 
 /** A recorded craft, kept so Undo can reverse exactly what it changed. */
 const RecordedCraft = Schema.Struct({
-	item: Schema.String,
+	item: ItemId,
 	qty: Schema.Number,
-	change: Schema.Record(Schema.String, Schema.Number),
+	change: Schema.Record(ItemId, Schema.Number),
 })
 
 /** The Steps row showing its Record form or its other settings. */
 const OpenStep = Schema.Struct({
-	item: Schema.String,
+	item: ItemId,
 	panel: Schema.Literals(['record', 'more']),
 })
 
@@ -186,7 +193,7 @@ type SavedPlanMessage = Exclude<
 	}
 >
 
-const addTarget = (saved: SavedPlan, item: string, qty: number): SavedPlan => ({
+const addTarget = (saved: SavedPlan, item: ItemId, qty: number): SavedPlan => ({
 	...saved,
 	targets: saved.targets.some((target) => target.item === item)
 		? saved.targets.map((target) =>
@@ -372,7 +379,7 @@ export const Planner = Html.component({
 		/** Session-only graph presentation, retained while another tab is open. */
 		graphCollapsed: Schema.Array(Schema.String),
 		/** The item whose uses the Uses tab shows. */
-		usesItem: Schema.NullOr(Schema.String),
+		usesItem: Schema.NullOr(ItemId),
 		copy: CopyState,
 		/** The sidebar item to show in Graph or Steps. */
 		focus: Schema.NullOr(Focus),
@@ -569,7 +576,7 @@ export const Planner = Html.component({
 					live?.active === true ||
 					h.reads.room.liveSync ||
 					(h.reads.room.id !== null && h.reads.room.status !== 'connected')
-				const nameOf = (item: string) => itemName(game, item)
+				const nameOf = (item: ItemId) => itemName(game, item)
 				const catalog = catalogFor(game)
 				const room = h.reads.room
 				const shared = room.id !== null && !room.hosting
@@ -594,7 +601,7 @@ export const Planner = Html.component({
 				)
 				const kindOf = kindsFor(catalog, plan, saved.targets)
 				const where = model.tab === 'steps' ? 'steps' : 'graph'
-				const ShowButton = (item: string) =>
+				const ShowButton = (item: ItemId) =>
 					plan.nodes.some((node) => node.item === item) &&
 					FluidButton(h, {
 						children: Icon(LocateFixed),
@@ -603,9 +610,9 @@ export const Planner = Html.component({
 						size: 'icon-compact',
 						onPress: PlannerMessage.ClickedShow({ item }),
 					})
-				const needed = (item: string) =>
+				const needed = (item: ItemId) =>
 					plan.nodes.find((node) => node.item === item)?.needed ?? 0
-				const done = (item: string) =>
+				const done = (item: ItemId) =>
 					isDone(
 						plan.nodes.find((node) => node.item === item)?.fromInventory ?? 0,
 						needed(item)
@@ -642,7 +649,7 @@ export const Planner = Html.component({
 					})
 				/** Changes a target's quantity by one, without going below zero. */
 				const Step = (
-					target: { readonly item: string; readonly qty: number },
+					target: { readonly item: ItemId; readonly qty: number },
 					by: 1 | -1
 				) =>
 					h.span.class('sidebar-row-stepper flex shrink-0').children(
@@ -658,7 +665,7 @@ export const Planner = Html.component({
 							}),
 						})
 					)
-				const DoneTick = (item: string) =>
+				const DoneTick = (item: ItemId) =>
 					done(item) &&
 					h.span
 						.attrs({ role: 'img', 'aria-label': 'Done' })
@@ -1105,18 +1112,18 @@ function StepItems<M extends PlannerMessage>(
 	steps: ReadonlyArray<CraftNode>,
 	stepDone: (step: CraftNode) => boolean,
 	showFinished: boolean,
-	kindOf: (item: string) => ItemKind,
+	kindOf: (item: ItemId) => ItemKind,
 	focus: string | null,
 	catalog: Catalog,
 	saved: SavedPlan,
 	speed: number,
 	open: typeof OpenStep.Type | null,
 	inventoryReadOnly: boolean,
-	activities: Readonly<Record<string, CraftingActivity>>,
-	collections: Readonly<Record<string, CollectionNotice>>
+	activities: Readonly<Record<ItemId, CraftingActivity>>,
+	collections: Readonly<Record<ItemId, CollectionNotice>>
 ) {
 	const message = (value: PlannerMessage) => value as M
-	const nameOf = (item: string) => itemName(game, item)
+	const nameOf = (item: ItemId) => itemName(game, item)
 	const remaining = steps.filter((step) => !stepDone(step))
 	const finished = steps.filter(stepDone)
 	return h.div
@@ -1292,7 +1299,7 @@ function StepItems<M extends PlannerMessage>(
 											message(
 												PlannerMessage.PickedRecipe({
 													item: step.item,
-													recipeId,
+													recipeId: RecipeId.make(recipeId),
 												})
 											),
 									})
@@ -1332,12 +1339,12 @@ function StepItems<M extends PlannerMessage>(
 function UndoBar<M extends PlannerMessage>(
 	h: Html.H<M>,
 	recorded: ReadonlyArray<typeof RecordedCraft.Type>,
-	kindOf: (item: string) => ItemKind,
+	kindOf: (item: ItemId) => ItemKind,
 	game: GameData
 ) {
 	const last = recorded.at(-1)
 	if (!last) return null
-	const used = Object.entries(last.change)
+	const used = Rec.toEntries(last.change)
 		.filter(([, qty]) => qty < 0)
 		.map(([item, qty]) => ({ item, qty: -qty }))
 	return h.div

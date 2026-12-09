@@ -8,7 +8,7 @@ import {
 	workstationLabels,
 	workstationOutput,
 } from '#domain/inventory'
-import { itemName } from '#domain/Recipe'
+import { ItemId, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import {
 	InventoryLiveSelection,
@@ -17,7 +17,15 @@ import {
 } from '#state/inventoryLive'
 import { Rooms, roomState, SetRoomLiveSync } from '#state/Rooms'
 import { SavedPlans, SetLiveInventory } from '#state/SavedPlans'
-import { DateTime, Duration, Effect, Schedule, Schema, Stream } from 'effect'
+import {
+	DateTime,
+	Duration,
+	Effect,
+	Record as Rec,
+	Schedule,
+	Schema,
+	Stream,
+} from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
@@ -38,8 +46,8 @@ const InventoryMessage = UiSchema.TaggedEnum({
 	Searched: { value: Schema.String },
 	Filtered: { onlyPlan: Schema.Boolean },
 	Paged: { page: Schema.Number },
-	PickedItem: { item: Schema.String },
-	UpdatedOwned: { item: Schema.String, value: Schema.String },
+	PickedItem: { item: ItemId },
+	UpdatedOwned: { item: ItemId, value: Schema.String },
 	RequestedClear: {},
 	CancelledClear: {},
 	ConfirmedClear: {},
@@ -613,7 +621,7 @@ const InventoryContent = Html.component({
 		const game = AsyncResult.isSuccess(h.queries.game)
 			? h.queries.game.value
 			: undefined
-		const nameOf = (item: string) => itemName(game, item)
+		const nameOf = (item: ItemId) => itemName(game, item)
 		const pauseReason = pauseReasonFor(sync, disconnected)
 		const recovery = disconnected
 			? model.live
@@ -629,7 +637,7 @@ const InventoryContent = Html.component({
 			: 'Waiting for the first accepted game update…'
 		const canClear =
 			!readOnly &&
-			Object.entries(saved.inventory).some(
+			Rec.toEntries(saved.inventory).some(
 				([item, qty]) => qty > 0 && !Object.hasOwn(retained, item)
 			)
 		const planItems = new Set(
@@ -652,7 +660,7 @@ const InventoryContent = Html.component({
 				inPlan: output !== undefined && planItems.has(output),
 			}
 		})
-		const items = [...new Set([...Object.keys(saved.inventory), ...planItems])]
+		const items = [...new Set([...Rec.keys(saved.inventory), ...planItems])]
 			.filter(
 				(item) =>
 					(!game?.ingredientGroups?.[item] ||

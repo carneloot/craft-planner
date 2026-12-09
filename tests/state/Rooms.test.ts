@@ -20,6 +20,7 @@ import { TestClock } from 'effect/testing'
 import { afterEach, vi } from 'vitest'
 
 import { emptyPlan } from '../fixtures.ts'
+import { itemId } from '../ids.ts'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -59,7 +60,7 @@ const connectRoom = Effect.gen(function* () {
 	const snapshot: RoomSnapshot = {
 		id: 'a'.repeat(32),
 		gameId,
-		inventory: { Wood: 10 },
+		inventory: { [itemId('Wood')]: 10 },
 		revision: 0,
 	}
 	const unsubscribe = registry.subscribe(roomState(gameId), (state) =>
@@ -105,9 +106,14 @@ const connectRoom = Effect.gen(function* () {
 				requestId: request.id,
 				exit: { _tag: 'Success', value },
 			}),
-		write: (Wood: number) => registry.get(roomWriter(gameId))?.({ Wood }),
+		write: (Wood: number) =>
+			registry.get(roomWriter(gameId))?.({ [itemId('Wood')]: Wood }),
 		writeLive: (Wood: number, status?: InventorySync) =>
-			registry.get(roomWriter(gameId))?.({ Wood }, 'live', status),
+			registry.get(roomWriter(gameId))?.(
+				{ [itemId('Wood')]: Wood },
+				'live',
+				status
+			),
 		state: () => registry.get(roomState(gameId)),
 		respond: (request: RpcMessage.RequestEncoded, current: RoomSnapshot) => {
 			const patch = Schema.decodeUnknownSync(RoomPatch)(request.payload)
@@ -153,12 +159,12 @@ it.effect(
 			expect(room.state().hosting).toBe(false)
 			room.write(99)
 			room.writeLive(88)
-			expect(room.state().inventory.Wood).toBe(10)
+			expect(room.state().inventory[itemId('Wood')]).toBe(10)
 			room.reply(claimRequest, { type: 'state', ...locked })
 			expect(yield* Fiber.join(claim)).toBeNull()
 			expect(room.state().hosting).toBe(true)
 			room.write(99)
-			expect(room.state().inventory.Wood).toBe(10)
+			expect(room.state().inventory[itemId('Wood')]).toBe(10)
 			const inventorySync: InventorySync = {
 				...emptyInventorySync,
 				stations: [
@@ -179,7 +185,7 @@ it.effect(
 			)
 			const updated = room.respond(write, locked)
 			yield* room.until((state) => !state.pending)
-			expect(room.state().inventory.Wood).toBe(12)
+			expect(room.state().inventory[itemId('Wood')]).toBe(12)
 			expect(room.state().inventorySync).toEqual(inventorySync)
 			const release = yield* room.control(false).pipe(Effect.forkScoped)
 			const releaseRequest = yield* Queue.take(room.requests)
@@ -190,11 +196,11 @@ it.effect(
 			expect(room.state().hosting).toBe(false)
 			expect(room.state().inventorySync).toBeNull()
 			room.writeLive(80)
-			expect(room.state().inventory.Wood).toBe(12)
+			expect(room.state().inventory[itemId('Wood')]).toBe(12)
 			room.write(7)
 			room.respond(yield* Queue.take(room.requests), unlocked)
 			yield* room.until((state) => !state.pending)
-			expect(room.state().inventory.Wood).toBe(7)
+			expect(room.state().inventory[itemId('Wood')]).toBe(7)
 		}).pipe(Effect.provide(AtomRegistry.layer))
 )
 
@@ -210,20 +216,20 @@ it.effect(
 				...room.snapshot,
 				liveSync: true,
 				revision: 1,
-				inventory: { Wood: 30 },
+				inventory: { [itemId('Wood')]: 30 },
 			})
 			yield* room.until((state) => state.liveSync)
-			expect(room.state().inventory.Wood).toBe(30)
+			expect(room.state().inventory[itemId('Wood')]).toBe(30)
 			room.write(99)
-			expect(room.state().inventory.Wood).toBe(30)
+			expect(room.state().inventory[itemId('Wood')]).toBe(30)
 			room.publish({
 				...room.snapshot,
 				revision: 2,
 				liveSync: false,
-				inventory: { Wood: 30 },
+				inventory: { [itemId('Wood')]: 30 },
 			})
 			yield* room.until((state) => !state.liveSync)
-			const afterUnlock = room.state().inventory.Wood
+			const afterUnlock = room.state().inventory[itemId('Wood')]
 			room.write(6)
 			room.reply(pending, { type: 'error', message: 'Manual edits locked' })
 			yield* TestClock.adjust('0 seconds')
@@ -236,11 +242,11 @@ it.effect(
 				...room.snapshot,
 				revision: 2,
 				liveSync: false,
-				inventory: { Wood: 30 },
+				inventory: { [itemId('Wood')]: 30 },
 			})
 			yield* room.until((state) => !state.pending)
 			expect(afterUnlock).toBe(30)
-			expect(room.state().inventory.Wood).toBe(6)
+			expect(room.state().inventory[itemId('Wood')]).toBe(6)
 			expect(yield* Queue.size(room.requests)).toBe(0)
 			const claim = yield* room.control(true).pipe(Effect.forkScoped)
 			room.reply(yield* Queue.take(room.requests), {
@@ -293,7 +299,7 @@ it.effect(
 			const second = yield* Queue.take(room.requests)
 			const revision2 = room.respond(second, revision1)
 			yield* room.until((state) => !state.pending)
-			expect(room.state().inventory.Wood).toBe(8)
+			expect(room.state().inventory[itemId('Wood')]).toBe(8)
 
 			room.write(7)
 			const third = yield* Queue.take(room.requests)
@@ -307,8 +313,8 @@ it.effect(
 			const queued = yield* Queue.take(room.requests)
 			const final = room.respond(queued, remote)
 			yield* room.until((state) => !state.pending)
-			expect(final.inventory.Wood).toBe(20)
-			expect(room.state().inventory.Wood).toBe(20)
+			expect(final.inventory[itemId('Wood')]).toBe(20)
+			expect(room.state().inventory[itemId('Wood')]).toBe(20)
 			expect(room.state().error).toContain('Someone changed')
 		}).pipe(Effect.provide(AtomRegistry.layer))
 )
@@ -351,7 +357,7 @@ it.effect(
 			const registry = yield* AtomRegistry.AtomRegistry
 			const solo = {
 				...emptyPlan,
-				targets: [{ item: 'Helmet', qty: 3 }],
+				targets: [{ item: itemId('Helmet'), qty: 3 }],
 				inventory: { Ore: 17, Coal: 4 },
 			}
 			const gameId = 'future-game'
@@ -365,7 +371,7 @@ it.effect(
 				...idle,
 				id: 'a'.repeat(32),
 				status: 'connected',
-				inventory: { Ore: 6, Wood: 21 },
+				inventory: { [itemId('Ore')]: 6, [itemId('Wood')]: 21 },
 			})
 			expect(registry.get(SavedPlans.family(gameId))).toEqual({
 				...solo,
@@ -380,8 +386,8 @@ it.effect(
 			})
 			registry.set(SavedPlans.family(gameId), {
 				...registry.get(SavedPlans.family(gameId)),
-				targets: [{ item: 'Helmet', qty: 8 }],
-				inventory: { Ore: 2, Wood: 21 },
+				targets: [{ item: itemId('Helmet'), qty: 8 }],
+				inventory: { [itemId('Ore')]: 2, Wood: 21 },
 			})
 			expect(registry.get(SavedPlans.family(gameId)).inventory).toEqual({
 				Ore: 2,
@@ -410,8 +416,8 @@ it.effect(
 			})
 			registry.set(SavedPlans.family(gameId), {
 				...registry.get(SavedPlans.family(gameId)),
-				targets: [{ item: 'Helmet', qty: 11 }],
-				inventory: { Ore: 100 },
+				targets: [{ item: itemId('Helmet'), qty: 11 }],
+				inventory: { [itemId('Ore')]: 100 },
 			})
 			expect(registry.get(SavedPlans.family(gameId)).inventory).toEqual({
 				Ore: 2,

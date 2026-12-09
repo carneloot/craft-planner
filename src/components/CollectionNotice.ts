@@ -3,8 +3,8 @@ import { allocateIngredients } from '#domain/ingredients'
 import type { InventoryAccess } from '#domain/inventory'
 import type { Plan } from '#domain/plan'
 import { ingredientNeeds, needConsumers } from '#domain/planning/views'
-import { type GameData, itemName } from '#domain/Recipe'
-import { Schema } from 'effect'
+import { type GameData, type ItemId, itemName } from '#domain/Recipe'
+import { Record as Rec, Schema } from 'effect'
 import type { Html } from 'effect/ui/html'
 import { ArrowUpToLine, Clock } from 'lucide'
 
@@ -25,9 +25,9 @@ export function collectionNotices(
 	access: InventoryAccess | null,
 	stale: boolean,
 	game: GameData
-): Record<string, CollectionNotice> {
+): Record<ItemId, CollectionNotice> {
 	if (!access) return {}
-	const result: Record<string, CollectionNotice> = {}
+	const result: Record<ItemId, CollectionNotice> = {}
 	for (const node of plan.nodes) {
 		const needs = ingredientNeeds(plan, node)
 		const allocated = allocateIngredients(
@@ -48,17 +48,17 @@ export function collectionNotices(
 		if (!covered(allocated)) continue
 		const accessible = allocateIngredients(
 			needs,
-			Object.fromEntries(
-				Object.entries(access).map(([item, stock]) => [item, stock.accessible])
+			Rec.fromEntries(
+				Rec.toEntries(access).map(([item, stock]) => [item, stock.accessible])
 			),
 			game.ingredientGroups
 		)
 		if (covered(accessible)) continue
 		const consumers = needConsumers(plan, node)
-		const isQueued = (item: string, output: string | undefined) =>
+		const isQueued = (item: ItemId, output: ItemId | undefined) =>
 			output !== undefined && output !== item && consumers.has(output)
-		const queuedStock = Object.fromEntries(
-			Object.entries(access).map(([item, stock]) => [
+		const queuedStock = Rec.fromEntries(
+			Rec.toEntries(access).map(([item, stock]) => [
 				item,
 				stock.accessible +
 					stock.stored.reduce(
@@ -78,7 +78,7 @@ export function collectionNotices(
 			}
 			continue
 		}
-		const used = new Map<string, number>()
+		const used = new Map<ItemId, number>()
 		for (const { stocks } of allocated.values())
 			for (const { item, qty } of stocks)
 				used.set(item, (used.get(item) ?? 0) + qty)

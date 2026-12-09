@@ -13,13 +13,19 @@ import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { createRoomRuntime } from '../../src/server/local'
+import { itemId } from '../ids.ts'
 
 let runtime: Miniflare
 let persist: string
 
 const inventorySync: InventorySync = {
 	...emptyInventorySync,
-	access: { Wood: { accessible: 2, stored: [{ name: 'Base chest', qty: 8 }] } },
+	access: {
+		[itemId('Wood')]: {
+			accessible: 2,
+			stored: [{ name: 'Base chest', qty: 8 }],
+		},
+	},
 	stations: [
 		{
 			id: 'smelter',

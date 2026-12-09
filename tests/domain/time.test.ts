@@ -4,14 +4,16 @@ import { stepDuration } from '#domain/time'
 import { Duration, Schema } from 'effect'
 import { describe, expect, it } from 'vitest'
 
+import { itemId, recipeId } from '../ids.ts'
+
 const step = (crafts: number, time?: Duration.Duration): CraftNode => ({
 	kind: 'craft',
-	item: 'Bars',
+	item: itemId('Bars'),
 	needed: crafts * 10,
 	fromInventory: 0,
 	recipe: {
-		id: 'bars',
-		output: { item: 'Bars', qty: 10 },
+		id: recipeId('bars'),
+		output: { item: itemId('Bars'), qty: 10 },
 		inputs: [],
 		stations: ['Smelter'],
 		...(time ? { time } : {}),

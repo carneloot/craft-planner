@@ -1,7 +1,7 @@
 import { groupMembers } from '#domain/ingredients'
 import { Plan, planCrafting, type PlanOptions } from '#domain/plan'
 import { Catalog, catalogOf } from '#domain/planning/catalog'
-import { GameData, type Stack } from '#domain/Recipe'
+import { GameData, type ItemId, type Stack } from '#domain/Recipe'
 import { Schema } from 'effect'
 import { expect, it } from 'vitest'
 
@@ -22,8 +22,8 @@ function violations(
 		stacks
 			.filter((stack) => stack.item === item)
 			.reduce((total, stack) => total + stack.qty, 0)
-	const reserved = new Map<string, number>()
-	const reserve = (item: string, qty: number) =>
+	const reserved = new Map<ItemId, number>()
+	const reserve = (item: ItemId, qty: number) =>
 		reserved.set(item, (reserved.get(item) ?? 0) + qty)
 	for (const node of plan.nodes) {
 		if ((node.kind === 'group') !== Object.hasOwn(groups, node.item))

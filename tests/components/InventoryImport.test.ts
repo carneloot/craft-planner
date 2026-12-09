@@ -1,3 +1,4 @@
+import type { GameData } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { emptyRoom, roomState } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
@@ -20,6 +21,7 @@ import {
 import { planCrafting } from '../../src/domain/plan.ts'
 import { catalogOf } from '../../src/domain/planning/catalog.ts'
 import { game, helmetPlan, uiLayer } from '../fixtures.ts'
+import { itemId, recipeId } from '../ids.ts'
 
 const snapshot: InventorySnapshot = {
 	version: 1,
@@ -64,16 +66,16 @@ const saved = {
 }
 
 it('estimates whole output batches per workstation without pooling ingredients or owning output', () => {
-	const data = {
+	const data: GameData = {
 		...game,
 		recipes: [
 			{
-				id: 'smelt',
+				id: recipeId('smelt'),
 				stations: ['Smelter'],
-				output: { item: 'Bars', qty: 5 },
+				output: { item: itemId('Bars'), qty: 5 },
 				inputs: [
-					{ item: 'Ore', qty: 3 },
-					{ item: 'Coal', qty: 2 },
+					{ item: itemId('Ore'), qty: 3 },
+					{ item: itemId('Coal'), qty: 2 },
 				],
 			},
 		],
@@ -139,7 +141,7 @@ it('estimates whole output batches per workstation without pooling ingredients o
 	const preview = inventoryPreview(
 		exported,
 		['player', 'first', 'second', 'third', 'paused'],
-		{ 'native-ore': 'Ore' },
+		{ 'native-ore': itemId('Ore') },
 		data
 	)
 	expect(preview.stations.map((station) => station.craftable)).toEqual([
@@ -152,7 +154,7 @@ it('estimates whole output batches per workstation without pooling ingredients o
 			data
 		)
 	).toEqual({})
-	expect(preview.inventory.Bars).toBe(9)
+	expect(preview.inventory[itemId('Bars')]).toBe(9)
 	expect(craftingActivities(preview.stations, data, false).Bars).toMatchObject({
 		label: 'Crafting ≈15',
 		running: true,
@@ -174,7 +176,7 @@ it('estimates whole output batches per workstation without pooling ingredients o
 	const ambiguous = inventoryPreview(
 		exported,
 		['first'],
-		{ 'native-ore': 'Ore' },
+		{ 'native-ore': itemId('Ore') },
 		game
 	)
 	expect(ambiguous.stations[0]?.craftable).toBeUndefined()
@@ -192,27 +194,27 @@ it('estimates whole output batches per workstation without pooling ingredients o
 })
 
 it('does not double spend shared stock between weighted alternatives and exact ingredients', () => {
-	const data = {
+	const data: GameData = {
 		...game,
 		ingredientGroups: {
-			Fuel: {
+			[itemId('Fuel')]: {
 				mode: 'batches' as const,
 				costs: {
 					'2': [
-						{ item: 'Coal', qty: 3 },
-						{ item: 'Ore', qty: 4 },
+						{ item: itemId('Coal'), qty: 3 },
+						{ item: itemId('Ore'), qty: 4 },
 					],
 				},
 			},
 		},
 		recipes: [
 			{
-				id: 'smelt',
+				id: recipeId('smelt'),
 				stations: ['Smelter'],
-				output: { item: 'Bars', qty: 5 },
+				output: { item: itemId('Bars'), qty: 5 },
 				inputs: [
-					{ item: 'Fuel', qty: 2 },
-					{ item: 'Coal', qty: 1 },
+					{ item: itemId('Fuel'), qty: 2 },
+					{ item: itemId('Coal'), qty: 1 },
 				],
 			},
 		],
@@ -293,12 +295,12 @@ it.each([
 			stale,
 			game
 		)
-		expect(notices.Bars?.label).toBe(label)
-		expect(notices.Ore?.label).toBe(label)
-		expect(notices.Helmet).toBeUndefined()
+		expect(notices[itemId('Bars')]?.label).toBe(label)
+		expect(notices[itemId('Ore')]?.label).toBe(label)
+		expect(notices[itemId('Helmet')]).toBeUndefined()
 		if (state === 'running' && recipeId === '12345' && qty === 3) {
-			expect(notices.Bars?.detail).toContain('1 Ore from Chest (1)')
-			expect(notices.Bars?.detail).not.toContain('Smelter')
+			expect(notices[itemId('Bars')]?.detail).toContain('1 Ore from Chest (1)')
+			expect(notices[itemId('Bars')]?.detail).not.toContain('Smelter')
 		}
 	}
 )
@@ -320,15 +322,18 @@ it('matches native IDs independently of names, with explicit manual overrides', 
 			},
 		],
 	}
-	const data = {
+	const data: GameData = {
 		...game,
-		items: { '123': { name: 'Ore' }, '456': { name: 'Ore' } },
+		items: {
+			[itemId('123')]: { name: 'Ore' },
+			[itemId('456')]: { name: 'Ore' },
+		},
 		recipes: [
 			{
-				id: 'smelt',
+				id: recipeId('smelt'),
 				stations: [],
-				output: { item: '456', qty: 1 },
-				inputs: [{ item: '123', qty: 1 }],
+				output: { item: itemId('456'), qty: 1 },
+				inputs: [{ item: itemId('123'), qty: 1 }],
 			},
 		],
 	}
@@ -339,30 +344,37 @@ it('matches native IDs independently of names, with explicit manual overrides', 
 		{ id: '789', name: 'Ore', qty: 5, item: null },
 	])
 	expect(
-		inventoryPreview(exported, selected, { '123': '456', '789': '123' }, data)
-			.inventory
+		inventoryPreview(
+			exported,
+			selected,
+			{ '123': itemId('456'), '789': itemId('123') },
+			data
+		).inventory
 	).toEqual({ '123': 5, '456': 21 })
 	expect(inventoryPreview(exported, [], {}, data).inventory).toEqual({})
 })
 
 it('imports group-only members under their own IDs, without a duplicate group count', () => {
-	const data = {
+	const data: GameData = {
 		...game,
 		ingredientGroups: {
-			Parts: { mode: 'oneKind' as const, members: ['Ore', 'Bars'] },
+			[itemId('Parts')]: {
+				mode: 'oneKind' as const,
+				members: [itemId('Ore'), itemId('Bars')],
+			},
 		},
 		recipes: [
 			{
-				id: 'dust',
-				output: { item: 'Dust', qty: 1 },
-				inputs: [{ item: 'Parts', qty: 1 }],
+				id: recipeId('dust'),
+				output: { item: itemId('Dust'), qty: 1 },
+				inputs: [{ item: itemId('Parts'), qty: 1 }],
 				stations: [],
 			},
 		],
 	}
 	const preview = inventoryPreview(snapshot, ['player', 'chest-1'], {}, data)
 	expect(preview.inventory).toEqual({ Ore: 18, Bars: 3 })
-	expect(preview.access.Ore).toEqual({
+	expect(preview.access[itemId('Ore')]).toEqual({
 		accessible: 7,
 		stored: [{ name: 'Chest 1', qty: 11 }],
 	})
@@ -373,13 +385,13 @@ it.effect(
 	'uses world flame strength without confusing altar upgrades or losing older progress',
 	() =>
 		Effect.gen(function* () {
-			const data = {
+			const data: GameData = {
 				...game,
 				recipes: [
 					...game.recipes,
 					...[2, 3, 8, 9, 10].map((level) => ({
-						id: `flame-${level}`,
-						output: { item: `progress:flame:${level}`, qty: 1 },
+						id: recipeId(`flame-${level}`),
+						output: { item: itemId(`progress:flame:${level}`), qty: 1 },
 						inputs: [],
 						stations: [],
 					})),
@@ -465,7 +477,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
 				}).pipe(
 					Effect.provide(
 						GetGame.toLayer(() =>
-							Effect.succeed({
+							Effect.succeed<GameData>({
 								...game,
 								items: {
 									...game.items,
@@ -479,8 +491,8 @@ layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
 								recipes: [
 									...game.recipes,
 									...[3, 9, 10].map((level) => ({
-										id: `flame-${level}`,
-										output: { item: `progress:flame:${level}`, qty: 1 },
+										id: recipeId(`flame-${level}`),
+										output: { item: itemId(`progress:flame:${level}`), qty: 1 },
 										inputs: [],
 										stations: [],
 									})),
@@ -820,9 +832,15 @@ layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
 	)
 })
 
-layer(uiLayer({ ...saved, inventory: { ...saved.inventory, Helmet: 2 } }), {
-	buildPerTest: true,
-})('Inventory review plan membership', (it) => {
+layer(
+	uiLayer({
+		...saved,
+		inventory: { ...saved.inventory, [itemId('Helmet')]: 2 },
+	}),
+	{
+		buildPerTest: true,
+	}
+)('Inventory review plan membership', (it) => {
 	it.effect(
 		'includes zero-demand plan nodes and follows the current saved targets',
 		() =>
@@ -845,7 +863,7 @@ layer(uiLayer({ ...saved, inventory: { ...saved.inventory, Helmet: 2 } }), {
 				const current = registry.get(SavedPlans.family(game.id))
 				registry.set(SavedPlans.family(game.id), {
 					...current,
-					targets: [{ item: 'Barstool', qty: 1 }],
+					targets: [{ item: itemId('Barstool'), qty: 1 }],
 				})
 				yield* p.click(HtmlLocator.role('button', { name: 'Back to matches' }))
 				yield* p.click(

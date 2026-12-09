@@ -6,7 +6,7 @@ import type {
 	PlanNode,
 	PlanOptions,
 } from '../plan.ts'
-import type { Stack } from '../Recipe.ts'
+import type { ItemId, Stack } from '../Recipe.ts'
 import type { Catalog } from './catalog.ts'
 import {
 	allocateGroups,
@@ -35,22 +35,22 @@ export function expandPlan(
 ): Plan {
 	const { groups } = catalog
 	const policy = recipePolicy(catalog, options)
-	const inputsFor = (item: string): ReadonlyArray<Stack> => {
+	const inputsFor = (item: ItemId): ReadonlyArray<Stack> => {
 		const group = groups[item]
 		if (!reservations || !group) return policy.recipeFor(item)?.inputs ?? []
 		return groupCraftInputs(item, group, policy)
 	}
 	const { order, isCyclic } = craftingOrder(targets, inputsFor)
 
-	const needed = new Map<string, number>()
-	const extraGather = new Map<string, number>()
-	const add = (map: Map<string, number>, item: string, qty: number) =>
+	const needed = new Map<ItemId, number>()
+	const extraGather = new Map<ItemId, number>()
+	const add = (map: Map<ItemId, number>, item: ItemId, qty: number) =>
 		map.set(item, (map.get(item) ?? 0) + qty)
 	for (const target of targets) add(needed, target.item, target.qty)
 	// A cycle's ingredient is gathered where it loops, not crafted again.
-	const demand = (consumer: string, item: string, qty: number) =>
+	const demand = (consumer: ItemId, item: ItemId, qty: number) =>
 		add(isCyclic(consumer, item) ? extraGather : needed, item, qty)
-	const groupTargets = (item?: string): IngredientNeed[] =>
+	const groupTargets = (item?: ItemId): IngredientNeed[] =>
 		targets
 			.filter((target) =>
 				item === undefined
@@ -67,7 +67,7 @@ export function expandPlan(
 		stock.remove(reserved.stock)
 	// Group nodes are finished once their stock is allocated.
 	const groupDrafts = new Map<
-		string,
+		ItemId,
 		{
 			index: number
 			needed: number
@@ -190,7 +190,7 @@ export function expandPlan(
 				),
 			}
 
-	const raw = new Map<string, number>()
+	const raw = new Map<ItemId, number>()
 	for (const node of nodes)
 		if (node.kind !== 'craft' && node.gather > 0)
 			add(raw, node.item, node.gather)

@@ -1,7 +1,7 @@
 import { ingredientOptions } from './ingredients.ts'
-import type { IngredientGroups, Recipe } from './Recipe.ts'
+import type { IngredientGroups, ItemId, Recipe } from './Recipe.ts'
 
-export type UsesIndex = Map<string, ReadonlyArray<Recipe>>
+export type UsesIndex = Map<ItemId, ReadonlyArray<Recipe>>
 
 /** Recipes by each ingredient they take. */
 export function indexUses(
@@ -28,18 +28,18 @@ export interface Uses {
 	 * between them: `further[0]` takes two crafts, `further[1]` three, and so
 	 * on. Items the direct recipes make are left out, as is the item itself.
 	 */
-	readonly further: ReadonlyArray<ReadonlyArray<string>>
+	readonly further: ReadonlyArray<ReadonlyArray<ItemId>>
 }
 
 /** Everything that can be made from `item`, directly or further on. */
-export function usesOf(index: UsesIndex, item: string): Uses {
+export function usesOf(index: UsesIndex, item: ItemId): Uses {
 	const direct = index.get(item) ?? []
 	const seen = new Set([item])
 	let frontier = [...new Set(direct.map((recipe) => recipe.output.item))]
 	for (const made of frontier) seen.add(made)
-	const further: string[][] = []
+	const further: ItemId[][] = []
 	while (frontier.length > 0) {
-		const next: string[] = []
+		const next: ItemId[] = []
 		for (const from of frontier)
 			for (const recipe of index.get(from) ?? []) {
 				const made = recipe.output.item

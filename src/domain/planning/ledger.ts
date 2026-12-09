@@ -1,23 +1,25 @@
-import type { Stack } from '../Recipe.ts'
+import { Record as Rec } from 'effect'
+
+import type { ItemId, Stack } from '../Recipe.ts'
 
 /** Owned stock as the planner hands it out. Never changes the inventory. */
 export interface StockLedger {
 	/** Takes up to `qty` of an item for an exact requirement; returns the amount taken. */
-	readonly take: (item: string, qty: number) => number
+	readonly take: (item: ItemId, qty: number) => number
 	/** Removes stock already allocated to group requirements. */
 	readonly remove: (stocks: ReadonlyArray<Stack>) => void
 	/** Keeps stock for an exact requirement not reached yet away from groups. */
-	readonly hold: (item: string, qty: number) => void
-	readonly release: (item: string) => void
+	readonly hold: (item: ItemId, qty: number) => void
+	readonly release: (item: ItemId) => void
 	/** Stock left for group requirements: what is not taken or held. */
-	readonly free: () => Record<string, number>
+	readonly free: () => Record<ItemId, number>
 }
 
 export function stockLedger(inventory: {
-	readonly [item: string]: number
+	readonly [item: ItemId]: number
 }): StockLedger {
-	const remaining: Record<string, number> = { ...inventory }
-	const held = new Map<string, number>()
+	const remaining: Record<ItemId, number> = { ...inventory }
+	const held = new Map<ItemId, number>()
 	return {
 		take: (item, qty) => {
 			const taken = Math.min(remaining[item] ?? 0, qty)
@@ -35,8 +37,8 @@ export function stockLedger(inventory: {
 			held.delete(item)
 		},
 		free: () =>
-			Object.fromEntries(
-				Object.entries(remaining).map(([item, qty]) => [
+			Rec.fromEntries(
+				Rec.toEntries(remaining).map(([item, qty]) => [
 					item,
 					Math.max(0, qty - (held.get(item) ?? 0)),
 				])

@@ -5,11 +5,11 @@ import {
 	recipeIngredients,
 } from '#domain/ingredients'
 import { stockForCraft } from '#domain/planning/views'
-import { type GameData, itemName } from '#domain/Recipe'
+import { type GameData, ItemId, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { Rooms } from '#state/Rooms'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
-import { Schema } from 'effect'
+import { Record as Rec, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -31,9 +31,9 @@ const RecordCraftMessage = UiSchema.TaggedEnum({
 export const RecordCraftEvents = UiSchema.TaggedEnum({
 	/** `change` is what the craft adds and uses, for the planner to save and undo. */
 	Recorded: {
-		item: Schema.String,
+		item: ItemId,
 		qty: Schema.Number,
-		change: Schema.Record(Schema.String, Schema.Number),
+		change: Schema.Record(ItemId, Schema.Number),
 	},
 	Cancelled: {},
 })
@@ -47,7 +47,7 @@ export const RecordCraft = Html.component({
 	name: 'RecordCraft',
 	props: Schema.Struct({
 		gameId: Schema.String,
-		item: Schema.String,
+		item: ItemId,
 		cancellable: Schema.Boolean,
 		disabled: Schema.optionalKey(Schema.Boolean),
 	}),
@@ -178,7 +178,7 @@ export const RecordCraft = Html.component({
 			recipe.inputs.some((input) => game?.ingredientGroups?.[input.item]) &&
 				h.p.class('text-xs text-muted-foreground').children(
 					'Takes from inventory: ',
-					Object.entries(form.change)
+					Rec.toEntries(form.change)
 						.filter(([, amount]) => amount < 0)
 						.map(
 							([item, amount]) =>
@@ -213,7 +213,7 @@ export const RecordCraft = Html.component({
 function formFor(
 	game: AsyncResult.AsyncResult<GameData, unknown>,
 	saved: SavedPlan,
-	item: string,
+	item: ItemId,
 	model: { readonly amount: string | null; readonly unit: 'crafts' | 'items' }
 ) {
 	if (!AsyncResult.isSuccess(game)) return undefined

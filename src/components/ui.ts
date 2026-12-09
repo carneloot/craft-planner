@@ -1,4 +1,4 @@
-import { type GameData, itemName } from '#domain/Recipe'
+import { type GameData, type ItemId, itemName } from '#domain/Recipe'
 import { Duration } from 'effect'
 import type { Html } from 'effect/ui/html'
 import { Check, Circle } from 'lucide'
@@ -89,8 +89,8 @@ export function ItemName<M>(h: Html.H<M>, item: string, kind: ItemKind) {
 /** Stacks as "4 Linen · 8 Shroud Sack", each name in its kind's color. */
 export function StackList<M>(
 	h: Html.H<M>,
-	stacks: ReadonlyArray<{ readonly item: string; readonly qty: number }>,
-	kindOf: (item: string) => ItemKind,
+	stacks: ReadonlyArray<{ readonly item: ItemId; readonly qty: number }>,
+	kindOf: (item: ItemId) => ItemKind,
 	game: GameData,
 	separator = ' · '
 ) {

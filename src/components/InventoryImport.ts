@@ -5,7 +5,7 @@ import {
 	replaceInventory,
 	workstationLabels,
 } from '#domain/inventory'
-import { itemName } from '#domain/Recipe'
+import { ItemId, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import {
 	InventoryLiveSelection,
@@ -14,7 +14,7 @@ import {
 } from '#state/inventoryLive'
 import { Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
-import { DateTime, Effect, Schema } from 'effect'
+import { DateTime, Effect, Record as Rec, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -51,7 +51,7 @@ const ImportMessage = UiSchema.TaggedEnum({
 	},
 	ToggledContainer: { id: Schema.String },
 	ToggledMatches: {},
-	MappedItem: { id: Schema.String, item: Schema.String },
+	MappedItem: { id: Schema.String, item: ItemId },
 	ResetMatches: {},
 	Applied: {},
 	Cancelled: {},
@@ -163,7 +163,7 @@ export const InventoryImport = Html.component({
 		adjustMatches: Schema.Boolean,
 		snapshot: Schema.NullOr(InventorySnapshot),
 		selected: Schema.Array(Schema.String),
-		aliases: Schema.Record(Schema.String, Schema.String),
+		aliases: Schema.Record(Schema.String, ItemId),
 		fileName: Schema.String,
 		error: Schema.String,
 		loading: Schema.Boolean,
@@ -419,13 +419,13 @@ export const InventoryImport = Html.component({
 	view: (h, model) => {
 		const snapshot = model.snapshot
 		const game = h.queries.game
-		const nameOf = (item: string) =>
+		const nameOf = (item: ItemId) =>
 			itemName(AsyncResult.isSuccess(game) ? game.value : undefined, item)
 		const preview =
 			snapshot && AsyncResult.isSuccess(game)
 				? inventoryPreview(snapshot, model.selected, model.aliases, game.value)
 				: null
-		const matched = preview ? Object.keys(preview.inventory).length : 0
+		const matched = preview ? Rec.keys(preview.inventory).length : 0
 		const canReplace =
 			!h.reads.room.liveSync &&
 			(h.reads.room.id === null || h.reads.room.status === 'connected') &&
@@ -461,9 +461,7 @@ export const InventoryImport = Html.component({
 			for (const item of planItems)
 				for (const member of groupMembers(game.value.ingredientGroups?.[item]))
 					planItems.add(member)
-		const changes = [
-			...new Set([...Object.keys(current), ...Object.keys(next)]),
-		]
+		const changes = [...new Set([...Rec.keys(current), ...Rec.keys(next)])]
 			.sort((a, b) => nameOf(a).localeCompare(nameOf(b)))
 			.map((item) => ({ item, old: current[item] ?? 0, next: next[item] ?? 0 }))
 			.filter((change) => change.old !== change.next)

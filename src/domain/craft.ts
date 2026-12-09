@@ -1,10 +1,12 @@
-import { allocateIngredients, recipeIngredients } from './ingredients.ts'
-import type { IngredientGroups, Recipe } from './Recipe.ts'
+import { Record as Rec } from 'effect'
 
-export type Inventory = { readonly [item: string]: number }
+import { allocateIngredients, recipeIngredients } from './ingredients.ts'
+import type { IngredientGroups, ItemId, Recipe } from './Recipe.ts'
+
+export type Inventory = { readonly [item: ItemId]: number }
 
 /** How much a recorded craft changes each item: positive adds, negative uses. */
-export type InventoryChange = { readonly [item: string]: number }
+export type InventoryChange = { readonly [item: ItemId]: number }
 
 /**
  * The change from crafting `qty` of a recipe's output. Ingredients count whole
@@ -19,7 +21,7 @@ export function craftChange(
 	groups: IngredientGroups = {}
 ): InventoryChange {
 	const crafts = Math.ceil(qty / recipe.output.qty)
-	const change: Record<string, number> = {}
+	const change: Record<ItemId, number> = {}
 	const allocated = allocateIngredients(
 		recipeIngredients(recipe, crafts),
 		inventory,
@@ -39,7 +41,7 @@ export function applyChange(
 	sign: 1 | -1 = 1
 ): Inventory {
 	const next = { ...inventory }
-	for (const [item, qty] of Object.entries(change))
+	for (const [item, qty] of Rec.toEntries(change))
 		next[item] = Math.max(0, (next[item] ?? 0) + sign * qty)
 	return next
 }

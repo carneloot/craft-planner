@@ -1,4 +1,5 @@
 import { InventorySync } from '#domain/inventory'
+import { ItemId } from '#domain/Recipe'
 import {
 	RoomRpcs,
 	RoomsApi,
@@ -10,6 +11,7 @@ import {
 	Effect,
 	Layer,
 	Queue,
+	Record as Rec,
 	Schedule,
 	Schema,
 	Semaphore,
@@ -25,7 +27,7 @@ import { Command, UiAtom } from 'effect/ui'
 export const RoomState = Schema.Struct({
 	id: Schema.NullOr(Schema.String),
 	status: Schema.Literals(['idle', 'connecting', 'connected', 'disconnected']),
-	inventory: Schema.Record(Schema.String, Schema.Number),
+	inventory: Schema.Record(ItemId, Schema.Number),
 	revision: Schema.Number,
 	pending: Schema.Boolean,
 	liveSync: Schema.Boolean,
@@ -59,7 +61,7 @@ export const Rooms = UiAtom.family(roomState, {
 export const roomWriter = Atom.family((_gameId: string) =>
 	Atom.make<
 		| ((
-				changes: Readonly<Record<string, number>>,
+				changes: Readonly<Record<ItemId, number>>,
 				source?: 'live',
 				inventorySync?: InventorySync
 		  ) => void)
@@ -118,11 +120,11 @@ export class SetRoomLiveSync extends Command.Service<SetRoomLiveSync>()(
 }
 
 export const inventoryChanges = (
-	current: Readonly<Record<string, number>>,
-	next: Readonly<Record<string, number>>
+	current: Readonly<Record<ItemId, number>>,
+	next: Readonly<Record<ItemId, number>>
 ) =>
-	Object.fromEntries(
-		[...new Set([...Object.keys(current), ...Object.keys(next)])]
+	Rec.fromEntries(
+		[...new Set([...Rec.keys(current), ...Rec.keys(next)])]
 			.filter(
 				(item) =>
 					(current[item] ?? 0) !== (next[item] ?? 0) ||
@@ -136,7 +138,7 @@ export const CreateRoom = Command.make(
 	{
 		args: {
 			gameId: Schema.String,
-			inventory: Schema.Record(Schema.String, Schema.Number),
+			inventory: Schema.Record(ItemId, Schema.Number),
 		},
 	},
 	(args) =>

@@ -11,15 +11,16 @@ import { Locator } from 'effect/ui/testing'
 import { App } from '../src/App.ts'
 import { AppRoute } from '../src/routes.ts'
 import { emptyPlan, game, helmetPlan, uiLayer } from './fixtures.ts'
+import { itemId, recipeId } from './ids.ts'
 
 layer(
 	uiLayer(
 		{
 			...helmetPlan,
-			recipeChoice: { Bars: 'bars-furnace' },
-			ingredientChoice: { Parts: 'Bones' },
-			gather: ['Bars'],
-			inventory: { Wood: 7 },
+			recipeChoice: { [itemId('Bars')]: recipeId('bars-furnace') },
+			ingredientChoice: { [itemId('Parts')]: itemId('Bones') },
+			gather: [itemId('Bars')],
+			inventory: { [itemId('Wood')]: 7 },
 		},
 		'/enshrouded'
 	),
@@ -37,7 +38,10 @@ layer(
 						{
 							id: 'second',
 							name: 'Plan 2',
-							plan: { ...emptyPlan, targets: [{ item: 'Barstool', qty: 6 }] },
+							plan: {
+								...emptyPlan,
+								targets: [{ item: itemId('Barstool'), qty: 6 }],
+							},
 						},
 						{ id: 'third', name: 'Plan 3', plan: emptyPlan },
 					],
@@ -60,7 +64,7 @@ layer(
 						...emptyRoom,
 						id: 'shared-stock',
 						status: 'connected',
-						inventory: { Wood: 7 },
+						inventory: { [itemId('Wood')]: 7 },
 					})
 				const stock = (inventory: Readonly<Record<string, number>>) => {
 					if (source === 'room')
@@ -405,7 +409,7 @@ layer(uiLayer(undefined, '/enshrouded'), { buildPerTest: true })(
 						search: {
 							plan: {
 								...helmetPlan,
-								targets: [{ item: 'Helmet', qty: 1 }],
+								targets: [{ item: itemId('Helmet'), qty: 1 }],
 								settings: { productionSpeed: 100 },
 							},
 						},
@@ -512,11 +516,11 @@ layer(
 	uiLayer(
 		{
 			...helmetPlan,
-			targets: [...helmetPlan.targets, { item: 'Barstool', qty: 1 }],
-			recipeChoice: { Bars: 'bars-furnace' },
-			ingredientChoice: { Parts: 'Bones' },
-			gather: ['Bars'],
-			inventory: { Bars: 3 },
+			targets: [...helmetPlan.targets, { item: itemId('Barstool'), qty: 1 }],
+			recipeChoice: { [itemId('Bars')]: recipeId('bars-furnace') },
+			ingredientChoice: { [itemId('Parts')]: itemId('Bones') },
+			gather: [itemId('Bars')],
+			inventory: { [itemId('Bars')]: 3 },
 		},
 		'/enshrouded'
 	),

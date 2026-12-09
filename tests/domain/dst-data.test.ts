@@ -6,6 +6,7 @@ import { Schema } from 'effect'
 import { describe, expect, it } from 'vitest'
 
 import bundled from '../../public/games/dont-starve-together.json'
+import { itemId, recipeId } from '../ids.ts'
 
 const game = Schema.decodeUnknownSync(GameData)(bundled)
 const catalog = catalogOf(game.recipes, game.ingredientGroups)
@@ -67,11 +68,10 @@ describe("bundled Don't Starve Together recipes", () => {
 				inputs.some(({ item }) => game.ingredientGroups?.[item])
 			).length
 		).toBe(15)
-		expect(catalog.recipes.get('voltgoatjelly')?.[0]?.stations).toEqual([
-			'Portable Crock Pot (ingredient groups)',
-			'Warly',
-		])
-		expect(catalog.recipes.get('meatballs')?.[0]?.stations).toEqual([
+		expect(catalog.recipes.get(itemId('voltgoatjelly'))?.[0]?.stations).toEqual(
+			['Portable Crock Pot (ingredient groups)', 'Warly']
+		)
+		expect(catalog.recipes.get(itemId('meatballs'))?.[0]?.stations).toEqual([
 			'Crock Pot (ingredient groups)',
 		])
 	})
@@ -80,7 +80,9 @@ describe("bundled Don't Starve Together recipes", () => {
 		expect(
 			game.recipes.filter(({ id }) => id.startsWith('season:'))
 		).toHaveLength(316)
-		expect(catalog.recipes.get('jellybean_spice_salt')?.[0]).toMatchObject({
+		expect(
+			catalog.recipes.get(itemId('jellybean_spice_salt'))?.[0]
+		).toMatchObject({
 			output: { item: 'jellybean_spice_salt', qty: 1 },
 			inputs: [
 				{ item: 'jellybean', qty: 1 },
@@ -107,7 +109,9 @@ describe("bundled Don't Starve Together recipes", () => {
 		expect(game.recipes.filter(({ id }) => id.startsWith('sew:'))).toHaveLength(
 			9
 		)
-		expect(catalog.recipes.get('victorian_blueprint')?.[0]?.inputs).toEqual([
+		expect(
+			catalog.recipes.get(itemId('victorian_blueprint'))?.[0]?.inputs
+		).toEqual([
 			{ item: 'yotb_pattern_fragment_1', qty: 1 },
 			{ item: 'yotb_pattern_fragment_2', qty: 1 },
 			{ item: 'yotb_pattern_fragment_3', qty: 1 },
@@ -121,7 +125,7 @@ describe("bundled Don't Starve Together recipes", () => {
 			output: { item: 'roastturkey', qty: 1 },
 			stations: ["Masonry Oven (Winter's Feast)"],
 		})
-		const teas = catalog.recipes.get('hermitcrabtea_petals')!
+		const teas = catalog.recipes.get(itemId('hermitcrabtea_petals'))!
 		expect(teas.map(({ inputs }) => inputs)).toEqual(
 			[8, 6, 4].map((qty) => [
 				{ item: 'messagebottleempty', qty: 1 },
@@ -138,11 +142,11 @@ describe("bundled Don't Starve Together recipes", () => {
 		).toHaveLength(14)
 		const plan = planCrafting(
 			catalog,
-			[{ item: 'cotl_tabernacle_level3', qty: 1 }],
+			[{ item: itemId('cotl_tabernacle_level3'), qty: 1 }],
 			{
 				recipeChoice: {},
 				gather: [],
-				inventory: { cotl_tabernacle_level1: 1 },
+				inventory: { [itemId('cotl_tabernacle_level1')]: 1 },
 			}
 		)
 		expect(
@@ -154,11 +158,11 @@ describe("bundled Don't Starve Together recipes", () => {
 		})
 		const skipped = planCrafting(
 			catalog,
-			[{ item: 'cotl_tabernacle_level3', qty: 1 }],
+			[{ item: itemId('cotl_tabernacle_level3'), qty: 1 }],
 			{
 				recipeChoice: {},
 				gather: [],
-				inventory: { cotl_tabernacle_level2: 1 },
+				inventory: { [itemId('cotl_tabernacle_level2')]: 1 },
 			}
 		)
 		expect(
@@ -169,12 +173,15 @@ describe("bundled Don't Starve Together recipes", () => {
 			log: 1,
 		})
 		expect(
-			catalog.recipes.get('multiplayer_portal_moonrock_constr')?.[0]?.inputs
+			catalog.recipes.get(itemId('multiplayer_portal_moonrock_constr'))?.[0]
+				?.inputs
 		).toEqual([
 			{ item: 'multiplayer_portal', qty: 1 },
 			{ item: 'multiplayer_portal_moonrock_constr_plans', qty: 1 },
 		])
-		expect(catalog.recipes.get('hermithotspring')?.[0]?.inputs).toContainEqual({
+		expect(
+			catalog.recipes.get(itemId('hermithotspring'))?.[0]?.inputs
+		).toContainEqual({
 			item: 'shovel',
 			qty: 1,
 		})
@@ -192,21 +199,21 @@ describe("bundled Don't Starve Together recipes", () => {
 		expect(game.recipes.find(({ id }) => id === 'bird:carrot')?.output).toEqual(
 			{ item: 'carrot_seeds', qty: 1 }
 		)
-		expect(catalog.recipes.get('soil_amender_fermented')?.[0]?.inputs).toEqual([
-			{ item: 'soil_amender', qty: 1 },
-		])
+		expect(
+			catalog.recipes.get(itemId('soil_amender_fermented'))?.[0]?.inputs
+		).toEqual([{ item: 'soil_amender', qty: 1 }])
 		expect(
 			craftChange(
-				catalog.recipes.get('compost')![0]!,
+				catalog.recipes.get(itemId('compost'))![0]!,
 				4,
 				{
-					cutgrass: 1,
-					twigs: 2,
-					petals: 1,
-					log: 1,
-					hambat: 1,
-					carrot_seeds: 1,
-					spoiled_food: 1,
+					[itemId('cutgrass')]: 1,
+					[itemId('twigs')]: 2,
+					[itemId('petals')]: 1,
+					[itemId('log')]: 1,
+					[itemId('hambat')]: 1,
+					[itemId('carrot_seeds')]: 1,
+					[itemId('spoiled_food')]: 1,
 				},
 				game.ingredientGroups
 			)
@@ -221,7 +228,7 @@ describe("bundled Don't Starve Together recipes", () => {
 			compost: 4,
 		})
 		expect(
-			planCrafting(catalog, [{ item: 'compost', qty: 1 }], {
+			planCrafting(catalog, [{ item: itemId('compost'), qty: 1 }], {
 				recipeChoice: {},
 				gather: [],
 				inventory: {},
@@ -250,7 +257,7 @@ describe("bundled Don't Starve Together recipes", () => {
 				inputs: [{ item: qty === 9 ? member : group, qty: 1 }],
 			})
 			if (qty !== 9) {
-				expect(game.ingredientGroups?.[group]).toMatchObject({
+				expect(game.ingredientGroups?.[itemId(group)]).toMatchObject({
 					mode: 'oneKind',
 					members: expect.arrayContaining([member]),
 				})
@@ -276,7 +283,7 @@ describe("bundled Don't Starve Together recipes", () => {
 			gather: [],
 			inventory: { goldnugget: 1, trinket_2: 1 },
 		}
-		const targets = [{ item: 'goldnugget', qty: 14 }]
+		const targets = [{ item: itemId('goldnugget'), qty: 14 }]
 		expect(planCrafting(catalog, targets, options).raw).toEqual([
 			{ item: 'goldnugget', qty: 13 },
 		])
@@ -284,7 +291,7 @@ describe("bundled Don't Starve Together recipes", () => {
 		const recipe = trades.find(({ output }) => output.qty === 6)!
 		const plan = planCrafting(catalog, targets, {
 			...options,
-			recipeChoice: { goldnugget: recipe.id },
+			recipeChoice: { [itemId('goldnugget')]: recipe.id },
 		})
 		expect(plan.raw).toEqual([{ item: group, qty: 2 }])
 		expect(plan.nodes.find(({ item }) => item === group)).toMatchObject({
@@ -296,7 +303,12 @@ describe("bundled Don't Starve Together recipes", () => {
 			surplus: 5,
 		})
 		expect(
-			craftChange(recipe, 18, { trinket_2: 3 }, game.ingredientGroups)
+			craftChange(
+				recipe,
+				18,
+				{ [itemId('trinket_2')]: 3 },
+				game.ingredientGroups
+			)
 		).toEqual({
 			trinket_2: -3,
 			goldnugget: 18,
@@ -305,10 +317,10 @@ describe("bundled Don't Starve Together recipes", () => {
 
 	it('uses mixed eligible Antlion offerings and pig food without accepting special rewards or raw nuts', () => {
 		const antlion = catalog.recipes
-			.get('townportaltalisman')!
+			.get(itemId('townportaltalisman'))!
 			.find(({ id }) => id.startsWith('antlion:'))!
 		const pig = catalog.recipes
-			.get('poop')!
+			.get(itemId('poop'))!
 			.find(({ id }) => id.startsWith('feedpig:'))!
 		for (const recipe of [antlion, pig]) {
 			expect(recipe.explicitOnly).toBe(true)
@@ -320,7 +332,8 @@ describe("bundled Don't Starve Together recipes", () => {
 				}).raw
 			).toEqual([{ item: recipe.output.item, qty: 2 }])
 		}
-		const offerings = game.ingredientGroups?.['group:dst-antlion-offerings']
+		const offerings =
+			game.ingredientGroups?.[itemId('group:dst-antlion-offerings')]
 		expect(offerings).toMatchObject({
 			mode: 'oneKind',
 			members: expect.arrayContaining([
@@ -345,7 +358,7 @@ describe("bundled Don't Starve Together recipes", () => {
 			craftChange(
 				antlion,
 				2,
-				{ bird_egg: 1, trinket_1: 1 },
+				{ [itemId('bird_egg')]: 1, [itemId('trinket_1')]: 1 },
 				game.ingredientGroups
 			)
 		).toEqual({
@@ -357,7 +370,12 @@ describe("bundled Don't Starve Together recipes", () => {
 			craftChange(
 				pig,
 				3,
-				{ acorn: 4, petals: 1, carrot_cooked: 1, durian: 1 },
+				{
+					[itemId('acorn')]: 4,
+					[itemId('petals')]: 1,
+					[itemId('carrot_cooked')]: 1,
+					[itemId('durian')]: 1,
+				},
 				game.ingredientGroups
 			)
 		).toEqual({
@@ -368,11 +386,15 @@ describe("bundled Don't Starve Together recipes", () => {
 		})
 		const plan = planCrafting(
 			catalog,
-			[{ item: 'townportaltalisman', qty: 3 }],
+			[{ item: itemId('townportaltalisman'), qty: 3 }],
 			{
-				recipeChoice: { townportaltalisman: antlion.id },
+				recipeChoice: { [itemId('townportaltalisman')]: antlion.id },
 				gather: [],
-				inventory: { townportaltalisman: 1, bird_egg: 1, trinket_1: 1 },
+				inventory: {
+					[itemId('townportaltalisman')]: 1,
+					[itemId('bird_egg')]: 1,
+					[itemId('trinket_1')]: 1,
+				},
 			}
 		)
 		expect(plan.raw).toEqual([])
@@ -385,14 +407,19 @@ describe("bundled Don't Starve Together recipes", () => {
 		const plan = planCrafting(
 			catalog,
 			[
-				{ item: 'jellybean', qty: 7 },
-				{ item: 'meatballs', qty: 2 },
-				{ item: 'dustmeringue', qty: 2 },
+				{ item: itemId('jellybean'), qty: 7 },
+				{ item: itemId('meatballs'), qty: 2 },
+				{ item: itemId('dustmeringue'), qty: 2 },
 			],
 			{
 				recipeChoice: {},
 				gather: [],
-				inventory: { jellybean: 1, refined_dust: 1, monstermeat: 1, ice: 1 },
+				inventory: {
+					[itemId('jellybean')]: 1,
+					[itemId('refined_dust')]: 1,
+					[itemId('monstermeat')]: 1,
+					[itemId('ice')]: 1,
+				},
 			}
 		)
 		expect(
@@ -405,11 +432,15 @@ describe("bundled Don't Starve Together recipes", () => {
 			rocks: 2,
 			nitre: 1,
 		})
-		const rounded = planCrafting(catalog, [{ item: 'jellybean', qty: 7 }], {
-			recipeChoice: {},
-			gather: [],
-			inventory: {},
-		})
+		const rounded = planCrafting(
+			catalog,
+			[{ item: itemId('jellybean'), qty: 7 }],
+			{
+				recipeChoice: {},
+				gather: [],
+				inventory: {},
+			}
+		)
 		expect(
 			Object.fromEntries(rounded.raw.map(({ item, qty }) => [item, qty]))
 		).toEqual({ royal_jelly: 3, berries: 9 })
@@ -417,8 +448,8 @@ describe("bundled Don't Starve Together recipes", () => {
 
 	it('shares mixed native stock across overlapping cooking groups without counting it twice', () => {
 		const targets = [
-			{ item: 'meatballs', qty: 2 },
-			{ item: 'baconeggs', qty: 1 },
+			{ item: itemId('meatballs'), qty: 2 },
+			{ item: itemId('baconeggs'), qty: 1 },
 		]
 		const inventory = {
 			cookedmeat: 1,
@@ -441,7 +472,7 @@ describe("bundled Don't Starve Together recipes", () => {
 		const short = planCrafting(catalog, targets, {
 			recipeChoice: {},
 			gather: [],
-			inventory: { ...inventory, smallmeat: 0 },
+			inventory: { ...inventory, [itemId('smallmeat')]: 0 },
 		})
 		expect(short.raw).toEqual([{ item: 'meat', qty: 1 }])
 	})
@@ -482,17 +513,19 @@ describe("bundled Don't Starve Together recipes", () => {
 				product
 			)
 		}
-		expect(catalog.recipes.get('smallmeat_dried')?.map(({ id }) => id)).toEqual(
-			[
-				'dry:smallmeat',
-				'dry:drumstick',
-				'dry:batwing',
-				'dry:batnose',
-				'dry:froglegs',
-			]
-		)
 		expect(
-			catalog.recipes.get('smallmeat_dried')?.map(({ stations }) => stations[0])
+			catalog.recipes.get(itemId('smallmeat_dried'))?.map(({ id }) => id)
+		).toEqual([
+			'dry:smallmeat',
+			'dry:drumstick',
+			'dry:batwing',
+			'dry:batnose',
+			'dry:froglegs',
+		])
+		expect(
+			catalog.recipes
+				.get(itemId('smallmeat_dried'))
+				?.map(({ stations }) => stations[0])
 		).toEqual([
 			'Drying Rack (from Morsel)',
 			'Drying Rack (from Drumstick)',
@@ -506,10 +539,10 @@ describe("bundled Don't Starve Together recipes", () => {
 
 	it('expands processing chains after stock, honors alternate drying sources and gather overrides', () => {
 		const targets = [
-			{ item: 'meat_dried', qty: 3 },
-			{ item: 'cookedmeat', qty: 2 },
-			{ item: 'kelp_dried', qty: 2 },
-			{ item: 'smallmeat_dried', qty: 5 },
+			{ item: itemId('meat_dried'), qty: 3 },
+			{ item: itemId('cookedmeat'), qty: 2 },
+			{ item: itemId('kelp_dried'), qty: 2 },
+			{ item: itemId('smallmeat_dried'), qty: 5 },
 		]
 		const options = {
 			recipeChoice: { smallmeat_dried: 'dry:froglegs' },
@@ -533,25 +566,35 @@ describe("bundled Don't Starve Together recipes", () => {
 		expect(
 			craftChange(
 				catalog.recipes
-					.get('smallmeat_dried')!
+					.get(itemId('smallmeat_dried'))!
 					.find(({ id }) => id === 'dry:froglegs')!,
 				2,
-				{ froglegs: 2 },
+				{ [itemId('froglegs')]: 2 },
 				game.ingredientGroups
 			)
 		).toEqual({ froglegs: -2, smallmeat_dried: 2 })
-		const gathered = planCrafting(catalog, [{ item: 'kelp_dried', qty: 3 }], {
-			...options,
-			gather: ['kelp_dried'],
-			inventory: { kelp_dried: 1 },
-		})
+		const gathered = planCrafting(
+			catalog,
+			[{ item: itemId('kelp_dried'), qty: 3 }],
+			{
+				...options,
+				gather: [itemId('kelp_dried')],
+				inventory: { [itemId('kelp_dried')]: 1 },
+			}
+		)
 		expect(gathered.raw).toEqual([{ item: 'kelp_dried', qty: 2 }])
-		const meal = planCrafting(catalog, [{ item: 'meatballs', qty: 2 }], {
-			recipeChoice: {},
-			gather: [],
-			inventory: { meat_dried: 1, berries: 6 },
-			ingredientChoice: { 'group:dst-hearty-meat': 'meat_dried' },
-		})
+		const meal = planCrafting(
+			catalog,
+			[{ item: itemId('meatballs'), qty: 2 }],
+			{
+				recipeChoice: {},
+				gather: [],
+				inventory: { [itemId('meat_dried')]: 1, [itemId('berries')]: 6 },
+				ingredientChoice: {
+					[itemId('group:dst-hearty-meat')]: itemId('meat_dried'),
+				},
+			}
+		)
 		expect(meal.raw).toEqual([{ item: 'meat', qty: 1 }])
 		expect(meal.nodes.find(({ item }) => item === 'meat_dried')).toMatchObject({
 			kind: 'craft',
@@ -560,16 +603,16 @@ describe("bundled Don't Starve Together recipes", () => {
 	})
 
 	it('records the actual raw, cooked and dried ingredients used for grouped dishes', () => {
-		const recipe = catalog.recipes.get('perogies')![0]!
+		const recipe = catalog.recipes.get(itemId('perogies'))![0]!
 		expect(
 			craftChange(
 				recipe,
 				1,
 				{
-					bird_egg_cooked: 1,
-					cookedmonstermeat: 1,
-					kelp_dried: 1,
-					berries_juicy_cooked: 1,
+					[itemId('bird_egg_cooked')]: 1,
+					[itemId('cookedmonstermeat')]: 1,
+					[itemId('kelp_dried')]: 1,
+					[itemId('berries_juicy_cooked')]: 1,
 				},
 				game.ingredientGroups
 			)
@@ -586,16 +629,20 @@ describe("bundled Don't Starve Together recipes", () => {
 		const plan = planCrafting(
 			catalog,
 			[
-				{ item: 'spear', qty: 2 },
-				{ item: 'backpack', qty: 1 },
-				{ item: 'wall_stone_item', qty: 7 },
-				{ item: 'torch', qty: 3 },
-				{ item: 'treasurechest', qty: 1 },
+				{ item: itemId('spear'), qty: 2 },
+				{ item: itemId('backpack'), qty: 1 },
+				{ item: itemId('wall_stone_item'), qty: 7 },
+				{ item: itemId('torch'), qty: 3 },
+				{ item: itemId('treasurechest'), qty: 1 },
 			],
 			{
 				recipeChoice: {},
 				gather: [],
-				inventory: { rope: 1, cutstone: 1, boards: 1 },
+				inventory: {
+					[itemId('rope')]: 1,
+					[itemId('cutstone')]: 1,
+					[itemId('boards')]: 1,
+				},
 			}
 		)
 		expect(
@@ -629,8 +676,8 @@ describe("bundled Don't Starve Together recipes", () => {
 			item: 'stat:health',
 			qty: 40,
 		})
-		const plan = planCrafting(catalog, [{ item: 'boards', qty: 2 }], {
-			recipeChoice: { boards: 'woodie_boards' },
+		const plan = planCrafting(catalog, [{ item: itemId('boards'), qty: 2 }], {
+			recipeChoice: { [itemId('boards')]: recipeId('woodie_boards') },
 			gather: [],
 			inventory: {},
 		})

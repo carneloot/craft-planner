@@ -5,19 +5,26 @@ import { Schema } from 'effect'
  * planner and UI only depend on these Schemas.
  */
 
-export const Stack = Schema.Struct({ item: Schema.String, qty: Schema.Number })
+/** A stable item ID. Ingredient groups are items too, so a group ID is one. */
+export const ItemId = Schema.String.pipe(Schema.brand('ItemId'))
+export type ItemId = typeof ItemId.Type
+
+export const RecipeId = Schema.String.pipe(Schema.brand('RecipeId'))
+export type RecipeId = typeof RecipeId.Type
+
+export const Stack = Schema.Struct({ item: ItemId, qty: Schema.Number })
 export type Stack = Schema.Schema.Type<typeof Stack>
 
 export const IngredientGroup = Schema.Union([
 	/** Members can mix freely, one item per required group unit. */
 	Schema.Struct({
 		mode: Schema.Literal('units'),
-		members: Schema.Array(Schema.String),
+		members: Schema.Array(ItemId),
 	}),
 	/** Each batch pays the full amount with a single member, never a mix. */
 	Schema.Struct({
 		mode: Schema.Literal('oneKind'),
-		members: Schema.Array(Schema.String),
+		members: Schema.Array(ItemId),
 	}),
 	/** Exact native costs keyed by the required group amount for one batch. */
 	Schema.Struct({
@@ -28,11 +35,11 @@ export const IngredientGroup = Schema.Union([
 export type IngredientGroup = typeof IngredientGroup.Type
 
 /** Group definitions own both membership and consumption costs. */
-export const IngredientGroups = Schema.Record(Schema.String, IngredientGroup)
+export const IngredientGroups = Schema.Record(ItemId, IngredientGroup)
 export type IngredientGroups = typeof IngredientGroups.Type
 
 export const Recipe = Schema.Struct({
-	id: Schema.String,
+	id: RecipeId,
 	output: Stack,
 	inputs: Schema.Array(Stack),
 	/** Crafters and workshops needed, in the order the game lists them. */
@@ -54,18 +61,16 @@ export const GameData = Schema.Struct({
 	}),
 	importedAt: Schema.String,
 	/** Stable item IDs mapped to display labels, independent of recipe references. */
-	items: Schema.Record(Schema.String, Schema.Struct({ name: Schema.String })),
+	items: Schema.Record(ItemId, Schema.Struct({ name: Schema.String })),
 	recipes: Schema.Array(Recipe),
 	ingredientGroups: Schema.optionalKey(IngredientGroups),
 	/** Numeric engine recipe IDs mapped to output item IDs for live workstation status. */
-	recipeOutputs: Schema.optionalKey(
-		Schema.Record(Schema.String, Schema.String)
-	),
+	recipeOutputs: Schema.optionalKey(Schema.Record(Schema.String, ItemId)),
 })
 export type GameData = Schema.Schema.Type<typeof GameData>
 
 /** Labels are presentation only; recipes and saved plans keep the item ID. */
-export const itemName = (game: GameData | undefined, item: string) =>
+export const itemName = (game: GameData | undefined, item: ItemId) =>
 	game?.items[item]?.name ?? item
 
 export class GameNotFound extends Schema.TaggedError<GameNotFound>()(

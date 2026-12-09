@@ -7,6 +7,7 @@ import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
 
 import { InventorySync } from './inventory'
+import { ItemId } from './Recipe.ts'
 
 export const ROOM_LIMITS = {
 	messageBytes: 512 * 1024,
@@ -36,7 +37,7 @@ export const RoomQuantity = Schema.Number.check(
 
 // Validate names without filtering record keys. Every own key, including
 // "__proto__" and "constructor", is an ordinary item name.
-export const RoomInventory = Schema.Record(Schema.String, RoomQuantity).check(
+export const RoomInventory = Schema.Record(ItemId, RoomQuantity).check(
 	Schema.isMaxProperties(ROOM_LIMITS.entries),
 	Schema.makeFilter((inventory) =>
 		Object.keys(inventory).every(

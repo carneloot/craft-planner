@@ -8,6 +8,8 @@ import { groupJunction } from '#domain/planning/views'
 import type { IngredientGroups, Stack } from '#domain/Recipe'
 import { expect, it } from 'vitest'
 
+import { itemId, recipeId } from '../ids.ts'
+
 it('orders consumers before shared ingredients and marks only the edge that loops', () => {
 	const inputs: Record<string, string[]> = {
 		Helmet: ['Bars', 'Seed'],
@@ -18,38 +20,42 @@ it('orders consumers before shared ingredients and marks only the edge that loop
 	}
 	const { order, isCyclic } = craftingOrder(
 		[
-			{ item: 'Helmet', qty: 1 },
-			{ item: 'Boots', qty: 1 },
+			{ item: itemId('Helmet'), qty: 1 },
+			{ item: itemId('Boots'), qty: 1 },
 		],
-		(item) => (inputs[item] ?? []).map((input) => ({ item: input, qty: 1 }))
+		(item) =>
+			(inputs[item] ?? []).map((input) => ({ item: itemId(input), qty: 1 }))
 	)
 	// Bars comes after both of its consumers, though Helmet reached it first.
 	expect(order).toEqual(['Boots', 'Helmet', 'Seed', 'Plant', 'Bars', 'Ore'])
-	expect(isCyclic('Plant', 'Seed')).toBe(true)
-	expect(isCyclic('Seed', 'Plant')).toBe(false)
+	expect(isCyclic(itemId('Plant'), itemId('Seed'))).toBe(true)
+	expect(isCyclic(itemId('Seed'), itemId('Plant'))).toBe(false)
 })
 
 it('keeps held and taken stock away from groups until released', () => {
-	const stock = stockLedger({ Bones: 5, Teeth: 3 })
-	stock.hold('Bones', 4)
-	stock.remove([{ item: 'Teeth', qty: 1 }])
+	const stock = stockLedger({ [itemId('Bones')]: 5, [itemId('Teeth')]: 3 })
+	stock.hold(itemId('Bones'), 4)
+	stock.remove([{ item: itemId('Teeth'), qty: 1 }])
 	expect(stock.free()).toEqual({ Bones: 1, Teeth: 2 })
-	expect(stock.take('Bones', 9)).toBe(5)
-	stock.release('Bones')
+	expect(stock.take(itemId('Bones'), 9)).toBe(5)
+	stock.release(itemId('Bones'))
 	expect(stock.free()).toEqual({ Bones: 0, Teeth: 2 })
-	expect(stock.take('Ore', 2)).toBe(0)
+	expect(stock.take(itemId('Ore'), 2)).toBe(0)
 })
 
 it('keeps reserved group stock, tops it up, and crafts only what is still short', () => {
 	const groups: IngredientGroups = {
-		Parts: { mode: 'oneKind', members: ['Bones', 'Teeth'] },
+		[itemId('Parts')]: {
+			mode: 'oneKind',
+			members: [itemId('Bones'), itemId('Teeth')],
+		},
 	}
 	const catalog = catalogOf(
 		[
 			{
-				id: 'teeth',
-				output: { item: 'Teeth', qty: 3 },
-				inputs: [{ item: 'Fish', qty: 1 }],
+				id: recipeId('teeth'),
+				output: { item: itemId('Teeth'), qty: 3 },
+				inputs: [{ item: itemId('Fish'), qty: 1 }],
 				stations: [],
 			},
 		],
@@ -57,15 +63,15 @@ it('keeps reserved group stock, tops it up, and crafts only what is still short'
 	)
 	const policy = recipePolicy(catalog, { recipeChoice: {}, gather: [] })
 	const resolved = resolveGroup(
-		'Parts',
-		[{ item: 'Parts', qty: 6, batches: 3, consumer: 'Dust' }],
+		itemId('Parts'),
+		[{ item: itemId('Parts'), qty: 6, batches: 3, consumer: itemId('Dust') }],
 		{
 			fromInventory: 2,
-			stock: [{ item: 'Bones', qty: 2 }],
-			byConsumer: { Dust: [{ item: 'Bones', qty: 2 }] },
+			stock: [{ item: itemId('Bones'), qty: 2 }],
+			byConsumer: { [itemId('Dust')]: [{ item: itemId('Bones'), qty: 2 }] },
 		},
 		// One Teeth cannot pay a craft of 2 by itself.
-		{ Bones: 2, Teeth: 1 },
+		{ [itemId('Bones')]: 2, [itemId('Teeth')]: 1 },
 		groups,
 		policy
 	)
@@ -84,30 +90,35 @@ it('keeps reserved group stock, tops it up, and crafts only what is still short'
 		},
 	})
 	expect(resolved.crafts).toEqual([
-		{ item: 'Teeth', qty: 2, consumer: 'Dust', units: 2 },
+		{ item: 'Teeth', qty: 2, consumer: itemId('Dust'), units: 2 },
 	])
 })
 
 it('splits a group by consumer and shows each junction its own stock and crafts', () => {
 	const groups: IngredientGroups = {
-		Parts: { mode: 'oneKind', members: ['Bones', 'Teeth'] },
+		[itemId('Parts')]: {
+			mode: 'oneKind',
+			members: [itemId('Bones'), itemId('Teeth')],
+		},
 	}
 	const recipe = (id: string, output: Stack, inputs: Stack[]) => ({
-		id,
+		id: recipeId(id),
 		output,
 		inputs,
 		stations: [],
 	})
 	const catalog = catalogOf(
 		[
-			recipe('dust', { item: 'Dust', qty: 1 }, [{ item: 'Parts', qty: 2 }]),
-			recipe('teeth', { item: 'Teeth', qty: 3 }, [
-				{ item: 'Fish', qty: 1 },
-				{ item: 'Coins', qty: 2 },
+			recipe('dust', { item: itemId('Dust'), qty: 1 }, [
+				{ item: itemId('Parts'), qty: 2 },
 			]),
-			recipe('tool', { item: 'Tool', qty: 1 }, [
-				{ item: 'Teeth', qty: 2 },
-				{ item: 'Coins', qty: 1 },
+			recipe('teeth', { item: itemId('Teeth'), qty: 3 }, [
+				{ item: itemId('Fish'), qty: 1 },
+				{ item: itemId('Coins'), qty: 2 },
+			]),
+			recipe('tool', { item: itemId('Tool'), qty: 1 }, [
+				{ item: itemId('Teeth'), qty: 2 },
+				{ item: itemId('Coins'), qty: 1 },
 			]),
 		],
 		groups
@@ -115,17 +126,23 @@ it('splits a group by consumer and shows each junction its own stock and crafts'
 	const plan = planCrafting(
 		catalog,
 		[
-			{ item: 'Dust', qty: 2 },
-			{ item: 'Tool', qty: 1 },
+			{ item: itemId('Dust'), qty: 2 },
+			{ item: itemId('Tool'), qty: 1 },
 		],
 		{
 			recipeChoice: {},
 			gather: [],
-			inventory: { Teeth: 3, Bones: 2, Coins: 2 },
+			inventory: {
+				[itemId('Teeth')]: 3,
+				[itemId('Bones')]: 2,
+				[itemId('Coins')]: 2,
+			},
 		}
 	)
 	// Tool takes 2 Teeth; the 1 left cannot pay a craft of 2 Parts alone.
-	expect(groupJunction(plan, groups, 'Parts', 'Dust')).toMatchObject({
+	expect(
+		groupJunction(plan, groups, itemId('Parts'), itemId('Dust'))
+	).toMatchObject({
 		batches: 2,
 		perBatch: 2,
 		needed: 4,
@@ -136,6 +153,10 @@ it('splits a group by consumer and shows each junction its own stock and crafts'
 		stock: [{ item: 'Bones', qty: 2 }],
 		crafted: [{ item: 'Teeth', qty: 2 }],
 	})
-	expect(groupJunction(plan, groups, 'Teeth', 'Tool')).toBeUndefined()
-	expect(groupJunction(plan, groups, 'Parts', 'Tool')).toBeUndefined()
+	expect(
+		groupJunction(plan, groups, itemId('Teeth'), itemId('Tool'))
+	).toBeUndefined()
+	expect(
+		groupJunction(plan, groups, itemId('Parts'), itemId('Tool'))
+	).toBeUndefined()
 })

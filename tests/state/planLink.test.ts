@@ -4,17 +4,19 @@ import { Option, Schema } from 'effect'
 import { deflateSync, strToU8 } from 'fflate'
 import { describe, expect, it } from 'vitest'
 
+import { itemId, recipeId } from '../ids.ts'
+
 const encode = Schema.encodeSync(PlanCode)
 const decode = Schema.decodeUnknownOption(PlanCode)
 
 const plan: SavedPlan = {
 	targets: [
-		{ item: 'progress:flame:6', qty: 1 },
-		{ item: '170689373', qty: 25 },
+		{ item: itemId('progress:flame:6'), qty: 1 },
+		{ item: itemId('170689373'), qty: 25 },
 	],
-	recipeChoice: { '4294967295': 'linen-hand-spindle' },
-	gather: ['group:any-wood'],
-	inventory: { '123': 15, '456': 0 },
+	recipeChoice: { [itemId('4294967295')]: recipeId('linen-hand-spindle') },
+	gather: [itemId('group:any-wood')],
+	inventory: { [itemId('123')]: 15, [itemId('456')]: 0 },
 }
 
 describe('PlanCode', () => {
@@ -45,7 +47,10 @@ describe('PlanCode', () => {
 	})
 
 	it('keeps opaque non-ASCII item IDs intact for other games', () => {
-		const accented = { ...plan, targets: [{ item: 'Café Chest ✦', qty: 2 }] }
+		const accented = {
+			...plan,
+			targets: [{ item: itemId('Café Chest ✦'), qty: 2 }],
+		}
 		expect(Option.getOrThrow(decode(encode(accented)))).toEqual({
 			...accented,
 			inventory: { '123': 15 },

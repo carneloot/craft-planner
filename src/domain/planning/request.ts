@@ -1,14 +1,14 @@
-import { Schema } from 'effect'
+import { Record as Rec, Schema } from 'effect'
 
 import type { PlanOptions } from '../plan.ts'
-import { Stack } from '../Recipe.ts'
+import { ItemId, Stack } from '../Recipe.ts'
 import { PlanChoices } from './policy.ts'
 
 /** What a saved plan asks the planner for. */
 export const PlanRequest = Schema.Struct({
 	...PlanChoices.fields,
 	targets: Schema.Array(Stack),
-	inventory: Schema.Record(Schema.String, Schema.Number),
+	inventory: Schema.Record(ItemId, Schema.Number),
 })
 export type PlanRequest = typeof PlanRequest.Type
 
@@ -19,10 +19,10 @@ export type PlanRequest = typeof PlanRequest.Type
  */
 export function planOptions(
 	request: PlanRequest,
-	inProgress?: Readonly<Record<string, number>>
+	inProgress?: Readonly<Record<ItemId, number>>
 ): PlanOptions {
 	const targets = new Set(request.targets.map((target) => target.item))
-	const completedFlames = Object.keys(request.inventory).filter(
+	const completedFlames = Rec.keys(request.inventory).filter(
 		(item) =>
 			/^progress:flame:\d+$/.test(item) &&
 			request.inventory[item]! >= 1 &&

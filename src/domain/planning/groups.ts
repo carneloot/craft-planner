@@ -2,6 +2,7 @@ import { Schema } from 'effect'
 
 import {
 	allocateIngredients,
+	Consumer,
 	groupMembers,
 	type IngredientNeed,
 } from '../ingredients.ts'
@@ -9,6 +10,7 @@ import type { GroupUse, Plan, PlanOptions } from '../plan.ts'
 import {
 	type IngredientGroup,
 	type IngredientGroups,
+	ItemId,
 	Stack,
 } from '../Recipe.ts'
 import type { Catalog } from './catalog.ts'
@@ -22,7 +24,10 @@ export const GroupStock = Schema.Struct({
 	/** Native stacks, in the order they were reserved. */
 	stock: Schema.Array(Stack),
 	/** The same stacks by the recipe they pay for; '' is a group target. */
-	byConsumer: Schema.Record(Schema.String, Schema.Array(Stack)),
+	byConsumer: Schema.StructWithRest(
+		Schema.Struct({ '': Schema.optionalKey(Schema.Array(Stack)) }),
+		[Schema.Record(ItemId, Schema.Array(Stack))]
+	),
 })
 export type GroupStock = typeof GroupStock.Type
 
@@ -32,18 +37,18 @@ export type GroupStock = typeof GroupStock.Type
  */
 export const StockReservations = Schema.Struct({
 	/** Owned stock each exact requirement took, by item. */
-	exact: Schema.ReadonlyMap(Schema.String, Schema.Number),
-	groups: Schema.ReadonlyMap(Schema.String, GroupStock),
+	exact: Schema.ReadonlyMap(ItemId, Schema.Number),
+	groups: Schema.ReadonlyMap(ItemId, GroupStock),
 })
 export type StockReservations = typeof StockReservations.Type
 
 /** One craft added for a group shortfall. */
 export const GroupCraft = Schema.Struct({
 	/** The native option crafted, and how many. */
-	item: Schema.String,
+	item: ItemId,
 	qty: Schema.Number,
 	/** The recipe whose requirement it supplies; '' for a group target. */
-	consumer: Schema.String,
+	consumer: Consumer,
 	/** Group requirement units the craft supplies. */
 	units: Schema.Number,
 })
@@ -67,8 +72,8 @@ export function hasCraftableShortfall(
 }
 
 export function reservationsOf(plan: Plan): StockReservations {
-	const exact = new Map<string, number>()
-	const reserved = new Map<string, GroupStock>()
+	const exact = new Map<ItemId, number>()
+	const reserved = new Map<ItemId, GroupStock>()
 	for (const node of plan.nodes) {
 		if (node.kind !== 'group') exact.set(node.item, node.fromInventory)
 		else
@@ -88,7 +93,7 @@ export function reservationsOf(plan: Plan): StockReservations {
  * cost size, so crafting order and cycle checks see them.
  */
 export function groupCraftInputs(
-	item: string,
+	item: ItemId,
 	group: IngredientGroup,
 	policy: RecipePolicy
 ): ReadonlyArray<Stack> {
@@ -106,9 +111,9 @@ export function groupCraftInputs(
  */
 export function allocateGroups(
 	needs: ReadonlyArray<IngredientNeed>,
-	free: Readonly<Record<string, number>>,
+	free: Readonly<Record<ItemId, number>>,
 	groups: IngredientGroups
-): (group: string) => GroupStock {
+): (group: ItemId) => GroupStock {
 	const allocated = allocateIngredients(needs, free, groups)
 	return (group) => ({
 		fromInventory: allocated.get(group)?.qty ?? 0,
@@ -122,10 +127,10 @@ export function allocateGroups(
  * up from free stock, and picks a craft for each consumer still short.
  */
 export function resolveGroup(
-	group: string,
+	group: ItemId,
 	needs: ReadonlyArray<IngredientNeed>,
 	reserved: GroupStock | undefined,
-	free: Readonly<Record<string, number>>,
+	free: Readonly<Record<ItemId, number>>,
 	groups: IngredientGroups,
 	policy: RecipePolicy
 ): {
@@ -134,7 +139,7 @@ export function resolveGroup(
 	readonly added: ReadonlyArray<Stack>
 	readonly crafts: ReadonlyArray<GroupCraft>
 } {
-	const consumer = (input: IngredientNeed) => input.consumer ?? ''
+	const consumer = (input: IngredientNeed): Consumer => input.consumer ?? ''
 	const keptFor = (input: IngredientNeed) =>
 		reserved?.byConsumer[consumer(input)] ?? []
 	const covered = (input: IngredientNeed, stocks: ReadonlyArray<Stack>) =>
@@ -189,15 +194,15 @@ export function resolveGroup(
  * the units it pays rather than its native count.
  */
 export function groupUses(
-	group: string,
+	group: ItemId,
 	needs: ReadonlyArray<IngredientNeed>,
 	reserved: GroupStock,
 	crafts: ReadonlyArray<GroupCraft>,
 	groups: IngredientGroups
 ): ReadonlyArray<GroupUse> {
-	const consumers = new Map<string, { needed: number; perBatch: number }>()
+	const consumers = new Map<Consumer, { needed: number; perBatch: number }>()
 	for (const need of needs) {
-		const consumer = need.consumer ?? ''
+		const consumer: Consumer = need.consumer ?? ''
 		const known = consumers.get(consumer)
 		if (known) known.needed += need.qty
 		else
