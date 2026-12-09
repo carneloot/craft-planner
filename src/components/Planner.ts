@@ -620,6 +620,8 @@ export const Planner = Html.component({
 					readonly label: string
 					readonly value: number
 					readonly disabled?: boolean
+					/** A fixed width, such as one that fits the digits. */
+					readonly width?: string
 					/** Width and alignment, which differ between targets and materials. */
 					readonly className: string
 					readonly onInput: (value: string) => PlannerMessage
@@ -635,7 +637,8 @@ export const Planner = Html.component({
 							.class(
 								'h-8 shrink-0 [appearance:textfield] rounded-md border border-transparent bg-transparent px-1 text-sm tabular-nums placeholder:text-muted-foreground hover:border-border focus:border-ember focus:outline-none disabled:hover:border-transparent [&::-webkit-inner-spin-button]:appearance-none',
 								options.className
-							),
+							)
+							.style({ width: options.width }),
 						props: {
 							value: options.value ? String(options.value) : '',
 							disabled: options.disabled,
@@ -647,7 +650,7 @@ export const Planner = Html.component({
 					target: { readonly item: string; readonly qty: number },
 					by: 1 | -1
 				) =>
-					h.span.class('sidebar-row-actions flex shrink-0').children(
+					h.span.class('sidebar-row-stepper flex shrink-0').children(
 						FluidButton(h, {
 							children: Icon(by === 1 ? Plus : Minus, { className: 'size-4' }),
 							label: `${by === 1 ? 'Increase' : 'Decrease'} ${nameOf(target.item)}`,
@@ -742,18 +745,21 @@ export const Planner = Html.component({
 															.attr('aria-hidden', 'true')
 															.class('text-sm text-muted-foreground')
 															.children('×'),
-														Step(target, -1),
-														Count({
-															label: `${nameOf(target.item)} quantity`,
-															value: target.qty,
-															className: 'w-12 text-center',
-															onInput: (value) =>
-																PlannerMessage.UpdatedTargetQty({
-																	item: target.item,
-																	value,
-																}),
-														}),
-														Step(target, 1),
+														h.span.class('flex shrink-0 items-center').children(
+															Step(target, -1),
+															Count({
+																label: `${nameOf(target.item)} quantity`,
+																value: target.qty,
+																className: 'text-center',
+																width: `calc(${String(target.qty || 0).length}ch + 0.5rem + 2px)`,
+																onInput: (value) =>
+																	PlannerMessage.UpdatedTargetQty({
+																		item: target.item,
+																		value,
+																	}),
+															}),
+															Step(target, 1)
+														),
 														h.span
 															.class(
 																'sidebar-row-actions flex shrink-0 items-center'
