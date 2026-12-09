@@ -65,10 +65,6 @@ body {
 		visibility 0s 420ms;
 }
 
-.graph-node.graph-node-dragged {
-	transition: none;
-}
-
 @starting-style {
 	.graph-node:not(.graph-node-folded) {
 		opacity: 0;

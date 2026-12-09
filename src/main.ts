@@ -8,13 +8,16 @@ import { BrowserHost, BrowserRouter } from 'effect/ui/html'
 
 import { App } from './App.ts'
 import { ReadInventory } from './components/InventoryImport.ts'
+import { LayoutGraph } from './components/LayoutGraph.ts'
 import { AppRoute } from './routes.ts'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing root element')
 
 const fiber = BrowserHost.mount(
-	App.pipe(Component.provide([GetGame.layer, ReadInventory.layer])),
+	App.pipe(
+		Component.provide([GetGame.layer, ReadInventory.layer, LayoutGraph.layer])
+	),
 	Router.props(AppRoute),
 	root
 ).pipe(

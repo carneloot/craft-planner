@@ -832,7 +832,7 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 		)
 
 		it.effect(
-			'saves arranged nodes across mounts and edits, then resets only their positions',
+			'keeps automatic positions and saved plan data unchanged when panning from a node',
 			() =>
 				Effect.gen(function* () {
 					const registry = yield* AtomRegistry.AtomRegistry
@@ -862,38 +862,21 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 					yield* p.fire(graph, 'pointermove', { pointerId: 1, x: -350, y: 40 })
 					expect(registry.get(SavedPlans.family(game.id))).toEqual(helmetPlan)
 					yield* p.fire(graph, 'pointerup', { pointerId: 1 })
-					const moved = { x: original[0]! - 450, y: original[1]! - 60 }
-					expect(
-						registry.get(SavedPlans.family(game.id)).nodePositions
-					).toEqual({
-						Bars: moved,
-					})
-					expect(position()).toEqual([moved.x, moved.y])
+					expect(registry.get(SavedPlans.family(game.id))).toEqual(helmetPlan)
+					expect(position()).toEqual(original)
 					yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
 					yield* p.click(HtmlLocator.role('button', { name: 'Fit to view' }))
-					expect(position()).toEqual([moved.x, moved.y])
-					const camera = p.root
-						.get(Locator.attr('transform', /^translate\(.+ scale\(/))
-						.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
-						.map(Number)
-					expect(camera[0]! + moved.x * camera[2]!).toBeGreaterThanOrEqual(0)
-					expect(camera[1]! + moved.y * camera[2]!).toBeGreaterThanOrEqual(0)
+					expect(position()).toEqual(original)
 					const remounted = yield* HtmlPlay.make(Planner, { gameId: game.id })
 					expect(remounted.root.get(bars).attrs!.style).toBe(
-						`translate:${moved.x}px ${moved.y}px`
+						p.root.get(bars).attrs!.style
 					)
-					yield* p.type(
-						HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }),
-						'3'
-					)
-					expect(position()).toEqual([moved.x, moved.y])
 					yield* p.keydown(bars, 'ArrowDown')
-					expect(position()).toEqual([moved.x, moved.y + 16])
-					const beforeReset = registry.get(SavedPlans.family(game.id))
-					yield* p.click(HtmlLocator.role('button', { name: 'Reset layout' }))
-					const { nodePositions: _, ...automatic } = beforeReset
-					expect(registry.get(SavedPlans.family(game.id))).toEqual(automatic)
+					yield* p.expectIgnored()
 					expect(position()).toEqual(original)
+					yield* p
+						.expect(HtmlLocator.role('button', { name: 'Reset layout' }))
+						.toBeAbsent()
 				})
 		)
 
@@ -1226,37 +1209,34 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 				})
 		)
 
-		it.effect(
-			'clears completed targets without clearing stock or saved positions',
-			() =>
-				Effect.gen(function* () {
-					const registry = yield* AtomRegistry.AtomRegistry
-					const saved = {
-						...helmetPlan,
-						inventory: { Helmet: 2, Ore: 9, Wood: 13 },
-						recipeChoice: { Bars: 'bars' },
-						ingredientChoice: { Parts: 'Bones' },
-						gather: ['Wood'],
-						nodePositions: { Helmet: { x: 130, y: 75 } },
-					}
-					registry.set(SavedPlans.family(game.id), saved)
-					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-					yield* p.expect(Locator.text('Plan complete')).toExist()
-					yield* p.click(HtmlLocator.role('button', { name: 'Clear targets' }))
-					expect(registry.get(SavedPlans.family(game.id))).toEqual({
-						...saved,
-						targets: [],
-						recipeChoice: {},
-						ingredientChoice: {},
-						gather: [],
-					})
-					yield* p
-						.expect(HtmlLocator.role('button', { name: 'Clear targets' }))
-						.toBeAbsent()
-					yield* p
-						.expect(HtmlLocator.role('link', { name: 'Inventory, 3 items' }))
-						.toExist()
+		it.effect('clears completed targets without clearing stock', () =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const saved = {
+					...helmetPlan,
+					inventory: { Helmet: 2, Ore: 9, Wood: 13 },
+					recipeChoice: { Bars: 'bars' },
+					ingredientChoice: { Parts: 'Bones' },
+					gather: ['Wood'],
+				}
+				registry.set(SavedPlans.family(game.id), saved)
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				yield* p.expect(Locator.text('Plan complete')).toExist()
+				yield* p.click(HtmlLocator.role('button', { name: 'Clear targets' }))
+				expect(registry.get(SavedPlans.family(game.id))).toEqual({
+					...saved,
+					targets: [],
+					recipeChoice: {},
+					ingredientChoice: {},
+					gather: [],
 				})
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Clear targets' }))
+					.toBeAbsent()
+				yield* p
+					.expect(HtmlLocator.role('link', { name: 'Inventory, 3 items' }))
+					.toExist()
+			})
 		)
 
 		it.effect(

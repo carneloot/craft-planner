@@ -2,11 +2,13 @@ import { SavedPlans } from '#state/SavedPlans'
 import { expect, layer } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
+import { TestClock } from 'effect/testing'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
+import ELK from 'elkjs/lib/elk.bundled.js'
 
+import { layoutGraph, LayoutGraph } from '../../src/components/LayoutGraph.ts'
 import { PlanGraph } from '../../src/components/PlanGraph.ts'
-import { RouteGraph } from '../../src/components/RouteGraph.ts'
 import { TrackViewport } from '../../src/components/TrackViewport.ts'
 import { GetGame } from '../../src/queries/GetGame.ts'
 import { emptyPlan, game, helmetPlan, uiLayer } from '../fixtures.ts'
@@ -21,6 +23,88 @@ const pointsOf = (path: string) => {
 		numbers[i * 2 + 1]!,
 	])
 }
+
+layer(
+	Layer.merge(
+		uiLayer(helmetPlan),
+		LayoutGraph.toLayer(({ graph }) =>
+			Effect.promise(() => layoutGraph(new ELK(), graph)).pipe(
+				Effect.delay('1 second')
+			)
+		)
+	)
+)('PlanGraph delayed layout', (it) => {
+	it.effect(
+		'waits for the new placement before centering a newly added target',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet'],
+				})
+				yield* p.expect(Locator.text('Arranging crafting graph…')).toExist()
+				yield* TestClock.adjust('1 second')
+				yield* p.expect(bars).toExist()
+				yield* p.mounted(TrackViewport, {
+					_tag: 'Resized',
+					left: 0,
+					top: 0,
+					width: 1000,
+					height: 600,
+				})
+				const registry = yield* AtomRegistry.AtomRegistry
+				registry.set(SavedPlans.family(game.id), {
+					...helmetPlan,
+					targets: [...helmetPlan.targets, { item: 'Barstool', qty: 1 }],
+				})
+				p.root.setProps({
+					gameId: game.id,
+					targets: ['Helmet', 'Barstool'],
+					focus: { item: 'Barstool', seq: 1 },
+				})
+				yield* p.expect(Locator.text('Arranging crafting graph…')).toExist()
+				yield* TestClock.adjust('1 second')
+				const stool = HtmlLocator.role('button', { name: /^Barstool,/ })
+				yield* p.expect(stool).toHaveAttribute('aria-pressed', 'true')
+				const [x, y] = p.root
+					.get(stool)
+					.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
+					.map(Number)
+				const [cx, cy, scale] = p.root
+					.get(Locator.attr('transform', /^translate\(.+ scale\(/))
+					.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+					.map(Number)
+				expect(cx! + (x! + 110) * scale!).toBeCloseTo(350)
+				expect(cy! + (y! + 40) * scale!).toBeCloseTo(300)
+			})
+	)
+})
+
+layer(
+	Layer.merge(
+		uiLayer(helmetPlan),
+		LayoutGraph.toLayer(() => Effect.fail('Layout failed'))
+	)
+)('PlanGraph layout failure', (it) => {
+	it.effect(
+		'reports an unavailable layout without discarding the saved plan',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet'],
+				})
+				yield* p
+					.expect(
+						Locator.text('Graph layout unavailable. Reload to try again.')
+					)
+					.toExist()
+				expect(
+					(yield* AtomRegistry.AtomRegistry).get(SavedPlans.family(game.id))
+				).toEqual(helmetPlan)
+			})
+	)
+})
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 	it.effect(
@@ -69,27 +153,6 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				yield* p.click(
 					HtmlLocator.role('button', { name: 'Collapse ingredients for Bars' })
 				)
-				const route = () =>
-					p.mounted(RouteGraph, {
-						key: JSON.stringify({
-							nodes: p.root
-								.all(Locator.attr('role', 'button'))
-								.filter((node) => node.attrs?.style)
-								.map((node) => {
-									const [x, y] = node
-										.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
-										.map(Number)
-									return {
-										item: node.attrs!['aria-label']!.split(',')[0]!,
-										x: x!,
-										y: y!,
-									}
-								}),
-							edges: [{ from: 'Bars', to: 'Helmet' }],
-						}),
-						routes: null,
-					})
-				yield* route()
 				expect(p.root.get(graph).attrs!['aria-busy']).toBe('false')
 				expect(p.root.get(camera).attrs!.transform).toBe(before)
 				registry.set(SavedPlans.family(game.id), {
@@ -97,7 +160,6 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 					inventory: { Bars: 8 },
 				})
 				yield* p.expect(bars).toHaveAccessibleName(/Covered by inventory$/)
-				yield* route()
 				expect(p.root.get(graph).attrs!['aria-busy']).toBe('false')
 				const [cx, cy, scale] = p.root
 					.get(camera)
@@ -128,7 +190,6 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				// Undo while still collapsed must leave room for the restored branch.
 				registry.set(SavedPlans.family(game.id), helmetPlan)
 				yield* p.expect(bars).toHaveAccessibleName(/Craft 2× · Smelter$/)
-				yield* route()
 				yield* p.click(
 					HtmlLocator.role('button', { name: 'Expand ingredients for Bars' })
 				)
@@ -148,7 +209,6 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 					inventory: { Bars: 8 },
 				})
 				yield* p.expect(bars).toHaveAccessibleName(/Covered by inventory$/)
-				yield* route()
 				expect(p.root.get(graph).attrs!['aria-busy']).toBe('false')
 				expect(p.root.get(camera).attrs!.transform).toBe(zoomed)
 			})
@@ -289,52 +349,6 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 	)
 
 	it.effect(
-		'ignores stale routes and keeps connections on routing failure',
-		() =>
-			Effect.gen(function* () {
-				const p = yield* HtmlPlay.make(PlanGraph, {
-					gameId: game.id,
-					targets: ['Helmet'],
-				})
-				const paths = () => p.root.all(connections).map((node) => node.attrs!.d)
-				const before = paths()
-				yield* p.mounted(RouteGraph, {
-					key: 'previous geometry',
-					routes: [
-						[
-							{ x: 11, y: 13 },
-							{ x: 17, y: 13 },
-						],
-					],
-				})
-				expect(paths()).toEqual(before)
-				expect(p.root.get(graph).attrs!['aria-busy']).toBe('true')
-				const nodes = ['Bars', 'Helmet', 'Ore'].map((item) => {
-					const card = p.root.get(
-						HtmlLocator.role('button', { name: new RegExp(`^${item},`) })
-					)
-					const [x, y] = card
-						.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
-						.map(Number)
-					return { item, x: x!, y: y! }
-				})
-				const key = JSON.stringify({
-					nodes,
-					edges: [
-						{ from: 'Bars', to: 'Helmet' },
-						{ from: 'Ore', to: 'Bars' },
-					],
-				})
-				yield* p.mounted(RouteGraph, { key, routes: null })
-				expect(paths()).toEqual(before)
-				expect(p.root.get(graph).attrs!['aria-busy']).toBe('false')
-				yield* p
-					.expect(Locator.text('Connection routing unavailable'))
-					.toExist()
-			})
-	)
-
-	it.effect(
 		'renders the supply chain and emits edits from a keyboard-opened panel',
 		() =>
 			Effect.gen(function* () {
@@ -345,7 +359,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				yield* p
 					.expect(graph)
 					.toHaveAccessibleName(
-						'Crafting graph with 3 items. Drag nodes to move, empty space to pan, scroll to zoom.'
+						'Crafting graph with 3 items. Drag to pan, scroll to zoom, click an item to edit.'
 					)
 				yield* p.keydown(bars, 'Enter')
 				yield* p.expect(HtmlLocator.role('dialog', { name: 'Bars' })).toExist()
@@ -389,10 +403,22 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 			})
 			const camera = Locator.attr('transform', /^translate\(.+ scale\(/)
 			const fitted = p.root.get(camera).attrs?.transform
+			const initialScale = Number(fitted!.match(/scale\(([^)]+)\)/)![1])
 			yield* p.click(HtmlLocator.role('button', { name: 'Zoom in' }))
-			expect(p.root.get(camera).attrs?.transform).toContain('scale(1.25)')
+			expect(
+				Number(
+					p.root.get(camera).attrs!.transform!.match(/scale\(([^)]+)\)/)![1]
+				)
+			).toBeCloseTo(initialScale * 1.25)
 			yield* p.click(HtmlLocator.role('button', { name: 'Zoom out' }))
-			expect(p.root.get(camera).attrs?.transform).toBe(fitted)
+			const restored = p.root
+				.get(camera)
+				.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+				.map(Number)
+			fitted!
+				.match(/-?\d+(?:\.\d+)?/g)!
+				.map(Number)
+				.forEach((value, i) => expect(restored[i]).toBeCloseTo(value))
 			yield* p.fire(graph, 'pointerdown', {
 				pointerId: 1,
 				x: 100,
@@ -410,7 +436,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 	)
 
 	it.effect(
-		'moves a node at the zoom scale and cancels unfinished gestures',
+		'pans when dragging a node without moving cards or editing, including cancelled gestures',
 		() =>
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
@@ -442,60 +468,13 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				})
 				yield* p.fire(graph, 'pointermove', { pointerId: 1, x: 150, y: 125 })
 				expect(p.root.get(bars).attrs!.style).toBe(
-					`translate:${before[0]! + 40}px ${before[1]! + 20}px`
+					`translate:${before[0]}px ${before[1]}px`
 				)
-				expect(p.root.get(camera).attrs!.transform).toBe(beforeCamera)
-				expect(paths()).not.toEqual(originalPaths)
-				// The chain started on one row. Moving Bars down must aim both
-				// connections at the new centres, not stretch their old bends.
-				const centres = p.root
-					.all(Locator.attr('role', 'button'))
-					.filter((node) => node.attrs?.style)
-					.map((node) => {
-						const [x, y] = node
-							.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
-							.map(Number)
-						return { x: x! + 110, y: y! + 40 }
-					})
-				for (const path of paths()) {
-					const points = pointsOf(path!)
-					const start = points[0]!
-					const end = points.at(-1)!
-					expect(
-						centres.filter(
-							(centre) =>
-								Math.abs(
-									(centre.x - start[0]!) * (end[1]! - start[1]!) -
-										(centre.y - start[1]!) * (end[0]! - start[0]!)
-								) < 0.001
-						)
-					).toHaveLength(2)
-					for (const point of points)
-						expect(
-							(point[0]! - start[0]!) * (end[1]! - start[1]!) -
-								(point[1]! - start[1]!) * (end[0]! - start[0]!)
-						).toBeCloseTo(0)
-					for (const endpoint of [start, end])
-						expect(
-							centres.some((centre) => {
-								const dx = Math.abs(endpoint[0]! - centre.x)
-								const dy = Math.abs(endpoint[1]! - centre.y)
-								return (
-									(Math.abs(dx - 110) < 0.001 && dy <= 40) ||
-									(Math.abs(dy - 40) < 0.001 && dx <= 110)
-								)
-							})
-						).toBe(true)
-				}
+				expect(p.root.get(camera).attrs!.transform).not.toBe(beforeCamera)
+				expect(paths()).toEqual(originalPaths)
 				expect(p.root.emitted).toEqual([])
 				yield* p.fire(graph, 'pointerup', { pointerId: 1 })
-				expect(p.root.emitted).toEqual([
-					{
-						_tag: 'RequestedMoveNode',
-						item: 'Bars',
-						position: { x: before[0]! + 40, y: before[1]! + 20 },
-					},
-				])
+				expect(p.root.emitted).toEqual([])
 				yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
 
 				for (const cancel of ['pointercancel', 'pinch'] as const) {
@@ -526,7 +505,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 					}
 					yield* p.fire(graph, 'pointerup', { pointerId: 2 })
 				}
-				expect(p.root.emitted).toHaveLength(1)
+				expect(p.root.emitted).toEqual([])
 				expect(paths()).toEqual(originalPaths)
 				yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
 			})
@@ -886,7 +865,7 @@ layer(
 })
 
 // A feeds three crafts, each with its own other ingredient. D is an unrelated
-// gathered target. These branches can be drawn without any crossed connections.
+// gathered target. ELK may cross edges, but routes must stay outside the cards.
 const branchingGame = {
 	...game,
 	recipes: (
@@ -952,35 +931,40 @@ layer(
 			})
 	)
 
-	it.effect('routes independent branches without crossing them', () =>
-		Effect.gen(function* () {
-			const p = yield* HtmlPlay.make(PlanGraph, {
-				gameId: game.id,
-				targets: ['C', 'D', 'F', 'H'],
-			})
-			type Point = { x: number; y: number }
-			const cross = (a: Point, b: Point, c: Point) =>
-				(b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
-			const paths = p.root
-				.all(connections)
-				.map((node) =>
-					pointsOf(node.attrs!.d!).map(([x, y]) => ({ x: x!, y: y! }))
-				)
-			expect(paths).toHaveLength(6)
-			for (let i = 0; i < paths.length; i++)
-				for (const other of paths.slice(i + 1))
-					for (let j = 1; j < paths[i]!.length; j++)
-						for (let k = 1; k < other.length; k++) {
-							const a = paths[i]![j - 1]!,
-								b = paths[i]![j]!
-							const c = other[k - 1]!,
-								d = other[k]!
+	it.effect(
+		'routes shared ingredients without passing through unrelated cards',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['C', 'D', 'F', 'H'],
+				})
+				const paths = p.root
+					.all(connections)
+					.map((node) =>
+						pointsOf(node.attrs!.d!).map(([x, y]) => ({ x: x!, y: y! }))
+					)
+				expect(paths).toHaveLength(6)
+				const cards = p.root
+					.all(Locator.attr('role', 'button'))
+					.filter((node) => node.attrs?.style)
+					.map((node) =>
+						node.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+					)
+				for (const path of paths)
+					for (let i = 1; i < path.length; i++) {
+						const a = path[i - 1]!,
+							b = path[i]!
+						for (const [x, y] of cards) {
 							expect(
-								cross(a, b, c) * cross(a, b, d) < 0 &&
-									cross(c, d, a) * cross(c, d, b) < 0
+								Math.max(a.x, b.x) > x! &&
+									Math.min(a.x, b.x) < x! + 220 &&
+									Math.max(a.y, b.y) > y! &&
+									Math.min(a.y, b.y) < y! + 80
 							).toBe(false)
 						}
-		})
+					}
+			})
 	)
 })
 
@@ -1019,7 +1003,7 @@ layer(
 				yield* p
 					.expect(graph)
 					.toHaveAccessibleName(
-						'Crafting graph with 5 items. Drag nodes to move, empty space to pan, scroll to zoom.'
+						'Crafting graph with 5 items. Drag to pan, scroll to zoom, click an item to edit.'
 					)
 			})
 	)

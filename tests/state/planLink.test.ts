@@ -18,18 +18,30 @@ const plan: SavedPlan = {
 }
 
 describe('PlanCode', () => {
-	it('round-trips a plan and arranged nodes, dropping owned counts of 0', () => {
-		const arranged = {
+	it('round-trips a plan and ingredient choices, dropping owned counts of 0', () => {
+		const selected = {
 			...plan,
 			ingredientChoice: { 'group:any-fish-parts': '2244383765' },
-			nodePositions: { '170689373': { x: -120.5, y: 84 } },
 		}
-		const code = encode(arranged)
+		const code = encode(selected)
 		expect(code).toMatch(/^2[A-Za-z0-9_-]+$/)
 		expect(Option.getOrThrow(decode(code))).toEqual({
-			...arranged,
+			...selected,
 			inventory: { '123': 15 },
 		})
+	})
+
+	it('reads old links with manual positions without losing plan data', () => {
+		const bytes = deflateSync(
+			strToU8(
+				JSON.stringify({
+					...plan,
+					nodePositions: { '170689373': { x: -120.5, y: 84 } },
+				})
+			)
+		)
+		const code = '2' + Schema.encodeSync(Schema.Uint8ArrayFromBase64Url)(bytes)
+		expect(Option.getOrThrow(decode(code))).toEqual(plan)
 	})
 
 	it('keeps opaque non-ASCII item IDs intact for other games', () => {

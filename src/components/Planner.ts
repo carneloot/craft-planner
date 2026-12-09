@@ -10,7 +10,7 @@ import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
 import { isEmptyPlan } from '#state/planLink'
 import { Rooms } from '#state/Rooms'
-import { NodePosition, type SavedPlan, SavedPlans } from '#state/SavedPlans'
+import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { Duration, Effect, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -128,8 +128,6 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	ClickedUsesItem: { item: Schema.String },
 	ClickedPlanFromUses: { item: Schema.String },
 	RequestedUsesInGraph: { item: Schema.String },
-	MovedGraphNode: { item: Schema.String, position: NodePosition },
-	ResetGraphLayout: {},
 	ChangedGraphCollapsed: { items: Schema.Array(Schema.String) },
 	ClickedRecord: { item: Schema.String },
 	ClickedMore: { item: Schema.String },
@@ -198,18 +196,6 @@ const addTarget = (saved: SavedPlan, item: string, qty: number): SavedPlan => ({
 /** Applies a change to the saved plan and returns the new value. */
 function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 	switch (message._tag) {
-		case 'MovedGraphNode':
-			return {
-				...saved,
-				nodePositions: {
-					...saved.nodePositions,
-					[message.item]: message.position,
-				},
-			}
-		case 'ResetGraphLayout': {
-			const { nodePositions: _, ...automatic } = saved
-			return automatic
-		}
 		case 'AddedCraftItems':
 			return message.items.reduce(
 				(plan, item) => addTarget(plan, item, 1),
@@ -1091,10 +1077,6 @@ export const Planner = Html.component({
 													PlannerMessage.PickedIngredient({ group, item }),
 												RequestedUses: ({ item }) =>
 													PlannerMessage.RequestedUsesInGraph({ item }),
-												RequestedMoveNode: ({ item, position }) =>
-													PlannerMessage.MovedGraphNode({ item, position }),
-												RequestedResetLayout: () =>
-													PlannerMessage.ResetGraphLayout(),
 												RequestedShowFinished: ({ show }) =>
 													PlannerMessage.ClickedShowFinished({ show }),
 												RequestedClearTargets: () =>

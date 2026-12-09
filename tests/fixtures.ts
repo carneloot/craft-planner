@@ -6,8 +6,10 @@ import { Duration, Effect, Layer } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { Router } from 'effect/ui'
 import { type Locator, TestHost } from 'effect/ui/testing'
+import ELK from 'elkjs/lib/elk.bundled.js'
 
 import { ReadInventory } from '../src/components/InventoryImport.ts'
+import { layoutGraph, LayoutGraph } from '../src/components/LayoutGraph.ts'
 import { readInventoryFile } from '../src/domain/inventory.ts'
 import { AppRoute } from '../src/routes.ts'
 
@@ -77,6 +79,9 @@ export const helmetPlan: SavedPlan = {
 export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/', data = game) =>
 	Layer.mergeAll(
 		GetGame.toLayer(() => Effect.succeed(data)),
+		LayoutGraph.toLayer(({ graph }) =>
+			Effect.promise(() => layoutGraph(new ELK(), graph))
+		),
 		ReadInventory.toLayer(({ file, gameId, request }) =>
 			readInventoryFile(file, gameId).pipe(
 				Effect.match({

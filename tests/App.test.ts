@@ -19,7 +19,6 @@ layer(
 			recipeChoice: { Bars: 'bars-furnace' },
 			ingredientChoice: { Parts: 'Bones' },
 			gather: ['Bars'],
-			nodePositions: { Helmet: { x: 125, y: 230 } },
 			inventory: { Wood: 7 },
 		},
 		'/enshrouded'

@@ -26,11 +26,13 @@ The `cn` merge tables are generated from source classes and the typography rules
 - `src/domain/Recipe.ts` defines the game-agnostic `GameData` Schema. Its `items` catalog maps stable IDs to display names. Recipe stacks reference those IDs, separately from recipe IDs and station labels.
 - `src/domain/plan.ts` turns targets into a plan. It walks recipes in dependency order, sums each item's demand across all its consumers, takes owned items into account, and rounds up to whole batches. When an item has several recipes, it uses your choice, or the first recipe otherwise. Items you mark "gather instead" become base resources. If a recipe loops back to an ingredient, that ingredient is gathered.
 - `src/queries/GetGame.ts` loads a game's recipe file. `src/state/SavedPlans.ts` keeps targets, recipe choices, gather overrides, and owned counts per game in `localStorage`, as an Atom that components read.
-- `src/components/Planner.ts` is the main screen; `PlanGraph.ts` lays the plan out with dagre and draws it as SVG.
+- `src/components/Planner.ts` is the main screen; `PlanGraph.ts` draws the crafting graph as SVG.
 
 Saved plans and share links use item IDs. Version 2 starts with empty saved plans and rejects old name-based links. There is no migration from version 1.
 
-Graph connections use libavoid-js in a Web Worker. See the [third-party notices](public/third-party-notices.txt) for its license and source.
+Graph layout uses ELK Layered in a Web Worker, with rightward orthogonal connections and ELK's own quantity-label placement. The layout comparison favored ELK's routing over Dagre, a simpler layered layout, and ELK placement with libavoid routing, despite ELK making some plans wider. Layout is automatic: dragging pans the canvas, and clicking a card opens its editor. Old saved node positions are ignored; saved targets, recipe choices, and inventory still load. Effect's Graph is not needed for layout or routing.
+
+See the [third-party notices](public/third-party-notices.txt) for library licenses and source.
 
 ## Import inventory from Enshrouded
 
