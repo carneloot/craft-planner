@@ -52,6 +52,13 @@ function violations(
 				found.push(`${node.item}: supplied ${supplied} of ${node.needed}`)
 		}
 		if (gather < -1e-9) found.push(`${node.item}: gathers ${gather}`)
+		if (node.kind === 'group') {
+			const total = (field: 'needed' | 'fromInventory' | 'fromCrafting') =>
+				node.uses.reduce((sum, use) => sum + use[field], 0)
+			for (const field of ['needed', 'fromInventory', 'fromCrafting'] as const)
+				if (!close(total(field), node[field]))
+					found.push(`${node.item}: uses' ${field} ${total(field)}`)
+		}
 		if (node.kind === 'group')
 			for (const stock of node.inventoryUsed) reserve(stock.item, stock.qty)
 		else reserve(node.item, node.fromInventory)

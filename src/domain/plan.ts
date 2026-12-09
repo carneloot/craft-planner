@@ -46,12 +46,27 @@ export interface GroupNode extends Supply {
 	readonly gather: number
 	/** Requirement units supplied by planned native-item crafts. */
 	readonly fromCrafting: number
-	/** Actual stock reserved for the group, rather than a duplicate group total. */
+	/** Actual stock reserved for the group, in the order it was reserved. */
 	readonly inventoryUsed: ReadonlyArray<Stack>
-	/** The reserved stock split by the recipe it pays for; '' is a group target. */
-	readonly inventoryByConsumer: {
-		readonly [consumer: string]: ReadonlyArray<Stack>
-	}
+	/** The group's requirement split by the recipe that asks for it. */
+	readonly uses: ReadonlyArray<GroupUse>
+}
+
+/** One recipe's share of a group requirement; consumer '' is a group target. */
+export interface GroupUse {
+	readonly consumer: string
+	/** Requirement units the consumer asks for. */
+	readonly needed: number
+	/** Owned native stock reserved for it. */
+	readonly stock: ReadonlyArray<Stack>
+	/** Native options crafted for its shortfall. */
+	readonly crafted: ReadonlyArray<Stack>
+	/** Requirement units the stock covers, not the native item count. */
+	readonly fromInventory: number
+	/** Requirement units the crafted options supply. */
+	readonly fromCrafting: number
+	/** Requirement units still to gather in any member. */
+	readonly gather: number
 }
 
 export type PlanNode = CraftNode | GatherNode | GroupNode

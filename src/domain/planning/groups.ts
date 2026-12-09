@@ -3,7 +3,7 @@ import {
 	groupMembers,
 	type IngredientNeed,
 } from '../ingredients.ts'
-import type { Plan, PlanOptions } from '../plan.ts'
+import type { GroupUse, Plan, PlanOptions } from '../plan.ts'
 import type { IngredientGroup, IngredientGroups, Stack } from '../Recipe.ts'
 import type { Catalog } from './catalog.ts'
 import type { RecipePolicy } from './policy.ts'
@@ -66,7 +66,9 @@ export function reservationsOf(plan: Plan): StockReservations {
 			reserved.set(node.item, {
 				fromInventory: node.fromInventory,
 				stock: node.inventoryUsed,
-				byConsumer: node.inventoryByConsumer,
+				byConsumer: Object.fromEntries(
+					node.uses.map((use) => [use.consumer, use.stock])
+				),
 			})
 	}
 	return { exact, groups: reserved }
@@ -170,4 +172,46 @@ export function resolveGroup(
 		added: allocated?.stocks ?? [],
 		crafts,
 	}
+}
+
+/**
+ * Splits a group's requirement by consumer. Units come from the stacks
+ * themselves, at the consumer's per-craft cost, so a weighted option counts
+ * the units it pays rather than its native count.
+ */
+export function groupUses(
+	group: string,
+	needs: ReadonlyArray<IngredientNeed>,
+	reserved: GroupStock,
+	crafts: ReadonlyArray<GroupCraft>,
+	groups: IngredientGroups
+): ReadonlyArray<GroupUse> {
+	const consumers = new Map<string, { needed: number; perBatch: number }>()
+	for (const need of needs) {
+		const consumer = need.consumer ?? ''
+		const known = consumers.get(consumer)
+		if (known) known.needed += need.qty
+		else
+			consumers.set(consumer, {
+				needed: need.qty,
+				perBatch: need.qty / (need.batches ?? 1),
+			})
+	}
+	return [...consumers].map(([consumer, { needed, perBatch }]) => {
+		const stock = reserved.byConsumer[consumer] ?? []
+		const crafted = crafts
+			.filter((craft) => craft.consumer === consumer)
+			.map(({ item, qty }) => ({ item, qty }))
+		const fromInventory = groupUnits(group, perBatch, stock, groups)
+		const fromCrafting = groupUnits(group, perBatch, crafted, groups)
+		return {
+			consumer,
+			needed,
+			stock,
+			crafted,
+			fromInventory,
+			fromCrafting,
+			gather: needed - fromInventory - fromCrafting,
+		}
+	})
 }

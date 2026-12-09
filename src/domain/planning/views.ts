@@ -1,6 +1,10 @@
-import { type IngredientNeed, recipeIngredients } from '../ingredients.ts'
+import {
+	type IngredientNeed,
+	ingredientOptions,
+	recipeIngredients,
+} from '../ingredients.ts'
 import type { CraftNode, Plan, PlanNode } from '../plan.ts'
-import type { Stack } from '../Recipe.ts'
+import type { IngredientGroup, IngredientGroups, Stack } from '../Recipe.ts'
 
 /** The plan's crafting steps, each ingredient's step after its consumers. */
 export const craftSteps = (plan: Plan): ReadonlyArray<CraftNode> =>
@@ -85,4 +89,68 @@ export function stockForCraft(
 				)
 	}
 	return available
+}
+
+/** One recipe's requirement for a group, where its stock and crafts meet. */
+export interface GroupJunction {
+	readonly group: string
+	readonly consumer: string
+	readonly mode: IngredientGroup['mode']
+	/** Recipe batches, and the group amount each one needs. */
+	readonly batches: number
+	readonly perBatch: number
+	/** Native costs per batch. */
+	readonly options: ReadonlyArray<Stack>
+	/** Requirement units: asked for, covered by stock, crafted, still to gather. */
+	readonly needed: number
+	readonly fromInventory: number
+	readonly fromCrafting: number
+	readonly gather: number
+	readonly coveredBatches: number
+	/** Reserved stock and planned crafts, one stack per native item. */
+	readonly stock: ReadonlyArray<Stack>
+	readonly crafted: ReadonlyArray<Stack>
+}
+
+const byItem = (stacks: ReadonlyArray<Stack>): ReadonlyArray<Stack> => {
+	const totals = new Map<string, number>()
+	for (const stack of stacks)
+		totals.set(stack.item, (totals.get(stack.item) ?? 0) + stack.qty)
+	return [...totals].map(([item, qty]) => ({ item, qty }))
+}
+
+/**
+ * The junction between a group and a recipe that crafts with it, or
+ * undefined when the item is not a group or the consumer not a craft.
+ */
+export function groupJunction(
+	plan: Plan,
+	groups: IngredientGroups,
+	group: string,
+	consumer: string
+): GroupJunction | undefined {
+	const definition = groups[group]
+	const node = plan.nodes.find((node) => node.item === group)
+	const recipeNode = plan.nodes.find((node) => node.item === consumer)
+	if (!definition || node?.kind !== 'group' || recipeNode?.kind !== 'craft')
+		return undefined
+	const input = recipeNode.recipe.inputs.find((input) => input.item === group)
+	if (!input) return undefined
+	const use = node.uses.find((use) => use.consumer === consumer)
+	const fromInventory = use?.fromInventory ?? 0
+	return {
+		group,
+		consumer,
+		mode: definition.mode,
+		batches: recipeNode.crafts,
+		perBatch: input.qty,
+		options: ingredientOptions(input, groups),
+		needed: use?.needed ?? 0,
+		fromInventory,
+		fromCrafting: use?.fromCrafting ?? 0,
+		gather: use?.gather ?? 0,
+		coveredBatches: fromInventory / input.qty,
+		stock: byItem(use?.stock ?? []),
+		crafted: byItem(use?.crafted ?? []),
+	}
 }

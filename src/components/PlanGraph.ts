@@ -2,7 +2,7 @@ import { groupMembers, ingredientOptions } from '#domain/ingredients'
 import { planCrafting, type Plan, type PlanNode } from '#domain/plan'
 import type { Catalog } from '#domain/planning/catalog'
 import { recipePolicy } from '#domain/planning/policy'
-import { groupUnits } from '#domain/planning/units'
+import { groupJunction } from '#domain/planning/views'
 import {
 	type GameData,
 	type IngredientGroup,
@@ -90,7 +90,6 @@ interface GraphNode {
 	fromCrafting?: number
 	/** Set only for groups and junctions: the native stock reserved. */
 	inventoryUsed?: ReadonlyArray<Stack>
-	inventoryByConsumer?: { readonly [consumer: string]: ReadonlyArray<Stack> }
 	recipe?: Recipe
 	crafts: number
 	surplus: number
@@ -142,10 +141,13 @@ function graphNode(node: PlanNode): GraphNode {
 			const { kind: _, groupInventory: __, ...craft } = node
 			return { ...craft, gather: 0 }
 		}
-		case 'gather':
+		case 'gather': {
+			const { kind: _, ...gather } = node
+			return { ...gather, crafts: 0, surplus: 0 }
+		}
 		case 'group': {
-			const { kind: _, ...rest } = node
-			return { ...rest, crafts: 0, surplus: 0 }
+			const { kind: _, uses: __, ...group } = node
+			return { ...group, crafts: 0, surplus: 0 }
 		}
 	}
 }
@@ -174,43 +176,27 @@ function choiceGraph(
 	for (const edge of plan.edges) {
 		// Native craft inputs are connected to the consumer-specific junction below.
 		if (groups[edge.to] && !targets.has(edge.to)) continue
-		const group = groups[edge.from]
-		const groupNode = byItem.get(edge.from)
-		const consumer = byItem.get(edge.to)
-		const input = consumer?.recipe?.inputs.find(
-			(input) => input.item === edge.from
-		)
-		if (!group || !groupNode || !consumer || !input || targets.has(edge.from)) {
+		const junction = targets.has(edge.from)
+			? undefined
+			: groupJunction(plan, groups, edge.from, edge.to)
+		if (!junction) {
 			edges.push(edge)
 			continue
 		}
 		replaced.add(edge.from)
 		const id = choiceId(edge.from, edge.to)
-		const previous = extra.get(id)
-		const options = ingredientOptions(input, groups)
-		const stocks = groupNode.inventoryByConsumer?.[edge.to] ?? []
-		const crafted = plan.edges.filter(
-			(input) => input.to === edge.from && input.consumer === edge.to
-		)
-		const covered = groupUnits(edge.from, input.qty, stocks, groups)
-		const fromCrafting = groupUnits(
+		const qtyOf = (stacks: ReadonlyArray<Stack>, item: string) =>
+			stacks.find((stack) => stack.item === item)?.qty ?? 0
+		const showOptions = junction.fromInventory === 0 && junction.needed > 0
+		for (const item of [
 			edge.from,
-			input.qty,
-			crafted.map((input) => ({ item: input.from, qty: input.qty })),
-			groups
-		)
-		const showOptions = covered === 0 && edge.qty > 0
-		const members = [edge.from, ...options.map((option) => option.item)]
-		for (const item of members) {
-			const used = stocks
-				.filter((stock) => stock.item === item)
-				.reduce((sum, stock) => sum + stock.qty, 0)
-			const planned = crafted
-				.filter((input) => input.from === item)
-				.reduce((sum, input) => sum + input.qty, 0)
+			...junction.options.map((option) => option.item),
+		]) {
+			const used = qtyOf(junction.stock, item)
+			const planned = qtyOf(junction.crafted, item)
 			const owned = (inventory[item] ?? 0) > 0
 			if (used + planned === 0 && (!showOptions || item === edge.from)) continue
-			const option = options.find((option) => option.item === item)
+			const option = junction.options.find((option) => option.item === item)
 			const connection = edges.find(
 				(edge) => edge.from === item && edge.to === id
 			)
@@ -220,7 +206,7 @@ function choiceGraph(
 					from: item,
 					to: id,
 					qty: used + planned,
-					...(used + planned === 0 && option && group.mode !== 'units'
+					...(used + planned === 0 && option && junction.mode !== 'units'
 						? { note: `${formatQty(option.qty)}/batch` }
 						: {}),
 				})
@@ -247,31 +233,23 @@ function choiceGraph(
 						}
 			)
 		}
-		const inventoryUsed = new Map(
-			previous?.inventoryUsed?.map((stock) => [stock.item, stock.qty])
-		)
-		for (const stock of stocks)
-			inventoryUsed.set(
-				stock.item,
-				(inventoryUsed.get(stock.item) ?? 0) + stock.qty
-			)
 		extra.set(id, {
 			item: id,
-			needed: (previous?.needed ?? 0) + edge.qty,
-			fromInventory: (previous?.fromInventory ?? 0) + covered,
-			fromCrafting: (previous?.fromCrafting ?? 0) + fromCrafting,
-			inventoryUsed: [...inventoryUsed].map(([item, qty]) => ({ item, qty })),
+			needed: junction.needed,
+			fromInventory: junction.fromInventory,
+			fromCrafting: junction.fromCrafting,
+			inventoryUsed: junction.stock,
 			crafts: 0,
 			surplus: 0,
-			gather: (previous?.gather ?? 0) + edge.qty - covered - fromCrafting,
+			gather: junction.gather,
 			choice: {
 				group: edge.from,
-				consumers: [...(previous?.choice?.consumers ?? []), edge.to],
-				mode: group.mode,
-				batches: consumer.crafts,
-				perBatch: input.qty,
-				options,
-				coveredBatches: covered / input.qty,
+				consumers: [edge.to],
+				mode: junction.mode,
+				batches: junction.batches,
+				perBatch: junction.perBatch,
+				options: junction.options,
+				coveredBatches: junction.coveredBatches,
 			},
 		})
 		edges.push({ from: id, to: edge.to, qty: edge.qty })

@@ -10,8 +10,10 @@ import type { Stack } from '../Recipe.ts'
 import type { Catalog } from './catalog.ts'
 import {
 	allocateGroups,
+	type GroupCraft,
 	groupCraftInputs,
 	type GroupStock,
+	groupUses,
 	resolveGroup,
 	type StockReservations,
 } from './groups.ts'
@@ -66,14 +68,25 @@ export function expandPlan(
 	// Group nodes are finished once their stock is allocated.
 	const groupDrafts = new Map<
 		string,
-		{ index: number; needed: number; reserved?: GroupStock; crafted: number }
+		{
+			index: number
+			needed: number
+			reserved?: GroupStock
+			crafts: ReadonlyArray<GroupCraft>
+			crafted: number
+		}
 	>()
 	const groupNeeds: IngredientNeed[] = []
 	for (const item of order) {
 		const need = needed.get(item) ?? 0
 		if (Object.hasOwn(groups, item)) {
 			stock.release(item)
-			groupDrafts.set(item, { index: nodes.length, needed: need, crafted: 0 })
+			groupDrafts.set(item, {
+				index: nodes.length,
+				needed: need,
+				crafts: [],
+				crafted: 0,
+			})
 			nodes.push(undefined!)
 			if (!reservations) continue
 			const resolved = resolveGroup(
@@ -90,6 +103,7 @@ export function expandPlan(
 			stock.remove(resolved.added)
 			const draft = groupDrafts.get(item)!
 			draft.reserved = resolved.reserved
+			draft.crafts = resolved.crafts
 			for (const craft of resolved.crafts) {
 				edges.push({
 					from: craft.item,
@@ -152,7 +166,16 @@ export function expandPlan(
 			gather: draft.needed - reserved.fromInventory - draft.crafted,
 			fromCrafting: draft.crafted,
 			inventoryUsed: reserved.stock,
-			inventoryByConsumer: reserved.byConsumer,
+			uses: groupUses(
+				item,
+				[
+					...groupNeeds.filter((input) => input.item === item),
+					...groupTargets(item),
+				].filter((input) => input.qty > 0),
+				reserved,
+				draft.crafts,
+				groups
+			),
 		}
 		nodes[draft.index] = node
 		groupNodes.push(node)
@@ -162,7 +185,8 @@ export function expandPlan(
 			nodes[index] = {
 				...node,
 				groupInventory: groupNodes.flatMap(
-					(group) => group.inventoryByConsumer[node.item] ?? []
+					(group) =>
+						group.uses.find((use) => use.consumer === node.item)?.stock ?? []
 				),
 			}
 

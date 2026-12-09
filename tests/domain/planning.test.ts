@@ -1,9 +1,11 @@
+import { planCrafting } from '#domain/plan'
 import { catalogOf } from '#domain/planning/catalog'
 import { resolveGroup } from '#domain/planning/groups'
 import { stockLedger } from '#domain/planning/ledger'
 import { craftingOrder } from '#domain/planning/order'
 import { recipePolicy } from '#domain/planning/policy'
-import type { IngredientGroups } from '#domain/Recipe'
+import { groupJunction } from '#domain/planning/views'
+import type { IngredientGroups, Stack } from '#domain/Recipe'
 import { expect, it } from 'vitest'
 
 it('orders consumers before shared ingredients and marks only the edge that loops', () => {
@@ -84,4 +86,56 @@ it('keeps reserved group stock, tops it up, and crafts only what is still short'
 	expect(resolved.crafts).toEqual([
 		{ item: 'Teeth', qty: 2, consumer: 'Dust', units: 2 },
 	])
+})
+
+it('splits a group by consumer and shows each junction its own stock and crafts', () => {
+	const groups: IngredientGroups = {
+		Parts: { mode: 'oneKind', members: ['Bones', 'Teeth'] },
+	}
+	const recipe = (id: string, output: Stack, inputs: Stack[]) => ({
+		id,
+		output,
+		inputs,
+		stations: [],
+	})
+	const catalog = catalogOf(
+		[
+			recipe('dust', { item: 'Dust', qty: 1 }, [{ item: 'Parts', qty: 2 }]),
+			recipe('teeth', { item: 'Teeth', qty: 3 }, [
+				{ item: 'Fish', qty: 1 },
+				{ item: 'Coins', qty: 2 },
+			]),
+			recipe('tool', { item: 'Tool', qty: 1 }, [
+				{ item: 'Teeth', qty: 2 },
+				{ item: 'Coins', qty: 1 },
+			]),
+		],
+		groups
+	)
+	const plan = planCrafting(
+		catalog,
+		[
+			{ item: 'Dust', qty: 2 },
+			{ item: 'Tool', qty: 1 },
+		],
+		{
+			recipeChoice: {},
+			gather: [],
+			inventory: { Teeth: 3, Bones: 2, Coins: 2 },
+		}
+	)
+	// Tool takes 2 Teeth; the 1 left cannot pay a craft of 2 Parts alone.
+	expect(groupJunction(plan, groups, 'Parts', 'Dust')).toMatchObject({
+		batches: 2,
+		perBatch: 2,
+		needed: 4,
+		fromInventory: 2,
+		fromCrafting: 2,
+		gather: 0,
+		coveredBatches: 1,
+		stock: [{ item: 'Bones', qty: 2 }],
+		crafted: [{ item: 'Teeth', qty: 2 }],
+	})
+	expect(groupJunction(plan, groups, 'Teeth', 'Tool')).toBeUndefined()
+	expect(groupJunction(plan, groups, 'Parts', 'Tool')).toBeUndefined()
 })
