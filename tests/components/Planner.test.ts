@@ -1,3 +1,4 @@
+import { emptyInventorySync } from '#domain/inventory'
 import { GameNotFound } from '#domain/Recipe'
 import { emptyRoom, Rooms, roomState, roomWriter } from '#state/Rooms'
 import { localPlans, SavedPlans } from '#state/SavedPlans'
@@ -18,6 +19,125 @@ import { AppRoute } from '../../src/routes.ts'
 import { emptyPlan, follow, game, helmetPlan, uiLayer } from '../fixtures.ts'
 
 afterEach(() => vi.restoreAllMocks())
+
+layer(
+	uiLayer(
+		{
+			...emptyPlan,
+			targets: [{ item: 'Bars', qty: 50 }],
+			inventory: { Bars: 1, Ore: 340 },
+		},
+		'/',
+		{
+			...game,
+			recipes: [
+				{
+					id: 'bars',
+					output: { item: 'Bars', qty: 1 },
+					inputs: [{ item: 'Ore', qty: 7 }],
+					stations: ['Smelter'],
+				},
+				{
+					id: 'ore',
+					output: { item: 'Ore', qty: 5 },
+					inputs: [{ item: 'Coal', qty: 1 }],
+					stations: [],
+				},
+			],
+		}
+	),
+	{ buildPerTest: true }
+)('Active workstation batches', (it) => {
+	it.effect(
+		'keeps owned counts separate and drops active credit when sync is stale or disconnected',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const room = {
+					...emptyRoom,
+					id: 'active-batches',
+					status: 'connected' as const,
+					liveSync: true,
+					inventory: { Bars: 1, Ore: 340 },
+					inventorySync: {
+						...emptyInventorySync,
+						stations: [
+							{
+								id: 'station',
+								name: 'Smelter',
+								state: 'running' as const,
+								recipeId: '12345',
+								craftable: 48,
+							},
+						],
+					},
+				}
+				registry.set(roomState(game.id), room)
+				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+				const coveredOre = HtmlLocator.role('button', {
+					name: /^Ore, 336 needed\. Done\. Covered by inventory/,
+				})
+				yield* p.expect(coveredOre).toExist()
+				yield* p
+					.expect(
+						HtmlLocator.role('button', { name: /^Bars, 50 needed\. Craft 48×/ })
+					)
+					.toExist()
+				yield* p.click(HtmlLocator.role('tab', { name: /^Steps/ }))
+				yield* p.expect(Locator.text('1 already in progress')).toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
+					Bars: 1,
+					Ore: 340,
+				})
+				yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+				registry.set(roomState(game.id), {
+					...room,
+					inventorySync: { ...room.inventorySync, paused: true },
+				})
+				yield* p
+					.expect(
+						HtmlLocator.role('button', { name: /^Ore, 343 needed\. Craft 1×/ })
+					)
+					.toExist()
+				registry.set(roomState(game.id), {
+					...room,
+					inventorySync: {
+						...room.inventorySync,
+						stations: room.inventorySync.stations.map((station) => ({
+							...station,
+							state: 'paused' as const,
+						})),
+					},
+				})
+				yield* p.expect(coveredOre).toExist()
+				registry.set(roomState(game.id), {
+					...room,
+					inventory: { Bars: 2, Ore: 340 },
+					inventorySync: { ...room.inventorySync, stations: [] },
+				})
+				yield* p.expect(coveredOre).toExist()
+				yield* p.click(HtmlLocator.role('button', { name: /^Bars, 50 needed/ }))
+				yield* p.expect(Locator.text('already in progress')).toBeAbsent()
+				yield* p.click(HtmlLocator.role('button', { name: /^Close$/ }))
+				registry.set(roomState(game.id), { ...room, status: 'disconnected' })
+				yield* p
+					.expect(
+						HtmlLocator.role('button', { name: /^Ore, 343 needed\. Craft 1×/ })
+					)
+					.toExist()
+				registry.set(roomState(game.id), emptyRoom)
+				yield* p
+					.expect(
+						HtmlLocator.role('button', { name: /^Ore, 343 needed\. Craft 1×/ })
+					)
+					.toExist()
+				expect(registry.get(localPlans(game.id)).inventory).toEqual({
+					Bars: 1,
+					Ore: 340,
+				})
+			})
+	)
+})
 
 it('gathers completed flame intermediates without expanding their recipes', () => {
 	const index = indexFor({

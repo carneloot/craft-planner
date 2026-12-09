@@ -1,5 +1,9 @@
 import { applyChange } from '#domain/craft'
-import { emptyInventorySync, type InventorySync } from '#domain/inventory'
+import {
+	emptyInventorySync,
+	type InventorySync,
+	workstationInProgress,
+} from '#domain/inventory'
 import type { PlanNode, RecipeIndex } from '#domain/plan'
 import { type GameData, type Recipe, itemName } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
@@ -570,12 +574,15 @@ export const Planner = Html.component({
 					(h.reads.room.id !== null && h.reads.room.status !== 'connected')
 				const nameOf = (item: string) => itemName(game, item)
 				const index = indexFor(game)
-				const plan = planFor(index, saved)
 				const room = h.reads.room
 				const shared = room.id !== null && !room.hosting
 				const sync = shared ? room.inventorySync : (live?.sync ?? null)
 				const paused =
 					sync?.paused === true || (shared && room.status !== 'connected')
+				const inProgress = paused
+					? {}
+					: workstationInProgress(sync?.stations ?? [], game)
+				const plan = planFor(index, saved, inProgress)
 				const collections = collectionNotices(
 					plan,
 					saved.inventory,
@@ -1015,6 +1022,7 @@ export const Planner = Html.component({
 												targets: saved.targets.map((target) => target.item),
 												initialCollapsed: model.graphCollapsed,
 												inventoryReadOnly,
+												inProgress,
 												activities,
 												collections,
 												...(model.focus ? { focus: model.focus } : {}),
@@ -1163,7 +1171,7 @@ function StepItems<M extends PlannerMessage>(
 								.class('text-sm text-muted-foreground')
 								.children(
 									ItemName(h, nameOf(step.item), kindOf(step.item)),
-									`: ${step.needed === 0 ? 'no more needed' : 'covered by inventory'}`
+									`: ${step.needed === 0 ? 'no more needed' : step.fromInProgress ? 'in progress' : 'covered by inventory'}`
 								)
 						: h.p
 								.class('text-sm')
@@ -1181,6 +1189,13 @@ function StepItems<M extends PlannerMessage>(
 												: ''
 										)
 								),
+					(step.fromInProgress ?? 0) > 0 &&
+						step.crafts > 0 &&
+						h.p
+							.class('text-xs text-muted-foreground')
+							.children(
+								`${formatQty(step.fromInProgress!)} already in progress`
+							),
 					step.crafts > 0 &&
 						h.p.class('text-xs text-muted-foreground').children(
 							...StackList(

@@ -34,6 +34,8 @@ export interface PlanOptions {
 	readonly gather: ReadonlyArray<string>
 	/** Items already owned, used before crafting or gathering more. */
 	readonly inventory: { readonly [item: string]: number }
+	/** Active batch output whose ingredients have already been consumed. Not owned. */
+	readonly inProgress?: Readonly<Record<string, number>>
 	readonly ingredientGroups?: IngredientGroups
 }
 
@@ -42,6 +44,8 @@ export interface PlanNode {
 	/** Total amount every consumer and target asks for. */
 	needed: number
 	fromInventory: number
+	/** Demand covered by active batches, kept separate from owned stock. */
+	fromInProgress?: number
 	/** Group requirement units supplied by planned native-item crafts. */
 	fromCrafting?: number
 	/** Actual stock reserved for a group, rather than a duplicate group total. */
@@ -184,13 +188,17 @@ function expandPlan(
 		const fromInventory = isGroup ? 0 : Math.min(remaining[item] ?? 0, need)
 		if (!isGroup) remaining[item] = (remaining[item] ?? 0) - fromInventory
 		reservedExact.delete(item)
-		const missing = need - fromInventory
+		const fromInProgress = isGroup
+			? 0
+			: Math.min(options.inProgress?.[item] ?? 0, need - fromInventory)
+		const missing = need - fromInventory - fromInProgress
 		const recipe = recipeFor(item)
 		if (!recipe) {
 			const node: PlanNode = {
 				item,
 				needed: need,
 				fromInventory,
+				...(fromInProgress > 0 ? { fromInProgress } : {}),
 				crafts: 0,
 				surplus: 0,
 				gather: missing,
@@ -304,6 +312,7 @@ function expandPlan(
 			item,
 			needed: need,
 			fromInventory,
+			...(fromInProgress > 0 ? { fromInProgress } : {}),
 			recipe,
 			crafts,
 			surplus: crafts * recipe.output.qty - missing,

@@ -22,16 +22,26 @@ export function indexFor(game: GameData) {
 	return index
 }
 
-const plans = new WeakMap<RecipeIndex, WeakMap<SavedPlan, Plan>>()
+const plans = new WeakMap<RecipeIndex, WeakMap<SavedPlan, Map<string, Plan>>>()
 
-/** The plan for a saved plan, computed once per saved value. */
-export function planFor(index: RecipeIndex, saved: SavedPlan) {
+/** Active batches affect planning, but never enter a saved plan's owned inventory. */
+export function planFor(
+	index: RecipeIndex,
+	saved: SavedPlan,
+	inProgress?: Readonly<Record<string, number>>
+) {
 	let byPlan = plans.get(index)
 	if (!byPlan) {
 		byPlan = new WeakMap()
 		plans.set(index, byPlan)
 	}
-	let plan = byPlan.get(saved)
+	let byProgress = byPlan.get(saved)
+	if (!byProgress) {
+		byProgress = new Map()
+		byPlan.set(saved, byProgress)
+	}
+	const key = JSON.stringify(inProgress ?? {})
+	let plan = byProgress.get(key)
 	if (!plan) {
 		const targets = new Set(saved.targets.map((target) => target.item))
 		const completedFlames = Object.keys(saved.inventory).filter(
@@ -42,9 +52,10 @@ export function planFor(index: RecipeIndex, saved: SavedPlan) {
 		)
 		plan = planCrafting(index, saved.targets, {
 			...saved,
+			inProgress,
 			gather: [...saved.gather, ...completedFlames],
 		})
-		byPlan.set(saved, plan)
+		byProgress.set(key, plan)
 	}
 	return plan
 }

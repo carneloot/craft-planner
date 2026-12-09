@@ -456,6 +456,8 @@ function subtitle(node: GraphNode, index: RecipeIndex): string {
 	if (node.needed === 0) return 'No more needed'
 	if (node.needed > 0 && node.fromInventory >= node.needed)
 		return 'Covered by inventory'
+	if (node.fromInProgress && node.crafts === 0 && node.gather === 0)
+		return 'In progress'
 	if (node.recipe) {
 		const where = node.recipe.stations.join(' + ') || 'By hand'
 		return `Craft ${formatQty(node.crafts)}× · ${where}`
@@ -666,15 +668,19 @@ function ingredientNodes(
 }
 
 /** The whole graph, and what of it is finished. */
-function fullGraphFor(game: GameData, saved: SavedPlan) {
+function fullGraphFor(
+	game: GameData,
+	saved: SavedPlan,
+	inProgress?: Readonly<Record<string, number>>
+) {
 	const targets = new Set(saved.targets.map((target) => target.item))
 	const selected = choiceGraph(
-		planFor(indexFor(game), saved),
+		planFor(indexFor(game), saved, inProgress),
 		game.ingredientGroups ?? {},
 		saved.inventory,
 		targets
 	)
-	const plan = alternativeGraph(selected, game, saved, targets)
+	const plan = alternativeGraph(selected, game, saved, targets, inProgress)
 	return { plan, finished: finishedOf(plan, targets) }
 }
 
@@ -685,7 +691,8 @@ function alternativeGraph(
 	selected: GraphPlan,
 	game: GameData,
 	saved: SavedPlan,
-	targets: ReadonlySet<string>
+	targets: ReadonlySet<string>,
+	inProgress?: Readonly<Record<string, number>>
 ): GraphPlan {
 	const cached = alternativeGraphs.get(selected)
 	if (cached) return cached
@@ -705,6 +712,7 @@ function alternativeGraph(
 			const switched = choiceGraph(
 				planCrafting(index, saved.targets, {
 					...saved,
+					inProgress,
 					ingredientChoice: {
 						...saved.ingredientChoice,
 						[choice.group]: option.item,
@@ -763,9 +771,10 @@ function graphFor(
 	game: GameData,
 	saved: SavedPlan,
 	showFinished: boolean,
-	collapsed: ReadonlyArray<string> = []
+	collapsed: ReadonlyArray<string> = [],
+	inProgress?: Readonly<Record<string, number>>
 ) {
-	const { plan: full, finished } = fullGraphFor(game, saved)
+	const { plan: full, finished } = fullGraphFor(game, saved, inProgress)
 	const plan = showFinished ? full : finished.open
 	if (collapsed.length === 0) return plan
 	const cached = collapsedGraphs.get(plan)
@@ -801,17 +810,24 @@ function layoutOf(
 	showFinished: boolean,
 	dragged: typeof DraggedNode.Type | null = null,
 	routed: typeof RoutedGraph.Type | null = null,
-	collapsed: ReadonlyArray<string> = []
+	collapsed: ReadonlyArray<string> = [],
+	inProgress?: Readonly<Record<string, number>>
 ) {
 	if (!AsyncResult.isSuccess(game)) return undefined
 	// Finishing items lays the smaller graph out again; collapsing a branch
 	// hides it without moving the cards the user is looking at.
-	let laid = layoutPlan(graphFor(game.value, saved, showFinished))
+	let laid = layoutPlan(
+		graphFor(game.value, saved, showFinished, [], inProgress)
+	)
 	if (collapsed.length > 0) {
 		const visible = new Set(
-			graphFor(game.value, saved, showFinished, collapsed).nodes.map(
-				(node) => node.item
-			)
+			graphFor(
+				game.value,
+				saved,
+				showFinished,
+				collapsed,
+				inProgress
+			).nodes.map((node) => node.item)
 		)
 		const folded = new Set(collapsed)
 		laid = {
@@ -849,6 +865,7 @@ export const PlanGraph = Html.component({
 		/** Restores the previous graph instance's presentation after a tab switch. */
 		initialCollapsed: Schema.optionalKey(Schema.Array(Schema.String)),
 		inventoryReadOnly: Schema.optionalKey(Schema.Boolean),
+		inProgress: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
 		activities: Schema.optionalKey(
 			Schema.Record(Schema.String, CraftingActivity)
 		),
@@ -918,7 +935,15 @@ export const PlanGraph = Html.component({
 		// Leave room for manually hidden branches to expand without moving the
 		// camera. Finished branches are already absent from this layout.
 		const expandedLayout = (routed: typeof RoutedGraph.Type | null = null) =>
-			layoutOf($.queries.game, $.reads.saved, showFinished, null, routed)
+			layoutOf(
+				$.queries.game,
+				$.reads.saved,
+				showFinished,
+				null,
+				routed,
+				[],
+				$.props.inProgress
+			)
 		const layoutKey = () => {
 			const current = expandedLayout()
 			return current ? JSON.stringify(routingInput(current)) : null
@@ -934,7 +959,8 @@ export const PlanGraph = Html.component({
 				showFinished,
 				$.model.draggedNode,
 				$.model.routed,
-				$.model.collapsed
+				$.model.collapsed,
+				$.props.inProgress
 			)
 		const setCollapsed = (collapsed: ReadonlyArray<string>) => {
 			const current = layoutOf(
@@ -943,7 +969,8 @@ export const PlanGraph = Html.component({
 				showFinished,
 				null,
 				null,
-				collapsed
+				collapsed,
+				$.props.inProgress
 			)
 			return $.evolve({
 				collapsed,
@@ -978,7 +1005,8 @@ export const PlanGraph = Html.component({
 					showFinished,
 					null,
 					null,
-					$.model.collapsed
+					$.model.collapsed,
+					$.props.inProgress
 				)
 				if (!current || result.key !== JSON.stringify(routingInput(current)))
 					return $.model
@@ -1018,7 +1046,8 @@ export const PlanGraph = Html.component({
 					showFinished,
 					null,
 					$.model.routed,
-					collapsed
+					collapsed,
+					$.props.inProgress
 				)
 				// A group is shown as junctions; focus the first one.
 				const item = current
@@ -1190,7 +1219,8 @@ export const PlanGraph = Html.component({
 					showFinished,
 					null,
 					null,
-					$.model.collapsed
+					$.model.collapsed,
+					$.props.inProgress
 				)
 				return $.evolve({
 					pointers: {},
@@ -1235,13 +1265,20 @@ export const PlanGraph = Html.component({
 			itemName(game.value, item.split('\u0000')[0]!)
 		const index = indexFor(game.value)
 		const showFinished = h.props.showFinished ?? false
-		const full = fullGraphFor(game.value, h.reads.saved)
-		const shown = graphFor(game.value, h.reads.saved, showFinished)
+		const full = fullGraphFor(game.value, h.reads.saved, h.props.inProgress)
+		const shown = graphFor(
+			game.value,
+			h.reads.saved,
+			showFinished,
+			[],
+			h.props.inProgress
+		)
 		const plan = graphFor(
 			game.value,
 			h.reads.saved,
 			showFinished,
-			model.collapsed
+			model.collapsed,
+			h.props.inProgress
 		)
 		const visible = new Set(plan.nodes.map((node) => node.item))
 		// Count and offer only what expanding would show: finished items
@@ -1257,7 +1294,7 @@ export const PlanGraph = Html.component({
 		)
 		const itemKind = kindsFor(
 			index,
-			planFor(index, h.reads.saved),
+			planFor(index, h.reads.saved, h.props.inProgress),
 			h.reads.saved.targets
 		)
 		const kindOf = (item: string) => itemKind(item.split('\u0000')[0]!)
@@ -1267,10 +1304,19 @@ export const PlanGraph = Html.component({
 			showFinished,
 			model.moved >= CLICK_SLOP ? model.draggedNode : null,
 			model.routed,
-			model.collapsed
+			model.collapsed,
+			h.props.inProgress
 		)!
 		const graph = routingInput(
-			layoutOf(game, h.reads.saved, showFinished, null, null, model.collapsed)!
+			layoutOf(
+				game,
+				h.reads.saved,
+				showFinished,
+				null,
+				null,
+				model.collapsed,
+				h.props.inProgress
+			)!
 		)
 		// Hidden cards stay drawn, invisible, on the nearest shown card they
 		// feed: finishing an item or collapsing a branch shrinks the cards into
@@ -2012,6 +2058,12 @@ function NodePanel<M extends PlanGraphMessage>(
 					.children(Icon(X, { className: 'size-4' }))
 			),
 			Progress(h, owned, node.needed),
+			(node.fromInProgress ?? 0) > 0 &&
+				h.p
+					.class('text-xs text-muted-foreground')
+					.children(
+						`${formatQty(node.fromInProgress!)} already in progress. Not included in owned inventory.`
+					),
 			ActivityBar(h, name, activity),
 			CollectionWarning(h, name, collection),
 			node.recipe &&

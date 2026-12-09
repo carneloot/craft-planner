@@ -931,6 +931,10 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						.expect(Locator.text('Crafting at Carpentry station'))
 						.toExist()
 					yield* p.expect(Locator.text('Crafting ≈3')).toExist()
+					yield* p.expect(Locator.text('Barstool: in progress')).toExist()
+					expect(
+						registry.get(SavedPlans.family(game.id)).inventory.Barstool
+					).toBeUndefined()
 					yield* p.expect(Locator.text('Crafting at Base smelter')).toBeAbsent()
 					registry.set(SavedPlans.family(game.id), {
 						...livePlan,

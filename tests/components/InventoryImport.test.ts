@@ -15,6 +15,7 @@ import {
 	inventoryPreview,
 	readInventorySnapshot,
 	replaceInventory,
+	workstationInProgress,
 } from '../../src/domain/inventory.ts'
 import { indexRecipes, planCrafting } from '../../src/domain/plan.ts'
 import { game, helmetPlan, uiLayer } from '../fixtures.ts'
@@ -143,6 +144,13 @@ it('estimates whole output batches per workstation without pooling ingredients o
 	expect(preview.stations.map((station) => station.craftable)).toEqual([
 		10, 0, 5, 20,
 	])
+	expect(workstationInProgress(preview.stations, data)).toEqual({ Bars: 20 })
+	expect(
+		workstationInProgress(
+			preview.stations.map((station) => ({ ...station, state: 'idle' })),
+			data
+		)
+	).toEqual({})
 	expect(preview.inventory.Bars).toBe(9)
 	expect(craftingActivities(preview.stations, data, false).Bars).toMatchObject({
 		label: 'Crafting ≈15',
@@ -169,6 +177,7 @@ it('estimates whole output batches per workstation without pooling ingredients o
 		game
 	)
 	expect(ambiguous.stations[0]?.craftable).toBeUndefined()
+	expect(workstationInProgress(ambiguous.stations, game)).toEqual({})
 	expect(craftingActivities(ambiguous.stations, game, false).Bars?.label).toBe(
 		'Crafting'
 	)

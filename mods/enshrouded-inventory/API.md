@@ -93,7 +93,7 @@ Evidence from the pinned upstream revision:
 
 The engine recipe ID is not the planner's wiki recipe ID. The browser's optional `GameData.recipeOutputs` lookup maps decimal engine IDs to English output names from a pinned Kiln catalog for game build `1287369`. `bun run import:enshrouded-names` generates this lookup alongside `itemNames`. Recipes without a single named output are omitted. Output names use the planner's spelling when an exact case-insensitive match exists. Unknown IDs do not produce a name or a plan match.
 
-Only selected running or paused batches with a known output can match a plan item. The match identifies the output item, not the exact wiki recipe, ingredient choice, or workstation variant. Matching never adds unfinished output to inventory or changes demand. A paused connection marks activity as last known, and disconnecting clears it. No countdown is provided.
+Only selected running or paused batches with a known output can match a plan item. The match identifies the output item, not the exact wiki recipe, ingredient choice, or workstation variant. When that output has one planner recipe, each workstation covers one active batch without requiring its consumed ingredients again. Loaded ingredients still supply future batches normally. Unfinished output never enters owned inventory. A paused or disconnected sync connection removes active-batch credit and marks activity as last known. Pausing production itself retains the active batch. Disconnecting live sync clears workstation observations. No countdown is provided.
 
 Live game validation of station traversal is still required. Mock fixtures establish serialization, state mapping, exclusions, and quantity arithmetic, not coverage of every in-game station.
 

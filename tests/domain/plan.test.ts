@@ -58,6 +58,59 @@ const raw = (result: ReturnType<typeof plan>) =>
 	Object.fromEntries(result.raw.map((stack) => [stack.item, stack.qty]))
 
 describe('planCrafting', () => {
+	it('credits active output without owning it or requiring its consumed ingredients again', () => {
+		const list = [
+			recipe('powder', ['Black Powder', 1], [['Nitrate', 7]]),
+			recipe('nitrate', ['Nitrate', 5], [['Salt', 1]]),
+		]
+		const inventory = { 'Black Powder': 1, Nitrate: 340 }
+		const active = plan(
+			[['Black Powder', 50]],
+			{
+				inventory,
+				inProgress: { 'Black Powder': 1 },
+			},
+			list
+		)
+		expect(node(active, 'Black Powder')).toMatchObject({
+			needed: 50,
+			fromInventory: 1,
+			fromInProgress: 1,
+			crafts: 48,
+		})
+		expect(node(active, 'Nitrate')).toMatchObject({ needed: 336, crafts: 0 })
+		expect(raw(active)).toEqual({})
+		expect(inventory).toEqual({ 'Black Powder': 1, Nitrate: 340 })
+		const completed = plan(
+			[['Black Powder', 50]],
+			{
+				inventory: { ...inventory, 'Black Powder': 2 },
+			},
+			list
+		)
+		expect(node(completed, 'Nitrate')?.needed).toBe(336)
+		const disconnected = plan([['Black Powder', 50]], { inventory }, list)
+		expect(node(disconnected, 'Nitrate')).toMatchObject({
+			needed: 343,
+			crafts: 1,
+		})
+		const surplus = plan(
+			[['Black Powder', 2]],
+			{
+				inventory,
+				inProgress: { 'Black Powder': 5 },
+			},
+			list
+		)
+		expect(node(surplus, 'Black Powder')).toMatchObject({
+			fromInventory: 1,
+			fromInProgress: 1,
+			crafts: 0,
+			surplus: 0,
+		})
+		expect(node(surplus, 'Nitrate')?.needed).toBe(0)
+	})
+
 	it('rounds batches once over the summed demand of every consumer', () => {
 		// 3 + 4 = 7 Bars is one batch of 10. Rounding per consumer would smelt
 		// two batches. Charcoal: 10 for Bars + 1 for Helmet = 11, two batches.

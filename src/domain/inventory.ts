@@ -46,6 +46,25 @@ export function workstationOutput(
 		: undefined
 }
 
+/** One active batch per running/paused station, never its loaded future batches. */
+export function workstationInProgress(
+	stations: ReadonlyArray<typeof LiveWorkstation.Type>,
+	game: GameData
+): Record<string, number> {
+	const result: Record<string, number> = {}
+	for (const station of stations) {
+		const output = workstationOutput(station, game)
+		if (!output) continue
+		const recipes = game.recipes.filter(
+			(recipe) => recipe.output.item === output
+		)
+		// The output lookup cannot distinguish recipe variants or their batch sizes.
+		if (recipes.length !== 1) continue
+		result[output] = (result[output] ?? 0) + recipes[0]!.output.qty
+	}
+	return result
+}
+
 function workstationQuantity(
 	station: typeof Workstation.Type,
 	inventory: Readonly<Record<string, number>>,
