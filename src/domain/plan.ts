@@ -1,9 +1,10 @@
 import {
 	allocateIngredients,
 	groupMembers,
-	ingredientOptions,
 	type IngredientNeed,
 } from './ingredients.ts'
+import { type PlanChoices, recipePolicy } from './planning/policy.ts'
+import { groupUnits } from './planning/units.ts'
 import type { IngredientGroups, Recipe, Stack } from './Recipe.ts'
 
 export type RecipeIndex = Map<string, ReadonlyArray<Recipe>>
@@ -25,13 +26,7 @@ export function indexRecipes(
 
 const indexGroups = new WeakMap<RecipeIndex, IngredientGroups>()
 
-export interface PlanOptions {
-	/** Recipe ID to use per item; the first non-explicit recipe otherwise. */
-	readonly recipeChoice: { readonly [item: string]: string }
-	/** Native item to craft for a group shortfall, opting into its recipe if needed. */
-	readonly ingredientChoice?: { readonly [group: string]: string }
-	/** Items to gather even though they have a recipe. */
-	readonly gather: ReadonlyArray<string>
+export interface PlanOptions extends PlanChoices {
 	/** Items already owned, used before crafting or gathering more. */
 	readonly inventory: { readonly [item: string]: number }
 	/** Active batch output whose ingredients have already been consumed. Not owned. */
@@ -111,39 +106,7 @@ function expandPlan(
 	stockPlan?: Plan
 ): Plan {
 	const groups = options.ingredientGroups ?? indexGroups.get(index) ?? {}
-	const gather = new Set(options.gather)
-	const selectedIngredients = new Set(
-		Object.values(options.ingredientChoice ?? {})
-	)
-	const recipeFor = (item: string): Recipe | undefined => {
-		if (Object.hasOwn(groups, item)) return undefined
-		if (gather.has(item)) return undefined
-		const recipes = index.get(item)
-		const chosen = options.recipeChoice[item]
-		return (
-			recipes?.find((recipe) => recipe.id === chosen) ??
-			recipes?.find((recipe) => !recipe.explicitOnly) ??
-			(selectedIngredients.has(item) ? recipes?.[0] : undefined)
-		)
-	}
-	const craftOption = (input: Stack) => {
-		if (gather.has(input.item)) return undefined
-		const craftable = ingredientOptions(input, groups).filter((option) =>
-			index
-				.get(option.item)
-				?.some(
-					(recipe) =>
-						!recipe.explicitOnly ||
-						recipe.id === options.recipeChoice[option.item] ||
-						option.item === options.ingredientChoice?.[input.item]
-				)
-		)
-		return (
-			craftable.find(
-				(option) => option.item === options.ingredientChoice?.[input.item]
-			) ?? craftable[0]
-		)
-	}
+	const { recipeFor, craftOption } = recipePolicy(index, groups, options)
 	const inputsFor = (item: string): ReadonlyArray<Stack> => {
 		const group = groups[item]
 		if (!stockPlan || !group) return recipeFor(item)?.inputs ?? []
@@ -230,23 +193,8 @@ function expandPlan(
 				].filter((input) => input.qty > 0)
 				const stocksFor = (input: IngredientNeed) =>
 					reserved?.inventoryByConsumer?.[input.consumer ?? ''] ?? []
-				const covered = (
-					input: IngredientNeed,
-					stocks: ReadonlyArray<Stack>
-				) => {
-					const perBatch = input.qty / (input.batches ?? 1)
-					const costs = ingredientOptions({ item, qty: perBatch }, groups)
-					return stocks.reduce(
-						(sum, stock) =>
-							sum +
-							stock.qty *
-								(stock.item === item
-									? 1
-									: perBatch /
-										costs.find((cost) => cost.item === stock.item)!.qty),
-						0
-					)
-				}
+				const covered = (input: IngredientNeed, stocks: ReadonlyArray<Stack>) =>
+					groupUnits(item, input.qty / (input.batches ?? 1), stocks, groups)
 				const outstanding = needs
 					.map((input) => {
 						const qty = input.qty - covered(input, stocksFor(input))

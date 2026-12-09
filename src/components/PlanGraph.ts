@@ -5,6 +5,8 @@ import {
 	type PlanNode,
 	type RecipeIndex,
 } from '#domain/plan'
+import { recipePolicy } from '#domain/planning/policy'
+import { groupUnits } from '#domain/planning/units'
 import {
 	type GameData,
 	type IngredientGroup,
@@ -162,18 +164,12 @@ function choiceGraph(
 		const crafted = plan.edges.filter(
 			(input) => input.to === edge.from && input.consumer === edge.to
 		)
-		// Units per native item: a batch option pays `qty` for `perBatch` units.
-		const perUnit = (item: string) =>
-			item === edge.from
-				? 1
-				: options.find((option) => option.item === item)!.qty / input.qty
-		const covered = stocks.reduce(
-			(sum, stock) => sum + stock.qty / perUnit(stock.item),
-			0
-		)
-		const fromCrafting = crafted.reduce(
-			(sum, input) => sum + input.qty / perUnit(input.from),
-			0
+		const covered = groupUnits(edge.from, input.qty, stocks, groups)
+		const fromCrafting = groupUnits(
+			edge.from,
+			input.qty,
+			crafted.map((input) => ({ item: input.from, qty: input.qty })),
+			groups
 		)
 		const showOptions = covered === 0 && edge.qty > 0
 		const members = [edge.from, ...options.map((option) => option.item)]
@@ -626,21 +622,16 @@ function alternativeGraph(
 	const cached = alternativeGraphs.get(selected)
 	if (cached) return cached
 	const index = indexFor(game)
+	const policy = recipePolicy(index, game.ingredientGroups ?? {}, saved)
 	const nodes = [...selected.nodes]
 	let edges = [...selected.edges]
 	for (const junction of selected.nodes) {
 		const choice = junction.choice
 		if (!choice || junction.needed <= junction.fromInventory) continue
-		const craftable = choice.options.filter((option) =>
-			index
-				.get(option.item)
-				?.some(
-					(recipe) =>
-						!recipe.explicitOnly ||
-						recipe.id === saved.recipeChoice[option.item] ||
-						option.item === saved.ingredientChoice?.[choice.group]
-				)
-		)
+		const craftable = policy.craftOptions({
+			item: choice.group,
+			qty: choice.perBatch,
+		})
 		const chosen =
 			craftable.find(
 				(option) => option.item === saved.ingredientChoice?.[choice.group]
