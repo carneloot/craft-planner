@@ -8,6 +8,7 @@ import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { collectionNotices } from '../../src/components/CollectionNotice.ts'
+import { craftingActivities } from '../../src/components/CraftingActivity.ts'
 import { InventoryImport } from '../../src/components/InventoryImport.ts'
 import {
 	type InventorySnapshot,
@@ -59,6 +60,173 @@ const saved = {
 	...helmetPlan,
 	inventory: { Wood: 91, Ore: 2, 'progress:flame:3': 1, 'progress:altar:2': 1 },
 }
+
+it('estimates whole output batches per workstation without pooling ingredients or owning output', () => {
+	const data = {
+		...game,
+		recipes: [
+			{
+				id: 'smelt',
+				stations: ['Smelter'],
+				output: { item: 'Bars', qty: 5 },
+				inputs: [
+					{ item: 'Ore', qty: 3 },
+					{ item: 'Coal', qty: 2 },
+				],
+			},
+		],
+	}
+	const exported: InventorySnapshot = {
+		...snapshot,
+		containers: [
+			...snapshot.containers,
+			...(
+				[
+					{
+						id: 'first',
+						state: 'running',
+						stock: [
+							['native-ore', 2],
+							['native-ore', 6],
+							['Coal', 5],
+							['Bars', 9],
+						],
+					},
+					{
+						id: 'second',
+						state: 'running',
+						stock: [
+							['Ore', 1],
+							['Coal', 100],
+						],
+					},
+					{
+						id: 'third',
+						state: 'running',
+						stock: [
+							['Ore', 5],
+							['Coal', 8],
+						],
+					},
+					{
+						id: 'paused',
+						state: 'paused',
+						stock: [
+							['Ore', 12],
+							['Coal', 9],
+						],
+					},
+					{
+						id: 'excluded',
+						state: 'running',
+						stock: [
+							['Ore', 300],
+							['Coal', 200],
+						],
+					},
+				] as const
+			).map(({ id, state, stock }) => ({
+				id,
+				name: id,
+				kind: 'workstation' as const,
+				workstation: { state, recipeId: '12345' },
+				items: stock.map(([id, qty]) => ({ id, name: id, qty })),
+			})),
+		],
+	}
+	const preview = inventoryPreview(
+		exported,
+		['player', 'first', 'second', 'third', 'paused'],
+		{ 'native-ore': 'Ore' },
+		data
+	)
+	expect(preview.stations.map((station) => station.craftable)).toEqual([
+		10, 0, 5, 20,
+	])
+	expect(preview.inventory.Bars).toBe(9)
+	expect(craftingActivities(preview.stations, data, false).Bars).toMatchObject({
+		label: 'Crafting ≈15',
+		running: true,
+	})
+	expect(
+		craftingActivities(preview.stations, data, false).Bars?.detail
+	).toContain('Paused at paused · ≈20 output from loaded ingredients')
+	expect(craftingActivities(preview.stations, data, true).Bars).toMatchObject({
+		label: 'Sync paused · Last known craft',
+		running: false,
+	})
+	expect(
+		craftingActivities(
+			preview.stations.map((station) => ({ ...station, state: 'paused' })),
+			data,
+			false
+		).Bars?.label
+	).toBe('Paused ≈35')
+	const ambiguous = inventoryPreview(
+		exported,
+		['first'],
+		{ 'native-ore': 'Ore' },
+		game
+	)
+	expect(ambiguous.stations[0]?.craftable).toBeUndefined()
+	expect(craftingActivities(ambiguous.stations, game, false).Bars?.label).toBe(
+		'Crafting'
+	)
+	expect(
+		craftingActivities(
+			[...preview.stations, ...ambiguous.stations],
+			data,
+			false
+		).Bars?.label
+	).toBe('Crafting')
+})
+
+it('does not double spend shared stock between weighted alternatives and exact ingredients', () => {
+	const data = {
+		...game,
+		ingredientGroups: {
+			Fuel: {
+				mode: 'batches' as const,
+				costs: {
+					'2': [
+						{ item: 'Coal', qty: 3 },
+						{ item: 'Ore', qty: 4 },
+					],
+				},
+			},
+		},
+		recipes: [
+			{
+				id: 'smelt',
+				stations: ['Smelter'],
+				output: { item: 'Bars', qty: 5 },
+				inputs: [
+					{ item: 'Fuel', qty: 2 },
+					{ item: 'Coal', qty: 1 },
+				],
+			},
+		],
+	}
+	const exported: InventorySnapshot = {
+		...snapshot,
+		containers: [
+			{
+				id: 'station',
+				name: 'Smelter',
+				kind: 'workstation',
+				workstation: { state: 'running', recipeId: '12345' },
+				items: [
+					{ id: 'Coal', name: 'Coal', qty: 10 },
+					{ id: 'Ore', name: 'Ore', qty: 4 },
+				],
+			},
+		],
+	}
+	const preview = inventoryPreview(exported, ['station'], {}, data)
+	expect(craftingActivities(preview.stations, data, false).Bars?.label).toBe(
+		'Crafting ≈15'
+	)
+})
 
 it.each([
 	['running', '12345', 4, false, 'In workstation'],

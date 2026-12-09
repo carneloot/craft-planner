@@ -1,6 +1,11 @@
 import { DateTime, Effect, Option, Schema } from 'effect'
 
-import { groupMembers } from './ingredients.ts'
+import {
+	allocateIngredients,
+	groupMembers,
+	ingredientOptions,
+	recipeIngredients,
+} from './ingredients.ts'
 import { type GameData, itemName } from './Recipe.ts'
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
@@ -23,6 +28,8 @@ export const LiveWorkstation = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
 	...Workstation.fields,
+	/** Estimated output from complete batches of ingredients still in the station. */
+	craftable: Schema.optionalKey(Count),
 })
 
 /** A known recipe names its output, never a prediction of owned stock. */
@@ -37,6 +44,46 @@ export function workstationOutput(
 		Object.hasOwn(game.recipeOutputs, id)
 		? game.recipeOutputs[id]
 		: undefined
+}
+
+function workstationQuantity(
+	station: typeof Workstation.Type,
+	inventory: Readonly<Record<string, number>>,
+	game: GameData
+) {
+	const output = workstationOutput(station, game)
+	if (!output) return undefined
+	const recipes = game.recipes.filter((recipe) => recipe.output.item === output)
+	// Engine IDs identify outputs, not variants. Never guess an alternate recipe.
+	if (recipes.length !== 1) return undefined
+	const recipe = recipes[0]!
+	if (recipe.inputs.length === 0) return undefined
+	let low = 0
+	let high = Math.min(
+		...recipe.inputs.map((input) => {
+			const options = ingredientOptions(input, game.ingredientGroups)
+			return Math.floor(
+				options.reduce((sum, stock) => sum + (inventory[stock.item] ?? 0), 0) /
+					Math.min(...options.map((stock) => stock.qty))
+			)
+		})
+	)
+	while (low < high) {
+		const batches = Math.ceil((low + high) / 2)
+		const inputs = recipeIngredients(recipe, batches)
+		const allocation = allocateIngredients(
+			inputs,
+			inventory,
+			game.ingredientGroups
+		)
+		const demand = new Map<string, number>()
+		for (const input of inputs)
+			demand.set(input.item, (demand.get(input.item) ?? 0) + input.qty)
+		if ([...demand].every(([item, qty]) => allocation.get(item)!.qty >= qty))
+			low = batches
+		else high = batches - 1
+	}
+	return low * recipe.output.qty
 }
 
 export const workstationLabels: Record<typeof Workstation.Type.state, string> =
@@ -208,6 +255,7 @@ export function inventoryPreview(
 		for (const member of groupMembers(game.ingredientGroups?.[item]))
 			items.add(member)
 	const inventory = new Map<string, number>()
+	const stations: Array<typeof LiveWorkstation.Type> = []
 	const access: Record<
 		string,
 		{
@@ -225,6 +273,7 @@ export function inventoryPreview(
 			!(snapshot.base && container.kind !== 'backpack')
 		)
 			continue
+		const stationInventory: Record<string, number> = {}
 		for (const stack of container.items) {
 			if (stack.qty === 0) continue
 			const alias = Object.hasOwn(aliases, stack.id)
@@ -242,6 +291,7 @@ export function inventoryPreview(
 			})
 			if (matched) {
 				inventory.set(matched, (inventory.get(matched) ?? 0) + stack.qty)
+				stationInventory[matched] = (stationInventory[matched] ?? 0) + stack.qty
 				const stock = (access[matched] ??= { accessible: 0, stored: [] })
 				if (
 					container.kind === 'backpack' ||
@@ -259,6 +309,19 @@ export function inventoryPreview(
 					})
 				}
 			}
+		}
+		if (container.workstation) {
+			const craftable = workstationQuantity(
+				container.workstation,
+				stationInventory,
+				game
+			)
+			stations.push({
+				id: container.id,
+				name: container.name,
+				...container.workstation,
+				...(craftable === undefined ? {} : { craftable }),
+			})
 		}
 	}
 	const levels = new Set(
@@ -281,6 +344,7 @@ export function inventoryPreview(
 			: undefined
 	return {
 		inventory: Object.fromEntries(inventory),
+		stations,
 		flame,
 		access,
 		unknown: [...sources.values()].filter((source) => source.item === null),

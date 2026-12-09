@@ -467,23 +467,12 @@ const InventoryContent = Html.component({
 					live.aliases,
 					$.queries.game.value
 				)
-				const workstations = snapshot.containers.flatMap((container) =>
-					selected.includes(container.id) && container.workstation
-						? [
-								{
-									id: container.id,
-									name: container.name,
-									...container.workstation,
-								},
-							]
-						: []
-				)
 				const sync: InventorySync = {
 					updatedAt: snapshot.exportedAt,
 					error: '',
 					unknown: preview.unknown.length,
 					access: preview.access,
-					stations: workstations,
+					stations: preview.stations,
 					paused: false,
 				}
 				return $.evolve({

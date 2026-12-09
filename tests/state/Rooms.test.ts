@@ -167,6 +167,7 @@ it.effect(
 						name: 'Shared station',
 						state: 'running',
 						recipeId: '12345',
+						craftable: 35,
 					},
 				],
 				paused: false,

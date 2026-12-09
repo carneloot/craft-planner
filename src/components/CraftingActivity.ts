@@ -28,18 +28,25 @@ export function craftingActivities(
 	return Object.fromEntries(
 		[...byItem].map(([item, matches]) => {
 			const running = matches.some((station) => station.state === 'running')
+			const active = matches.filter((station) =>
+				running ? station.state === 'running' : station.state === 'paused'
+			)
+			const quantity = active.every(
+				(station) => station.craftable !== undefined
+			)
+				? active.reduce((sum, station) => sum + station.craftable!, 0)
+				: undefined
 			return [
 				item,
 				{
 					label: stale
 						? 'Sync paused · Last known craft'
-						: running
-							? 'Crafting'
-							: 'Paused',
+						: `${running ? 'Crafting' : 'Paused'}${quantity ? ` ≈${quantity}` : ''}`,
 					detail: matches
 						.map((station) => {
 							const state = workstationLabels[station.state]
-							return `${stale ? `Last seen ${state.toLowerCase()}` : state} at ${station.name}`
+							const quantity = station.craftable
+							return `${stale ? `Last seen ${state.toLowerCase()}` : state} at ${station.name}${quantity === undefined ? '' : ` · ≈${quantity} output from loaded ingredients`}`
 						})
 						.join('; '),
 					running: running && !stale,
@@ -61,7 +68,7 @@ export function ActivityBar<M>(
 		.attrs({
 			role: 'group',
 			'aria-label': `${item} workstation activity`,
-			title: `${activity.detail}. Matched by output item, not recipe variant. Unfinished output is not owned.`,
+			title: `${activity.detail}. Counts estimate complete batches from ingredients still in each workstation; ingredients consumed by the active batch are excluded. Matched by output item, not recipe variant. Unfinished output is not owned.`,
 		})
 		.class(
 			'flex min-w-0 flex-col',

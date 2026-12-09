@@ -677,7 +677,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 								id: 'unrelated',
 								name: 'Carpentry station',
 								kind: 'workstation',
-								items: [],
+								items: [{ id: 'Wood', name: 'Wood', qty: 7 }],
 								workstation: { state: 'running', recipeId: '98765' },
 							},
 							{
@@ -727,6 +727,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
 						Ore: 2,
 						Bars: 3,
+						Wood: 7,
 						'progress:flame:3': 1,
 					})
 					yield* closeDetails(p)
@@ -772,6 +773,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* p
 						.expect(Locator.text('Crafting at Carpentry station'))
 						.toExist()
+					yield* p.expect(Locator.text('Crafting ≈3')).toExist()
 					yield* p.expect(Locator.text('Crafting at Base smelter')).toBeAbsent()
 					registry.set(SavedPlans.family(game.id), {
 						...livePlan,
