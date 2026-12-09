@@ -22,6 +22,7 @@ import { planCrafting } from '../../src/domain/plan.ts'
 import { catalogOf } from '../../src/domain/planning/catalog.ts'
 import { game, helmetPlan, uiLayer } from '../fixtures.ts'
 import {
+	asRoomId,
 	containerId,
 	engineRecipeId,
 	exportItemId,
@@ -572,7 +573,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
 				const registry = yield* AtomRegistry.AtomRegistry
 				registry.set(roomState(game.id), {
 					...emptyRoom,
-					id: 'a'.repeat(32),
+					id: asRoomId('a'.repeat(32)),
 					status: 'connected',
 					inventory: saved.inventory,
 				})

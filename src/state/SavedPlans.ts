@@ -1,6 +1,7 @@
 import { InventorySync } from '#domain/inventory'
 import { IngredientChoice } from '#domain/planning/policy'
 import { GameId, ItemId, RecipeId, Stack } from '#domain/Recipe'
+import { RoomId } from '#domain/room'
 import { Effect, Schema } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Atom, AtomRegistry } from 'effect/reactivity'
@@ -43,11 +44,17 @@ export const localPlans = Atom.family((gameId: GameId) =>
 	}).pipe(Atom.keepAlive)
 )
 
+export const PlanTabId = Schema.String.pipe(Schema.brand('PlanTabId'))
+export type PlanTabId = typeof PlanTabId.Type
+
+/** The first tab, which keeps using the existing saved plan storage. */
+const defaultTab = PlanTabId.make('default')
+
 const SavedPlanTabs = Schema.Struct({
-	activeId: Schema.String,
+	activeId: PlanTabId,
 	tabs: Schema.Array(
 		Schema.Struct({
-			id: Schema.String,
+			id: PlanTabId,
 			name: Schema.String,
 			/** The original tab keeps using the existing saved plan storage. */
 			plan: Schema.optionalKey(SavedPlan),
@@ -63,8 +70,8 @@ export const PlanTabs = UiAtom.family(
 			key: `craft-planner:2:${gameId}:tabs`,
 			schema: SavedPlanTabs,
 			defaultValue: () => ({
-				activeId: 'default',
-				tabs: [{ id: 'default', name: 'Plan 1' }],
+				activeId: defaultTab,
+				tabs: [{ id: defaultTab, name: 'Plan 1' }],
 			}),
 		}).pipe(Atom.keepAlive)
 	),
@@ -89,7 +96,7 @@ export const SavedPlans = UiAtom.family(
 				const room = ctx.get(roomState(gameId))
 				const local = ctx.get(localPlans(gameId))
 				const tabs = ctx.get(PlanTabs.family(gameId))
-				if (tabs.activeId === 'default') {
+				if (tabs.activeId === defaultTab) {
 					ctx.set(localPlans(gameId), {
 						...next,
 						inventory: room.id === null ? next.inventory : local.inventory,
@@ -127,7 +134,7 @@ export class SetLiveInventory extends Command.Service<SetLiveInventory>()(
 	{
 		args: {
 			gameId: GameId,
-			roomId: Schema.NullOr(Schema.String),
+			roomId: Schema.NullOr(RoomId),
 			inventory: Schema.Record(ItemId, Schema.Number),
 			inventorySync: InventorySync,
 		},

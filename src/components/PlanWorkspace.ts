@@ -1,6 +1,13 @@
 import { GameId } from '#domain/Recipe'
+import { RoomId } from '#domain/room'
 import { GetGame } from '#queries/GetGame'
-import { localPlans, PlanTabs, SavedPlan, SavedPlans } from '#state/SavedPlans'
+import {
+	localPlans,
+	PlanTabId,
+	PlanTabs,
+	SavedPlan,
+	SavedPlans,
+} from '#state/SavedPlans'
 import { Effect, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Mount, UiAtom, UiSchema } from 'effect/ui'
@@ -16,16 +23,16 @@ import { catalogFor, planFor } from './plans.ts'
 
 const Message = UiSchema.TaggedEnum({
 	ChangedPlans: {},
-	Selected: { id: Schema.String },
+	Selected: { id: PlanTabId },
 	Reordered: { from: Schema.Number, to: Schema.Number },
 	RequestedAdd: {},
-	Added: { id: Schema.String },
-	RequestedRename: { id: Schema.String },
+	Added: { id: PlanTabId },
+	RequestedRename: { id: PlanTabId },
 	ChangedName: { value: Schema.String },
 	/** `refocus` returns focus to the rename button after Enter or Escape. */
 	Renamed: { refocus: Schema.Boolean },
 	CancelledRename: {},
-	RequestedDelete: { id: Schema.String },
+	RequestedDelete: { id: PlanTabId },
 	Deleted: {},
 	Cancelled: {},
 })
@@ -35,7 +42,7 @@ const PlanName = Html.ref('PlanName', 'input')
 const RenamePlan = Html.ref('RenamePlan', 'button')
 
 const NewPlanId = Command.make('NewPlanId', {}, () =>
-	Effect.sync(() => Message.Added({ id: crypto.randomUUID() }))
+	Effect.sync(() => Message.Added({ id: PlanTabId.make(crypto.randomUUID()) }))
 )
 
 /** Reveal the selected tab on restore, creation, and keyboard navigation. */
@@ -118,15 +125,15 @@ export const PlanWorkspace = Html.component({
 		gameId: GameId,
 		gameName: Schema.String,
 		live: LiveStock,
-		roomId: Schema.NullOr(Schema.String),
+		roomId: Schema.NullOr(RoomId),
 	}),
 	model: Schema.Struct({
 		editing: Schema.Boolean,
 		name: Schema.String,
-		closing: Schema.NullOr(Schema.String),
+		closing: Schema.NullOr(PlanTabId),
 		inventory: Schema.NullOr(SavedPlan.fields.inventory),
 		/** Session-only notifications, acknowledged when a plan is viewed. */
-		changed: Schema.Array(Schema.String),
+		changed: Schema.Array(PlanTabId),
 	}),
 	restore: false,
 	message: Message,
@@ -293,7 +300,7 @@ export const PlanWorkspace = Html.component({
 	view: (h, model) => {
 		const plans = h.reads.plans
 		const closing = plans.tabs.find((tab) => tab.id === model.closing)
-		const renaming = (id: string) => model.editing && id === plans.activeId
+		const renaming = (id: PlanTabId) => model.editing && id === plans.activeId
 		return SortableList(h, {
 			props: {
 				items: plans.tabs.map((tab) => tab.id),
@@ -307,7 +314,10 @@ export const PlanWorkspace = Html.component({
 						value: plans.activeId,
 						tabs: plans.tabs.map((tab) => ({ value: tab.id })),
 					},
-					onEmit: { Selected: ({ value }) => Message.Selected({ id: value }) },
+					onEmit: {
+						Selected: ({ value }) =>
+							Message.Selected({ id: PlanTabId.make(value) }),
+					},
 					view: (tabs) =>
 						tabs
 							.root(h.div.class('flex min-h-0 flex-1 flex-col'))

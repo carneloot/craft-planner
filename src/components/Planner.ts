@@ -16,11 +16,12 @@ import {
 	type Recipe,
 	RecipeId,
 } from '#domain/Recipe'
+import { RoomId } from '#domain/room'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
 import { isEmptyPlan } from '#state/planLink'
 import { Rooms } from '#state/Rooms'
-import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
+import { PlanTabId, type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { Duration, Effect, Record as Rec, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -289,7 +290,7 @@ function InventoryLink<M>(
 	h: Html.H<M>,
 	options: {
 		readonly gameId: GameId
-		readonly roomId: string | null
+		readonly roomId: RoomId | null
 		readonly count: number
 		/** Present while this browser or the room host syncs live. */
 		readonly sync: InventorySync | null
@@ -369,11 +370,11 @@ export const Planner = Html.component({
 	name: 'Planner',
 	props: Schema.Struct({
 		gameId: GameId,
-		planId: Schema.optionalKey(Schema.String),
+		planId: Schema.optionalKey(PlanTabId),
 		/** Live sync, owned by the game page so it outlives this view. */
 		live: Schema.optionalKey(LiveStock),
 		/** The room invite in the URL, kept by links to other pages. */
-		roomId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+		roomId: Schema.optionalKey(Schema.NullOr(RoomId)),
 	}),
 	model: Schema.Struct({
 		tab: Tab,

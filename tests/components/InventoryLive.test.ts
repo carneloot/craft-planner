@@ -15,6 +15,7 @@ import { App } from '../../src/App.ts'
 import { AppRoute } from '../../src/routes.ts'
 import { follow, game, helmetPlan, uiLayer } from '../fixtures.ts'
 import {
+	asRoomId,
 	baseId,
 	containerId,
 	engineRecipeId,
@@ -461,7 +462,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					if (mode === 'room') {
 						registry.set(roomState(game.id), {
 							...emptyRoom,
-							id: 'a'.repeat(32),
+							id: asRoomId('a'.repeat(32)),
 							status: 'connected',
 							inventory: saved.inventory,
 						})
@@ -1089,7 +1090,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					const registry = yield* AtomRegistry.AtomRegistry
 					registry.set(roomState(game.id), {
 						...emptyRoom,
-						id: 'a'.repeat(32),
+						id: asRoomId('a'.repeat(32)),
 						status: 'connected',
 						inventory: { [itemId('Ore')]: 23 },
 					})
@@ -1287,7 +1288,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					const registry = yield* AtomRegistry.AtomRegistry
 					registry.set(roomState(game.id), {
 						...emptyRoom,
-						id: 'a'.repeat(32),
+						id: asRoomId('a'.repeat(32)),
 						status: 'connected',
 						inventory: { [itemId('Ore')]: 23 },
 						liveSync: true,

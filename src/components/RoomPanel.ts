@@ -1,5 +1,5 @@
 import { GameId } from '#domain/Recipe'
-import { RoomId } from '#domain/room'
+import { RoomId, ValidRoomId } from '#domain/room'
 import { CreateRoom, roomConnection, Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
 import * as Clipboard from '@effect/platform-browser/Clipboard'
@@ -18,7 +18,7 @@ import { railButton } from './AppRail.ts'
 const Message = UiSchema.TaggedEnum({
 	ClickedCreate: {},
 	Created: {
-		id: Schema.NullOr(Schema.String),
+		id: Schema.NullOr(RoomId),
 		error: Schema.NullOr(Schema.String),
 	},
 	ClickedJoin: {},
@@ -33,12 +33,12 @@ const Message = UiSchema.TaggedEnum({
 })
 
 const Events = UiSchema.TaggedEnum({
-	ChangedRoom: { id: Schema.NullOr(Schema.String) },
+	ChangedRoom: { id: Schema.NullOr(RoomId) },
 })
 
 const CopyInvite = Command.make(
 	'CopyRoomInvite',
-	{ args: { gameId: GameId, id: Schema.String } },
+	{ args: { gameId: GameId, id: RoomId } },
 	({ gameId, id }) =>
 		Effect.gen(function* () {
 			const clipboard = yield* Clipboard.Clipboard
@@ -63,7 +63,7 @@ export const RoomPanel = Html.component({
 	name: 'RoomPanel',
 	props: Schema.Struct({
 		gameId: GameId,
-		roomId: Schema.NullOr(Schema.String),
+		roomId: Schema.NullOr(RoomId),
 	}),
 	model: Schema.Struct({
 		joining: Schema.Boolean,
@@ -129,7 +129,7 @@ export const RoomPanel = Html.component({
 				} catch {
 					/* A bare room code is accepted too. */
 				}
-				if (!Schema.is(RoomId)(id)) {
+				if (!Schema.is(ValidRoomId)(id)) {
 					return $.evolve({
 						error: 'Paste a room invite link or its 32-character room code.',
 					})

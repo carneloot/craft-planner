@@ -11,7 +11,7 @@ import { Locator } from 'effect/ui/testing'
 import { App } from '../src/App.ts'
 import { AppRoute } from '../src/routes.ts'
 import { emptyPlan, game, helmetPlan, uiLayer } from './fixtures.ts'
-import { asGameId, itemId, recipeId } from './ids.ts'
+import { asGameId, asRoomId, itemId, planTabId, recipeId } from './ids.ts'
 
 layer(
 	uiLayer(
@@ -32,18 +32,18 @@ layer(
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
 				registry.set(PlanTabs.family(game.id), {
-					activeId: 'third',
+					activeId: planTabId('third'),
 					tabs: [
-						{ id: 'default', name: 'Plan 1' },
+						{ id: planTabId('default'), name: 'Plan 1' },
 						{
-							id: 'second',
+							id: planTabId('second'),
 							name: 'Plan 2',
 							plan: {
 								...emptyPlan,
 								targets: [{ item: itemId('Barstool'), qty: 6 }],
 							},
 						},
-						{ id: 'third', name: 'Plan 3', plan: emptyPlan },
+						{ id: planTabId('third'), name: 'Plan 3', plan: emptyPlan },
 					],
 				})
 				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
@@ -62,7 +62,7 @@ layer(
 				if (source === 'room')
 					registry.set(roomState(game.id), {
 						...emptyRoom,
-						id: 'shared-stock',
+						id: asRoomId('shared-stock'),
 						status: 'connected',
 						inventory: { [itemId('Wood')]: 7 },
 					})
@@ -319,7 +319,7 @@ layer(uiLayer(undefined, '/enshrouded'), { buildPerTest: true })(
 					yield* p.expect(games).toHaveAccessibleName('Games')
 					registry.set(roomState(game.id), {
 						...emptyRoom,
-						id: 'a'.repeat(32),
+						id: asRoomId('a'.repeat(32)),
 						status: 'connected',
 					})
 					yield* p

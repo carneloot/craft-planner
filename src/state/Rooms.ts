@@ -1,6 +1,7 @@
 import { InventorySync } from '#domain/inventory'
 import { GameId, ItemId } from '#domain/Recipe'
 import {
+	RoomId,
 	RoomRpcs,
 	RoomsApi,
 	type RoomPatch,
@@ -25,7 +26,7 @@ import { Socket } from 'effect/socket'
 import { Command, UiAtom } from 'effect/ui'
 
 export const RoomState = Schema.Struct({
-	id: Schema.NullOr(Schema.String),
+	id: Schema.NullOr(RoomId),
 	status: Schema.Literals(['idle', 'connecting', 'connected', 'disconnected']),
 	inventory: Schema.Record(ItemId, Schema.Number),
 	revision: Schema.Number,
@@ -80,7 +81,7 @@ export class SetRoomLiveSync extends Command.Service<SetRoomLiveSync>()(
 	{
 		args: {
 			gameId: GameId,
-			id: Schema.NullOr(Schema.String),
+			id: Schema.NullOr(RoomId),
 			active: Schema.Boolean,
 		},
 		success: Schema.NullOr(Schema.String),
@@ -159,7 +160,7 @@ export const CreateRoom = Command.make(
 )
 
 /** Disconnects discard unsent edits. Rejoining always loads server inventory. */
-export const roomConnection = (gameId: GameId, id: string) => {
+export const roomConnection = (gameId: GameId, id: RoomId) => {
 	const url = new URL(`/api/rooms/${id}`, location.origin)
 	url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
 	url.searchParams.set('gameId', gameId)

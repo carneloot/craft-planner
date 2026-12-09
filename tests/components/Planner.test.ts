@@ -18,6 +18,7 @@ import { TrackViewport } from '../../src/components/TrackViewport.ts'
 import { AppRoute } from '../../src/routes.ts'
 import { emptyPlan, follow, game, helmetPlan, uiLayer } from '../fixtures.ts'
 import {
+	asRoomId,
 	containerId,
 	engineRecipeId,
 	exportItemId,
@@ -62,7 +63,7 @@ layer(
 				const registry = yield* AtomRegistry.AtomRegistry
 				const room = {
 					...emptyRoom,
-					id: 'active-batches',
+					id: asRoomId('active-batches'),
 					status: 'connected' as const,
 					liveSync: true,
 					inventory: { [itemId('Bars')]: 1, [itemId('Ore')]: 340 },
@@ -804,7 +805,7 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 				const solo = registry.get(localPlans(game.id))
 				registry.set(roomState(game.id), {
 					...emptyRoom,
-					id: 'a'.repeat(32),
+					id: asRoomId('a'.repeat(32)),
 					status: 'connected',
 					inventory: { [itemId('Wood')]: 23 },
 				})

@@ -9,6 +9,7 @@ import {
 	workstationOutput,
 } from '#domain/inventory'
 import { GameId, ItemId, itemName } from '#domain/Recipe'
+import { RoomId } from '#domain/room'
 import { GetGame } from '#queries/GetGame'
 import {
 	InventoryLiveSelection,
@@ -56,12 +57,12 @@ const InventoryMessage = UiSchema.TaggedEnum({
 	StartedLive: { connection: InventoryLiveSelection },
 	ClaimedLive: {
 		connection: InventoryLiveSelection,
-		roomId: Schema.NullOr(Schema.String),
+		roomId: Schema.NullOr(RoomId),
 		error: Schema.NullOr(Schema.String),
 	},
 	RoomChanged: {},
 	ReclaimedLive: {
-		roomId: Schema.NullOr(Schema.String),
+		roomId: Schema.NullOr(RoomId),
 		error: Schema.NullOr(Schema.String),
 	},
 	StoppedLive: {},
@@ -134,7 +135,7 @@ const InventoryContent = Html.component({
 		importing: Schema.Boolean,
 		liveSetup: Schema.Boolean,
 		live: Schema.NullOr(InventoryLiveSelection),
-		liveRoomId: Schema.NullOr(Schema.String),
+		liveRoomId: Schema.NullOr(RoomId),
 		claiming: Schema.Boolean,
 		generation: Schema.Number,
 		sequence: Schema.Number,

@@ -28,6 +28,7 @@ import * as Socket from 'effect/socket/Socket'
 import {
 	CreateRoom,
 	ROOM_LIMITS,
+	RoomId,
 	RoomInventory,
 	RoomRpcs,
 	RoomsApi,
@@ -334,7 +335,7 @@ export const RoomsWorker = Worker(
 		const handlers = HttpApiBuilder.group(RoomsApi, 'rooms', (handlers) =>
 			handlers.handle('create', ({ payload }) =>
 				Effect.gen(function* () {
-					const id = (yield* random.uuidV4()).replaceAll('-', '')
+					const id = RoomId.make((yield* random.uuidV4()).replaceAll('-', ''))
 					const input = yield* Schema.decodeUnknownEffect(CreateRoom)(
 						payload
 					).pipe(Effect.orDie)

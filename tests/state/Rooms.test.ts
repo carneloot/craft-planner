@@ -20,7 +20,13 @@ import { TestClock } from 'effect/testing'
 import { afterEach, vi } from 'vitest'
 
 import { emptyPlan } from '../fixtures.ts'
-import { asGameId, containerId, engineRecipeId, itemId } from '../ids.ts'
+import {
+	asGameId,
+	asRoomId,
+	containerId,
+	engineRecipeId,
+	itemId,
+} from '../ids.ts'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -58,7 +64,7 @@ const connectRoom = Effect.gen(function* () {
 	vi.stubGlobal('WebSocket', TestSocket)
 	const gameId = asGameId('queue-test')
 	const snapshot: RoomSnapshot = {
-		id: 'a'.repeat(32),
+		id: asRoomId('a'.repeat(32)),
 		gameId,
 		inventory: { [itemId('Wood')]: 10 },
 		revision: 0,
@@ -369,7 +375,7 @@ it.effect(
 			const idle = registry.get(roomState(gameId))
 			registry.set(roomState(gameId), {
 				...idle,
-				id: 'a'.repeat(32),
+				id: asRoomId('a'.repeat(32)),
 				status: 'connected',
 				inventory: { [itemId('Ore')]: 6, [itemId('Wood')]: 21 },
 			})
