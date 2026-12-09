@@ -9,6 +9,7 @@ import {
 } from '#domain/inventory'
 import { GameId, ItemId, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
 import {
 	InventoryLiveSelection,
 	InventorySource,
@@ -25,7 +26,7 @@ import { Button as FluidButton } from '../fluid/components/button'
 import { Input } from '../fluid/components/input'
 import { readInventoryInWorker } from '../workers/InventoryReader.ts'
 import { ItemPicker } from './ItemPicker.ts'
-import { catalogFor, planFor } from './plans.ts'
+import { planArgs } from './plans.ts'
 import { Button, formatQty } from './ui.ts'
 
 const Stage = Schema.Literals(['containers', 'matches', 'review'])
@@ -184,6 +185,10 @@ export const InventoryImport = Html.component({
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
+		plan: {
+			query: GetPlan,
+			args: ({ props, reads }) => planArgs(props.gameId, reads.saved),
+		},
 	},
 }).make({
 	init: () => ({
@@ -453,10 +458,8 @@ export const InventoryImport = Html.component({
 				)
 			: current
 		const planItems = new Set(
-			AsyncResult.isSuccess(game)
-				? planFor(catalogFor(game.value), h.reads.saved).nodes.map(
-						(node) => node.item
-					)
+			AsyncResult.isSuccess(h.queries.plan)
+				? h.queries.plan.value.nodes.map((node) => node.item)
 				: []
 		)
 		if (AsyncResult.isSuccess(game))
