@@ -15,6 +15,7 @@ import {
 } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
 import { Rooms } from '#state/Rooms'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
@@ -43,7 +44,7 @@ import {
 	type LayoutInput,
 	LayoutGraph,
 } from './LayoutGraph.ts'
-import { catalogFor, kindsFor, planFor } from './plans.ts'
+import { catalogFor, kindsFor, planArgs } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
 import { TrackViewport } from './TrackViewport.ts'
 import {
@@ -626,12 +627,13 @@ function ingredientNodes(
 /** The whole graph, and what of it is finished. */
 function fullGraphFor(
 	game: GameData,
+	planned: Plan,
 	saved: SavedPlan,
 	inProgress?: Readonly<Record<string, number>>
 ) {
 	const targets = new Set(saved.targets.map((target) => target.item))
 	const selected = choiceGraph(
-		planFor(catalogFor(game), saved, inProgress),
+		planned,
 		game.ingredientGroups ?? {},
 		saved.inventory,
 		targets
@@ -731,12 +733,18 @@ function alternativeGraph(
  */
 function graphFor(
 	game: GameData,
+	planned: Plan,
 	saved: SavedPlan,
 	showFinished: boolean,
 	collapsed: ReadonlyArray<string> = [],
 	inProgress?: Readonly<Record<string, number>>
 ) {
-	const { plan: full, finished } = fullGraphFor(game, saved, inProgress)
+	const { plan: full, finished } = fullGraphFor(
+		game,
+		planned,
+		saved,
+		inProgress
+	)
 	const plan = showFinished ? full : finished.open
 	if (collapsed.length === 0) return plan
 	const cached = collapsedGraphs.get(plan)
@@ -768,16 +776,28 @@ function graphItem(laid: Laid, item: string) {
 
 function layoutOf(
 	game: AsyncResult.AsyncResult<GameData, unknown>,
+	planned: AsyncResult.AsyncResult<Plan, unknown>,
 	layout: AsyncResult.AsyncResult<GraphLayout, unknown>,
 	saved: SavedPlan,
 	showFinished: boolean,
 	collapsed: ReadonlyArray<string> = [],
 	inProgress?: Readonly<Record<string, number>>
 ) {
-	if (!AsyncResult.isSuccess(game) || !AsyncResult.isSuccess(layout))
+	if (
+		!AsyncResult.isSuccess(game) ||
+		!AsyncResult.isSuccess(planned) ||
+		!AsyncResult.isSuccess(layout)
+	)
 		return undefined
 	return layoutPlan(
-		graphFor(game.value, saved, showFinished, collapsed, inProgress),
+		graphFor(
+			game.value,
+			planned.value,
+			saved,
+			showFinished,
+			collapsed,
+			inProgress
+		),
 		layout.value
 	)
 }
@@ -830,14 +850,21 @@ export const PlanGraph = Html.component({
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
+		plan: {
+			query: GetPlan,
+			args: ({ props, reads }) =>
+				planArgs(props.gameId, reads.saved, props.inProgress),
+		},
 		layout: {
 			query: LayoutGraph,
 			args: ({ queries, reads, props, model }) =>
-				AsyncResult.isSuccess(queries.game)
+				AsyncResult.isSuccess(queries.game) &&
+				AsyncResult.isSuccess(queries.plan)
 					? {
 							graph: layoutInput(
 								graphFor(
 									queries.game.value,
+									queries.plan.value,
 									reads.saved,
 									props.showFinished ?? false,
 									model.collapsed,
@@ -870,11 +897,13 @@ export const PlanGraph = Html.component({
 		const { camera, box } = $.model
 		const showFinished = $.props.showFinished ?? false
 		const layoutKey = () => {
-			return AsyncResult.isSuccess($.queries.game)
+			return AsyncResult.isSuccess($.queries.game) &&
+				AsyncResult.isSuccess($.queries.plan)
 				? JSON.stringify(
 						layoutInput(
 							graphFor(
 								$.queries.game.value,
+								$.queries.plan.value,
 								$.reads.saved,
 								showFinished,
 								$.model.collapsed,
@@ -890,6 +919,7 @@ export const PlanGraph = Html.component({
 		const laid = () =>
 			layoutOf(
 				$.queries.game,
+				$.queries.plan,
 				$.queries.layout,
 				$.reads.saved,
 				showFinished,
@@ -899,6 +929,7 @@ export const PlanGraph = Html.component({
 		const setCollapsed = (collapsed: ReadonlyArray<string>) => {
 			const current = layoutOf(
 				$.queries.game,
+				$.queries.plan,
 				$.queries.layout,
 				$.reads.saved,
 				showFinished,
@@ -974,6 +1005,7 @@ export const PlanGraph = Html.component({
 					visible && !graphItem(visible, requested) ? [] : $.model.collapsed
 				const current = layoutOf(
 					$.queries.game,
+					$.queries.plan,
 					$.queries.layout,
 					$.reads.saved,
 					showFinished,
@@ -1130,7 +1162,9 @@ export const PlanGraph = Html.component({
 	},
 	view: (h, model) => {
 		const game = h.queries.game
-		if (!AsyncResult.isSuccess(game)) return h.div.class('flex-1')
+		const planned = h.queries.plan
+		if (!AsyncResult.isSuccess(game) || !AsyncResult.isSuccess(planned))
+			return h.div.class('flex-1')
 		if (!AsyncResult.isSuccess(h.queries.layout))
 			return h.div
 				.class('grid flex-1 place-items-center text-sm text-muted-foreground')
@@ -1143,9 +1177,15 @@ export const PlanGraph = Html.component({
 		const nameOf = (item: string) => itemName(game.value, rootItem(item))
 		const catalog = catalogFor(game.value)
 		const showFinished = h.props.showFinished ?? false
-		const full = fullGraphFor(game.value, h.reads.saved, h.props.inProgress)
+		const full = fullGraphFor(
+			game.value,
+			planned.value,
+			h.reads.saved,
+			h.props.inProgress
+		)
 		const shown = graphFor(
 			game.value,
+			planned.value,
 			h.reads.saved,
 			showFinished,
 			[],
@@ -1153,6 +1193,7 @@ export const PlanGraph = Html.component({
 		)
 		const plan = graphFor(
 			game.value,
+			planned.value,
 			h.reads.saved,
 			showFinished,
 			model.collapsed,
@@ -1170,14 +1211,11 @@ export const PlanGraph = Html.component({
 				).length,
 			])
 		)
-		const itemKind = kindsFor(
-			catalog,
-			planFor(catalog, h.reads.saved, h.props.inProgress),
-			h.reads.saved.targets
-		)
+		const itemKind = kindsFor(catalog, planned.value, h.reads.saved.targets)
 		const kindOf = (item: string) => itemKind(rootItem(item))
 		const laid = layoutOf(
 			game,
+			planned,
 			h.queries.layout,
 			h.reads.saved,
 			showFinished,
