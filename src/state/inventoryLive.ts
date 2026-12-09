@@ -70,6 +70,27 @@ export const InventoryLiveSelection = Schema.Struct({
 	aliases: Schema.Record(Schema.String, Schema.String),
 })
 
+/** Only the exporter's known session format can establish continuity across reloads. */
+export const isInventoryReload = (
+	previous: string,
+	current: string
+): boolean => {
+	const pattern =
+		/^([^:\s]+):([1-9]\d*):([1-9]\d*):(folder|api):([1-9]\d*):source:(\d+)$/
+	const before = previous.match(pattern)
+	const after = current.match(pattern)
+	return (
+		!!before &&
+		!!after &&
+		before[1] === after[1] &&
+		before[2] === after[2] &&
+		before[4] === after[4] &&
+		Number.isSafeInteger(Number(before[3])) &&
+		Number.isSafeInteger(Number(after[3])) &&
+		Number(after[3]) > Number(before[3])
+	)
+}
+
 const invalidExport =
 	'The live export is incomplete or invalid. If this continues, update the inventory mod.'
 

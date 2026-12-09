@@ -101,6 +101,163 @@ it.effect.each([
 layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 	'Altar-wide live inventory',
 	(it) => {
+		it.effect(
+			'resumes newer mod reloads in the same world and base without losing backpack preferences',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					let current: InventorySnapshot = {
+						...snapshot,
+						base: { id: 'main-altar', name: 'Main altar' },
+						live: {
+							session: '2a6987588ee01d23-1:1:10:folder:1:source:3',
+							sequence: 204,
+						},
+						containers: snapshot.containers.slice(0, 2),
+					}
+					let disabled = false
+					vi.stubGlobal(
+						'showDirectoryPicker',
+						async (): Promise<InventoryFolder> => ({
+							name: 'export',
+							getFileHandle: async () => ({
+								getFile: async () =>
+									new File(
+										[JSON.stringify(disabled ? { disabled: true } : current)],
+										'inventory-live.json'
+									),
+							}),
+						})
+					)
+					const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+					yield* follow(p, link('Inventory'))
+					yield* p.click(button('Set up live sync'))
+					yield* p.click(button('Choose export folder'))
+					yield* p.click(button('OK'))
+					yield* details(p)
+					const backpack = HtmlLocator.role('checkbox', {
+						name: 'Include backpack',
+					})
+					yield* p.change(backpack, { checked: false })
+					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(7)
+					// A reload may first publish a tombstone, then reset both sequence and source generation.
+					const complete = current
+					disabled = true
+					yield* TestClock.adjust('2 seconds')
+					yield* p.expect(Locator.text('Live sync paused')).toExist()
+					disabled = false
+					for (const [generation, sequence, qty] of [
+						[12, 0, 13],
+						[12, 1, 17],
+						[13, 1, 5],
+					] as const) {
+						current = {
+							...complete,
+							exportedAt: DateTime.formatIso(yield* DateTime.now),
+							live: {
+								session: `2a6987588ee01d23-1:1:${generation}:folder:1:source:1`,
+								sequence,
+							},
+							containers: [
+								snapshot.containers[0]!,
+								{
+									id: 'replacement',
+									name: 'Replacement chest',
+									kind: 'chest',
+									items: [{ id: 'Ore', name: 'Ore', qty }],
+								},
+							],
+						}
+						yield* TestClock.adjust('2 seconds')
+						yield* p.expect(Locator.text('Live sync connected')).toExist()
+						expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(
+							qty
+						)
+						yield* p.expect(backpack).toBeChecked(false)
+					}
+					// A late file from an earlier reload must not roll back the accepted inventory.
+					current = { ...complete, exportedAt: '1970-01-01T00:00:08Z' }
+					yield* TestClock.adjust('2 seconds')
+					yield* p.expect(Locator.text('Reconnect required.')).toExist()
+					expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(5)
+				})
+		)
+
+		it.effect.each([
+			[
+				'different process',
+				'different-process:1:12:folder:1:source:1',
+				'main-altar',
+			],
+			[
+				'different world',
+				'2a6987588ee01d23-1:2:12:folder:1:source:1',
+				'main-altar',
+			],
+			[
+				'different base',
+				'2a6987588ee01d23-1:1:12:folder:1:source:1',
+				'other-altar',
+			],
+			[
+				'different transport',
+				'2a6987588ee01d23-1:1:12:api:1:source:1',
+				'main-altar',
+			],
+			[
+				'source change without reload',
+				'2a6987588ee01d23-1:1:10:folder:1:source:4',
+				'main-altar',
+			],
+			[
+				'older reload',
+				'2a6987588ee01d23-1:1:9:folder:1:source:1',
+				'main-altar',
+			],
+			['unknown session format', 'world-a:load-2', 'main-altar'],
+			[
+				'unsafe reload counter',
+				'2a6987588ee01d23-1:1:9007199254740992:folder:1:source:1',
+				'main-altar',
+			],
+		] as const)('requires reconnecting for %s', ([, session, base]) =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				let current: InventorySnapshot = {
+					...snapshot,
+					base: { id: 'main-altar', name: 'Main altar' },
+					live: {
+						session: '2a6987588ee01d23-1:1:10:folder:1:source:3',
+						sequence: 1,
+					},
+				}
+				vi.stubGlobal(
+					'showDirectoryPicker',
+					async (): Promise<InventoryFolder> => ({
+						name: 'export',
+						getFileHandle: async () => ({
+							getFile: async () =>
+								new File([JSON.stringify(current)], 'inventory-live.json'),
+						}),
+					})
+				)
+				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
+				yield* follow(p, link('Inventory'))
+				yield* p.click(button('Set up live sync'))
+				yield* p.click(button('Choose export folder'))
+				yield* p.click(button('OK'))
+				current = {
+					...current,
+					base: { id: base, name: 'Altar' },
+					live: { session, sequence: 0 },
+					containers: [],
+				}
+				yield* TestClock.adjust('2 seconds')
+				yield* p.expect(Locator.text('Reconnect required.')).toExist()
+				expect(registry.get(SavedPlans.family(game.id)).inventory.Ore).toBe(109)
+			})
+		)
+
 		it.effect.each(['base', 'radius'])(
 			'automatically follows current %s storage and keeps the backpack optional without accepting changed sources',
 			(mode) =>

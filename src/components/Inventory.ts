@@ -10,7 +10,11 @@ import {
 } from '#domain/inventory'
 import { itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
-import { InventoryLiveSelection, readLiveInventory } from '#state/inventoryLive'
+import {
+	InventoryLiveSelection,
+	isInventoryReload,
+	readLiveInventory,
+} from '#state/inventoryLive'
 import { Rooms, roomState, SetRoomLiveSync } from '#state/Rooms'
 import { SavedPlans, SetLiveInventory } from '#state/SavedPlans'
 import { DateTime, Duration, Effect, Schedule, Schema, Stream } from 'effect'
@@ -433,7 +437,14 @@ const InventoryContent = Html.component({
 					setStatus({ ...$.model.sync, error, paused: true }, blocked)
 				if (!message.snapshot) return pause(message.error)
 				const snapshot = message.snapshot
-				if (!snapshot.live || snapshot.live.session !== live.session)
+				const reloaded =
+					!!snapshot.live &&
+					snapshot.base?.id === live.base?.id &&
+					isInventoryReload(live.session, snapshot.live.session)
+				if (
+					!snapshot.live ||
+					(snapshot.live.session !== live.session && !reloaded)
+				)
 					return pause(
 						'The game session changed. Disconnect and reconnect to review its containers. Last good counts are retained.',
 						true
@@ -443,12 +454,13 @@ const InventoryContent = Html.component({
 						'The inventory base changed. Disconnect and reconnect to review it. Last good counts are retained.',
 						true
 					)
-				if (snapshot.live.sequence < $.model.sequence)
+				if (!reloaded && snapshot.live.sequence < $.model.sequence)
 					return pause(
 						'The live export moved backwards. Disconnect and reconnect to review it. Last good counts are retained.',
 						true
 					)
 				if (
+					!reloaded &&
 					snapshot.live.sequence === $.model.sequence &&
 					!$.model.selectionChanged
 				)
@@ -476,7 +488,7 @@ const InventoryContent = Html.component({
 					paused: false,
 				}
 				return $.evolve({
-					live: { ...live, selected },
+					live: { ...live, selected, session: snapshot.live.session },
 					sequence: snapshot.live.sequence,
 					selectionChanged: false,
 					sync,
