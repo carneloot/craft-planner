@@ -752,32 +752,10 @@ function layoutOf(
 ) {
 	if (!AsyncResult.isSuccess(game) || !AsyncResult.isSuccess(layout))
 		return undefined
-	// Finishing items lays the smaller graph out again; collapsing a branch
-	// hides it without moving the cards the user is looking at.
-	let laid = layoutPlan(
-		graphFor(game.value, saved, showFinished, [], inProgress),
+	return layoutPlan(
+		graphFor(game.value, saved, showFinished, collapsed, inProgress),
 		layout.value
 	)
-	if (collapsed.length > 0) {
-		const visible = new Set(
-			graphFor(
-				game.value,
-				saved,
-				showFinished,
-				collapsed,
-				inProgress
-			).nodes.map((node) => node.item)
-		)
-		const folded = new Set(collapsed)
-		laid = {
-			nodes: laid.nodes.filter(({ node }) => visible.has(node.item)),
-			edges: laid.edges.filter(
-				(edge) =>
-					visible.has(edge.from) && visible.has(edge.to) && !folded.has(edge.to)
-			),
-		}
-	}
-	return laid
 }
 
 /**
@@ -820,8 +798,6 @@ export const PlanGraph = Html.component({
 		selected: Schema.NullOr(Schema.String),
 		/** Presentation only; the crafting plan and its totals stay unchanged. */
 		collapsed: Schema.Array(Schema.String),
-		/** Preserve the camera for this layout's manual collapse, not later plan edits. */
-		collapsedLayout: Schema.NullOr(Schema.String),
 		/** A node to centre once the box is measured. */
 		pending: Schema.NullOr(Schema.String),
 	}),
@@ -836,7 +812,7 @@ export const PlanGraph = Html.component({
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
 		layout: {
 			query: LayoutGraph,
-			args: ({ queries, reads, props }) =>
+			args: ({ queries, reads, props, model }) =>
 				AsyncResult.isSuccess(queries.game)
 					? {
 							graph: layoutInput(
@@ -844,7 +820,7 @@ export const PlanGraph = Html.component({
 									queries.game.value,
 									reads.saved,
 									props.showFinished ?? false,
-									[],
+									model.collapsed,
 									props.inProgress
 								)
 							),
@@ -863,7 +839,6 @@ export const PlanGraph = Html.component({
 		pressedNode: null,
 		hovered: null,
 		collapsed: $.props.initialCollapsed ?? [],
-		collapsedLayout: null,
 		selected: $.props.focus?.item ?? null,
 		pending: $.props.focus?.item ?? null,
 	}),
@@ -874,17 +849,6 @@ export const PlanGraph = Html.component({
 	update: ($, message) => {
 		const { camera, box } = $.model
 		const showFinished = $.props.showFinished ?? false
-		// Leave room for manually hidden branches to expand without moving the
-		// camera. Finished branches are already absent from this layout.
-		const expandedLayout = () =>
-			layoutOf(
-				$.queries.game,
-				$.queries.layout,
-				$.reads.saved,
-				showFinished,
-				[],
-				$.props.inProgress
-			)
 		const layoutKey = () => {
 			return AsyncResult.isSuccess($.queries.game)
 				? JSON.stringify(
@@ -893,7 +857,7 @@ export const PlanGraph = Html.component({
 								$.queries.game.value,
 								$.reads.saved,
 								showFinished,
-								[],
+								$.model.collapsed,
 								$.props.inProgress
 							)
 						)
@@ -903,10 +867,6 @@ export const PlanGraph = Html.component({
 		const layoutReady = () =>
 			AsyncResult.isSuccess($.queries.layout) &&
 			$.queries.layout.value.key === layoutKey()
-		const refit = () =>
-			$.model.fitted &&
-			($.model.collapsedLayout === null ||
-				$.model.collapsedLayout !== layoutKey())
 		const laid = () =>
 			layoutOf(
 				$.queries.game,
@@ -927,7 +887,6 @@ export const PlanGraph = Html.component({
 			)
 			return $.evolve({
 				collapsed,
-				collapsedLayout: layoutKey(),
 				hovered: null,
 				selected:
 					current && $.model.selected && graphItem(current, $.model.selected)
@@ -952,7 +911,7 @@ export const PlanGraph = Html.component({
 			ClickedExpandAll: () => setCollapsed([]),
 			LayoutChanged: () => {
 				const result = $.queries.layout
-				const current = expandedLayout()
+				const current = laid()
 				if (
 					!box ||
 					!current ||
@@ -967,10 +926,9 @@ export const PlanGraph = Html.component({
 					: undefined
 				return centred
 					? $.evolve({ camera: centred, fitted: false, pending: null })
-					: refit()
+					: $.model.fitted
 						? $.evolve({
 								camera: fitCamera(box, current),
-								collapsedLayout: null,
 							})
 						: $.model
 			},
@@ -985,8 +943,8 @@ export const PlanGraph = Html.component({
 					: $.evolve({
 							box,
 							camera: (camera) =>
-								refit() && current && layoutReady()
-									? fitCamera(box, expandedLayout()!)
+								$.model.fitted && current && layoutReady()
+									? fitCamera(box, current)
 									: camera,
 						})
 			},
@@ -1007,7 +965,7 @@ export const PlanGraph = Html.component({
 					? (graphItem(current, requested)?.node.item ?? requested)
 					: requested
 				const centred =
-					box && current && layoutReady()
+					box && current && collapsed === $.model.collapsed && layoutReady()
 						? centreOn(box, current, item, camera)
 						: undefined
 				const next = centred
@@ -1119,7 +1077,6 @@ export const PlanGraph = Html.component({
 					? $.evolve({
 							camera: fitCamera(box, current),
 							fitted: true,
-							collapsedLayout: null,
 						})
 					: $.model
 			},

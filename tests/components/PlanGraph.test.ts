@@ -154,7 +154,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 					HtmlLocator.role('button', { name: 'Collapse ingredients for Bars' })
 				)
 				expect(p.root.get(graph).attrs!['aria-busy']).toBe('false')
-				expect(p.root.get(camera).attrs!.transform).toBe(before)
+				expect(p.root.get(camera).attrs!.transform).not.toBe(before)
 				registry.set(SavedPlans.family(game.id), {
 					...helmetPlan,
 					inventory: { Bars: 8 },
@@ -245,7 +245,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 	)
 
 	it.effect(
-		'preserves zoom and pan when collapsing and expanding ingredients',
+		'relays out collapsed branches and preserves manually adjusted zoom and pan',
 		() =>
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
@@ -291,13 +291,18 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 						'Expand all',
 					]) {
 						yield* p.click(HtmlLocator.role('button', { name }))
-						expect(p.root.get(camera).attrs!.transform).toBe(before)
+						yield* p.expect(graph).toHaveAttribute('aria-busy', 'false')
+						const after = p.root.get(camera).attrs!.transform
+						if (adjusted) expect(after).toBe(before)
 						yield* p.mounted(TrackViewport, viewport)
-						expect(p.root.get(camera).attrs!.transform).toBe(before)
-						for (const node of p.root.all(Locator.attr('role', 'button')))
-							expect(node.attrs?.style).toBe(
-								positions.get(node.attrs?.['aria-label'])
-							)
+						expect(p.root.get(camera).attrs!.transform).toBe(after)
+						const helmet = p.root.get(
+							HtmlLocator.role('button', { name: /^Helmet,/ })
+						)
+						const original = positions.get(helmet.attrs?.['aria-label'])
+						if (name.startsWith('Collapse'))
+							expect(helmet.attrs?.style).not.toBe(original)
+						else expect(helmet.attrs?.style).toBe(original)
 					}
 				}
 			})

@@ -96,7 +96,7 @@ export async function layoutGraph(
 	}
 }
 
-/** Cache by topology and labels, independently of pan, zoom, and collapse state. */
+/** Cache each visible topology and its labels, independently of pan and zoom. */
 export class LayoutGraph extends Query.Service<LayoutGraph>()('graph/Layout', {
 	args: { graph: LayoutInput },
 	success: GraphLayout,
