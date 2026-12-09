@@ -11,7 +11,10 @@ import { Icon } from './fluid/components/icons'
 import { AppRoute } from './routes.ts'
 
 /** Games with an imported recipe file under `public/games/`. */
-export const games = [{ id: 'enshrouded', name: 'Enshrouded' }] as const
+export const games = [
+	{ id: 'enshrouded', name: 'Enshrouded' },
+	{ id: 'dont-starve-together', name: "Don't Starve Together" },
+] as const
 
 const AppMessage = UiSchema.TaggedEnum({
 	ChangedRoute: { route: AppRoute },

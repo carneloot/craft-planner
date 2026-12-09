@@ -2,7 +2,7 @@
 
 Pick what you want to craft and how many. The planner expands every recipe down to base resources, shows the crafting graph, and lists the steps in order. Like the crafting planner in Applied Energistics, it subtracts what you already own and rounds batch sizes once over the total demand.
 
-Enshrouded is the first game. The planner works with any game that has recipe data in the format below.
+Enshrouded and Don't Starve Together are available. The planner works with any game that has recipe data in the format below.
 
 Built with [Effect UI](https://effect.website) (`effect/ui`) and deployed to Cloudflare with [Alchemy](https://alchemy.run).
 
@@ -14,6 +14,7 @@ Built with [Effect UI](https://effect.website) (`effect/ui`) and deployed to Clo
 - `bun run build` type-checks and builds `dist/`.
 - `bun run generate:cn` regenerates class-merging tables before standalone type-checks.
 - `bun run check` runs Oxlint and checks Oxfmt formatting.
+- `bun run import:dst` regenerates Don't Starve Together's crafting catalog from pinned game scripts. This command requires Lua 5.4 (`lua5.4`); running the app does not.
 - `bun run import:enshrouded` downloads the latest recipes and Flame Altar upgrades from the wiki, then resolves item references against the pinned game catalog in `public/games/enshrouded.json`.
 - `bun run import:enshrouded-names` refreshes the item catalog's display names without changing assigned item IDs. The script pins the source build, revision, and checksums.
 - `bun run deploy` deploys the stack in `alchemy.run.ts`. It needs Cloudflare credentials in an Alchemy profile or in `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
@@ -141,6 +142,20 @@ Pushes to `main` deploy through Alchemy in GitHub Actions after lint, tests, and
 The site deploys as the `craft-planner` Worker at [craft.carneloot.com](https://craft.carneloot.com). The Cloudflare token needs Workers Routes and DNS edit access on the `carneloot.com` zone.
 
 ## Data
+
+### Don't Starve Together
+
+The bundled catalog contains 770 crafting recipes and 81 Crock Pot recipes from Klei's game scripts, through the [pinned unofficial script mirror](https://github.com/LetsStarveTogether/dst-scripts/tree/7694d4153717dcda97d4eb8ce59726c1f8fff0a0). Prefab IDs identify items; English game strings supply their names. The importer preserves output quantities and product overrides, and lists technology, character, skill, and reusable-tool requirements beside each recipe. Ordinary recipes precede character-only alternatives. Character and unlock requirements are labels, not enforced availability checks. Use **Gather instead** for items you obtain without crafting, such as Living Logs when you are not playing Wormwood.
+
+Fifteen common Crock Pot dishes use 13 ingredient groups, labeled **ingredient groups** beside the station. These include Meatballs, Pierogi, Meaty Stew, Bacon and Eggs, Fishsticks, Fish Tacos, Dragonpie, Honey Nuggets, Honey Ham, Taffy, Pumpkin Cookies, Trail Mix, Jellybeans, Ice Cream, and Warly's Volt Goat Chaud-Froid. Group members can mix one item per slot, and owned raw, cooked, and dried ingredients count automatically. For example, Meatballs take one Meat or Monster Meat and three Berries or Ice. The meat group excludes Morsels because a Morsel with two Ice can produce Bunny Stew instead. Groups list supported substitutions, not every ingredient accepted by the game.
+
+The importer checks every four-slot combination allowed by each grouped recipe against the game's ingredient tags and recipe priorities. It rejects ties and combinations that produce another dish, including mixes of different members in repeated group slots. The remaining 66 recipes use one concrete **example combination**, from in-game recipe cards where available and curated examples otherwise. The catalog includes all 11 Portable Crock Pot dishes exclusive to Warly, plus Milkmade Hat and Amberosia. Jellybeans retain their three-item yield. The planner does not optimize food costs or simulate arbitrary cooking rules. Regular Crock Pot recipes are checked for that cooker; a Portable Crock Pot can produce a different Warly dish from the same ingredients.
+
+Cooking over fires, spiced food variants, construction stages, sculptures with variable materials, trades, manufactured recipe proxies, and deprecated or deconstruction recipes are excluded. Wilson's transmutations are also excluded so ordinary materials remain gathered resources instead of automatic conversion cycles. Quantities use base recipe yields, without skill bonuses, discounts, or random extra output. Health and Sanity costs appear as separate resources, never as inventory items from the game. No game connection, inventory importer, or live sync is included for DST.
+
+Run `bun run import:dst` to regenerate the catalog. Update `REVISION` in `scripts/import-dont-starve-together.ts` to import another script revision, then review the data changes. The app serves the bundled JSON without contacting the mirror. Don't Starve Together and its game data are © Klei Entertainment. This project is unofficial; the mirror does not grant a separate license to the game data.
+
+### Enshrouded
 
 The Enshrouded recipes come from the [Official Enshrouded Wiki](https://enshrouded.wiki.gg/) `Ingredients` Cargo table, under CC BY-SA 4.0. The optional `ingredientGroups` field maps group requirement IDs to group definitions. The bundled data includes 17 unit groups and four batch groups, using the wiki's [Alternative Crafting Ingredients](https://enshrouded.wiki.gg/wiki/Alternative_Crafting_Ingredients?oldid=61766) page and exact alternative tables. Definitions use curated catalog internal names in `scripts/enshrouded-item-mapping.ts` and regenerate with `bun run import:enshrouded-names`.
 

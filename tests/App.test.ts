@@ -264,6 +264,13 @@ layer(uiLayer(), { buildPerTest: true })('App home', (it) => {
 					.toHaveAttributes({ href: '/enshrouded' })
 				yield* p
 					.expect(
+						HtmlLocator.role('link', {
+							name: "Open Don't Starve Together planner",
+						})
+					)
+					.toHaveAttributes({ href: '/dont-starve-together' })
+				yield* p
+					.expect(
 						HtmlLocator.role('combobox', { name: 'Search an item to craft' })
 					)
 					.toBeAbsent()
