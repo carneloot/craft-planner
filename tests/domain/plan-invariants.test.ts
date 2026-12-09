@@ -26,13 +26,10 @@ function violations(
 	const reserve = (item: string, qty: number) =>
 		reserved.set(item, (reserved.get(item) ?? 0) + qty)
 	for (const node of plan.nodes) {
-		const isGroup = Object.hasOwn(groups, node.item)
-		const supplied =
-			node.fromInventory +
-			(node.fromInProgress ?? 0) +
-			(node.fromCrafting ?? 0) +
-			node.gather
-		if (node.recipe) {
+		if ((node.kind === 'group') !== Object.hasOwn(groups, node.item))
+			found.push(`${node.item}: ${node.kind} node`)
+		const gather = node.kind === 'craft' ? 0 : node.gather
+		if (node.kind === 'craft') {
 			const made = node.crafts * node.recipe.output.qty - node.surplus
 			if (!Number.isInteger(node.crafts) || node.crafts < 0)
 				found.push(`${node.item}: ${node.crafts} crafts`)
@@ -45,12 +42,18 @@ function violations(
 				)
 			)
 				found.push(`${node.item}: crafts and stock miss demand`)
-		} else if (!close(supplied, node.needed))
-			found.push(`${node.item}: supplied ${supplied} of ${node.needed}`)
-		if (node.gather < -1e-9) found.push(`${node.item}: gathers ${node.gather}`)
-		if (isGroup)
-			for (const stock of node.inventoryUsed ?? [])
-				reserve(stock.item, stock.qty)
+		} else {
+			const supplied =
+				node.fromInventory +
+				(node.fromInProgress ?? 0) +
+				(node.kind === 'group' ? node.fromCrafting : 0) +
+				gather
+			if (!close(supplied, node.needed))
+				found.push(`${node.item}: supplied ${supplied} of ${node.needed}`)
+		}
+		if (gather < -1e-9) found.push(`${node.item}: gathers ${gather}`)
+		if (node.kind === 'group')
+			for (const stock of node.inventoryUsed) reserve(stock.item, stock.qty)
 		else reserve(node.item, node.fromInventory)
 		// Demand that reaches an item is either its own need or gathered at a cycle.
 		const demand =
@@ -58,7 +61,7 @@ function violations(
 			plan.edges
 				.filter((edge) => edge.from === node.item)
 				.reduce((total, edge) => total + edge.qty, 0)
-		const cyclic = sum(plan.raw, node.item) - Math.max(0, node.gather)
+		const cyclic = sum(plan.raw, node.item) - Math.max(0, gather)
 		if (cyclic < -1e-9 || !close(demand, node.needed + cyclic))
 			found.push(`${node.item}: demand ${demand}, needed ${node.needed}`)
 	}

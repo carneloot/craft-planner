@@ -1,10 +1,17 @@
 import type { IngredientNeed } from '../ingredients.ts'
-import type { Plan, PlanEdge, PlanNode, PlanOptions } from '../plan.ts'
+import type {
+	GroupNode,
+	Plan,
+	PlanEdge,
+	PlanNode,
+	PlanOptions,
+} from '../plan.ts'
 import type { Stack } from '../Recipe.ts'
 import type { Catalog } from './catalog.ts'
 import {
 	allocateGroups,
 	groupCraftInputs,
+	type GroupStock,
 	resolveGroup,
 	type StockReservations,
 } from './groups.ts'
@@ -56,60 +63,61 @@ export function expandPlan(
 	for (const [item, qty] of reservations?.exact ?? []) stock.hold(item, qty)
 	for (const reserved of reservations?.groups.values() ?? [])
 		stock.remove(reserved.stock)
-	const groupNodes: PlanNode[] = []
+	// Group nodes are finished once their stock is allocated.
+	const groupDrafts = new Map<
+		string,
+		{ index: number; needed: number; reserved?: GroupStock; crafted: number }
+	>()
 	const groupNeeds: IngredientNeed[] = []
 	for (const item of order) {
 		const need = needed.get(item) ?? 0
-		const isGroup = Object.hasOwn(groups, item)
-		const fromInventory = isGroup ? 0 : stock.take(item, need)
+		if (Object.hasOwn(groups, item)) {
+			stock.release(item)
+			groupDrafts.set(item, { index: nodes.length, needed: need, crafted: 0 })
+			nodes.push(undefined!)
+			if (!reservations) continue
+			const resolved = resolveGroup(
+				item,
+				[
+					...groupNeeds.filter((input) => input.item === item),
+					...groupTargets(item),
+				].filter((input) => input.qty > 0),
+				reservations.groups.get(item),
+				stock.free(),
+				groups,
+				policy
+			)
+			stock.remove(resolved.added)
+			const draft = groupDrafts.get(item)!
+			draft.reserved = resolved.reserved
+			for (const craft of resolved.crafts) {
+				edges.push({
+					from: craft.item,
+					to: item,
+					qty: craft.qty,
+					...(craft.consumer ? { consumer: craft.consumer } : {}),
+				})
+				demand(item, craft.item, craft.qty)
+				draft.crafted += craft.units
+			}
+			continue
+		}
+		const fromInventory = stock.take(item, need)
 		stock.release(item)
-		const fromInProgress = isGroup
-			? 0
-			: Math.min(options.inProgress?.[item] ?? 0, need - fromInventory)
+		const fromInProgress = Math.min(
+			options.inProgress?.[item] ?? 0,
+			need - fromInventory
+		)
+		const supply = {
+			item,
+			needed: need,
+			fromInventory,
+			...(fromInProgress > 0 ? { fromInProgress } : {}),
+		}
 		const missing = need - fromInventory - fromInProgress
 		const recipe = policy.recipeFor(item)
 		if (!recipe) {
-			const node: PlanNode = {
-				item,
-				needed: need,
-				fromInventory,
-				...(fromInProgress > 0 ? { fromInProgress } : {}),
-				crafts: 0,
-				surplus: 0,
-				gather: missing,
-			}
-			nodes.push(node)
-			if (isGroup) groupNodes.push(node)
-			if (isGroup && reservations) {
-				const resolved = resolveGroup(
-					item,
-					[
-						...groupNeeds.filter((input) => input.item === item),
-						...groupTargets(item),
-					].filter((input) => input.qty > 0),
-					reservations.groups.get(item),
-					stock.free(),
-					groups,
-					policy
-				)
-				stock.remove(resolved.added)
-				node.inventoryUsed = resolved.reserved.stock
-				node.inventoryByConsumer = resolved.reserved.byConsumer
-				node.fromInventory = resolved.reserved.fromInventory
-				node.gather = need - node.fromInventory
-				node.fromCrafting = 0
-				for (const craft of resolved.crafts) {
-					edges.push({
-						from: craft.item,
-						to: item,
-						qty: craft.qty,
-						...(craft.consumer ? { consumer: craft.consumer } : {}),
-					})
-					demand(item, craft.item, craft.qty)
-					node.fromCrafting += craft.units
-					node.gather -= craft.units
-				}
-			}
+			nodes.push({ kind: 'gather', ...supply, gather: missing })
 			continue
 		}
 		const crafts = Math.ceil(missing / recipe.output.qty)
@@ -121,40 +129,47 @@ export function expandPlan(
 			demand(item, input.item, qty)
 		}
 		nodes.push({
-			item,
-			needed: need,
-			fromInventory,
-			...(fromInProgress > 0 ? { fromInProgress } : {}),
+			kind: 'craft',
+			...supply,
 			recipe,
 			crafts,
 			surplus: crafts * recipe.output.qty - missing,
-			gather: 0,
+			groupInventory: [],
 		})
 	}
 
-	if (!reservations) {
-		const reservedFor = allocateGroups(
-			[...groupNeeds, ...groupTargets()],
-			stock.free(),
-			groups
-		)
-		for (const node of groupNodes) {
-			const reserved = reservedFor(node.item)
-			node.inventoryUsed = reserved.stock
-			node.inventoryByConsumer = reserved.byConsumer
-			node.fromInventory = reserved.fromInventory
-			node.gather = node.needed - node.fromInventory
+	const stockRound = reservations
+		? undefined
+		: allocateGroups([...groupNeeds, ...groupTargets()], stock.free(), groups)
+	const groupNodes: GroupNode[] = []
+	for (const [item, draft] of groupDrafts) {
+		const reserved = draft.reserved ?? stockRound!(item)
+		const node: GroupNode = {
+			kind: 'group',
+			item,
+			needed: draft.needed,
+			fromInventory: reserved.fromInventory,
+			gather: draft.needed - reserved.fromInventory - draft.crafted,
+			fromCrafting: draft.crafted,
+			inventoryUsed: reserved.stock,
+			inventoryByConsumer: reserved.byConsumer,
 		}
+		nodes[draft.index] = node
+		groupNodes.push(node)
 	}
-	for (const node of nodes)
-		if (node.recipe)
-			node.groupInventory = groupNodes.flatMap(
-				(group) => group.inventoryByConsumer?.[node.item] ?? []
-			)
+	for (const [index, node] of nodes.entries())
+		if (node.kind === 'craft')
+			nodes[index] = {
+				...node,
+				groupInventory: groupNodes.flatMap(
+					(group) => group.inventoryByConsumer[node.item] ?? []
+				),
+			}
 
 	const raw = new Map<string, number>()
 	for (const node of nodes)
-		if (node.gather > 0) add(raw, node.item, node.gather)
+		if (node.kind !== 'craft' && node.gather > 0)
+			add(raw, node.item, node.gather)
 	for (const [item, qty] of extraGather) add(raw, item, qty)
 
 	return {

@@ -287,9 +287,10 @@ describe("bundled Don't Starve Together recipes", () => {
 			recipeChoice: { goldnugget: recipe.id },
 		})
 		expect(plan.raw).toEqual([{ item: group, qty: 2 }])
-		expect(
-			plan.nodes.find(({ item }) => item === group)?.inventoryUsed
-		).toEqual([{ item: 'trinket_2', qty: 1 }])
+		expect(plan.nodes.find(({ item }) => item === group)).toMatchObject({
+			kind: 'group',
+			inventoryUsed: [{ item: 'trinket_2', qty: 1 }],
+		})
 		expect(plan.nodes.find(({ item }) => item === 'goldnugget')).toMatchObject({
 			crafts: 3,
 			surplus: 5,
@@ -376,8 +377,8 @@ describe("bundled Don't Starve Together recipes", () => {
 		)
 		expect(plan.raw).toEqual([])
 		expect(
-			plan.nodes.find(({ item }) => item === 'townportaltalisman')?.crafts
-		).toBe(2)
+			plan.nodes.find(({ item }) => item === 'townportaltalisman')
+		).toMatchObject({ kind: 'craft', crafts: 2 })
 	})
 
 	it('rounds cooking yields after stock and expands crafted cooking ingredients', () => {
@@ -552,9 +553,10 @@ describe("bundled Don't Starve Together recipes", () => {
 			ingredientChoice: { 'group:dst-hearty-meat': 'meat_dried' },
 		})
 		expect(meal.raw).toEqual([{ item: 'meat', qty: 1 }])
-		expect(
-			meal.nodes.find(({ item }) => item === 'meat_dried')?.recipe?.id
-		).toBe('dry:meat')
+		expect(meal.nodes.find(({ item }) => item === 'meat_dried')).toMatchObject({
+			kind: 'craft',
+			recipe: { id: 'dry:meat' },
+		})
 	})
 
 	it('records the actual raw, cooked and dried ingredients used for grouped dishes', () => {

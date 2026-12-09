@@ -11,29 +11,50 @@ export interface PlanOptions extends PlanChoices {
 	readonly inProgress?: Readonly<Record<string, number>>
 }
 
-export interface PlanNode {
-	item: string
+interface Supply {
+	readonly item: string
 	/** Total amount every consumer and target asks for. */
-	needed: number
-	fromInventory: number
+	readonly needed: number
+	/** Owned stock used; for a group, requirement units its reserved stock covers. */
+	readonly fromInventory: number
 	/** Demand covered by active batches, kept separate from owned stock. */
-	fromInProgress?: number
-	/** Group requirement units supplied by planned native-item crafts. */
-	fromCrafting?: number
-	/** Actual stock reserved for a group, rather than a duplicate group total. */
-	inventoryUsed?: ReadonlyArray<Stack>
-	/** Native group members reserved for this recipe's batches. */
-	groupInventory?: ReadonlyArray<Stack>
-	/** A group's reserved native stock, split by the recipe it was reserved for. */
-	inventoryByConsumer?: { readonly [consumer: string]: ReadonlyArray<Stack> }
-	/** Set when the plan crafts this item; absent for gathered items. */
-	recipe?: Recipe
-	crafts: number
-	/** Crafted beyond what is needed, because recipes make fixed batches. */
-	surplus: number
-	/** Amount to go and gather; 0 for crafted items. */
-	gather: number
+	readonly fromInProgress?: number
 }
+
+/** An item the plan crafts with a recipe. Its crafts may be 0 when stock covers it. */
+export interface CraftNode extends Supply {
+	readonly kind: 'craft'
+	readonly recipe: Recipe
+	readonly crafts: number
+	/** Crafted beyond what is needed, because recipes make fixed batches. */
+	readonly surplus: number
+	/** Native group members reserved for this recipe's batches. */
+	readonly groupInventory: ReadonlyArray<Stack>
+}
+
+/** An item the plan gathers: a base resource, an override, or a cycle. */
+export interface GatherNode extends Supply {
+	readonly kind: 'gather'
+	/** Amount still to go and gather. */
+	readonly gather: number
+}
+
+/** An ingredient group, paid with native member stock or planned crafts. */
+export interface GroupNode extends Supply {
+	readonly kind: 'group'
+	/** Requirement units still to gather in any member. */
+	readonly gather: number
+	/** Requirement units supplied by planned native-item crafts. */
+	readonly fromCrafting: number
+	/** Actual stock reserved for the group, rather than a duplicate group total. */
+	readonly inventoryUsed: ReadonlyArray<Stack>
+	/** The reserved stock split by the recipe it pays for; '' is a group target. */
+	readonly inventoryByConsumer: {
+		readonly [consumer: string]: ReadonlyArray<Stack>
+	}
+}
+
+export type PlanNode = CraftNode | GatherNode | GroupNode
 
 export interface PlanEdge {
 	/** The ingredient. */
@@ -47,10 +68,10 @@ export interface PlanEdge {
 
 export interface Plan {
 	/** Consumers before their ingredients: targets first, raw items last. */
-	nodes: PlanNode[]
-	edges: PlanEdge[]
+	readonly nodes: ReadonlyArray<PlanNode>
+	readonly edges: ReadonlyArray<PlanEdge>
 	/** Gathered items with the amount still to collect, largest first. */
-	raw: Stack[]
+	readonly raw: ReadonlyArray<Stack>
 }
 
 /**
@@ -65,11 +86,6 @@ export function planCrafting(
 ): Plan {
 	const stockRound = expandPlan(catalog, targets, options)
 	return hasCraftableShortfall(stockRound, catalog, options)
-		? expandPlan(
-				catalog,
-				targets,
-				options,
-				reservationsOf(stockRound, catalog.groups)
-			)
+		? expandPlan(catalog, targets, options, reservationsOf(stockRound))
 		: stockRound
 }

@@ -58,6 +58,14 @@ const plan = (
 	)
 const node = (result: ReturnType<typeof plan>, item: string) =>
 	result.nodes.find((entry) => entry.item === item)
+const craft = (result: ReturnType<typeof plan>, item: string) => {
+	const found = node(result, item)
+	return found?.kind === 'craft' ? found : undefined
+}
+const group = (result: ReturnType<typeof plan>, item: string) => {
+	const found = node(result, item)
+	return found?.kind === 'group' ? found : undefined
+}
 const raw = (result: ReturnType<typeof plan>) =>
 	Object.fromEntries(result.raw.map((stack) => [stack.item, stack.qty]))
 
@@ -211,7 +219,10 @@ describe('planCrafting', () => {
 		expect(raw(furnace)).toEqual({ Ore: 20, Coal: 10 })
 
 		const gathered = plan([['Helmet', 2]], { gather: ['Charcoal'] })
-		expect(node(gathered, 'Charcoal')).toMatchObject({ crafts: 0, gather: 12 })
+		expect(node(gathered, 'Charcoal')).toMatchObject({
+			kind: 'gather',
+			gather: 12,
+		})
 		expect(raw(gathered)).toEqual({ Ore: 10, Charcoal: 12 })
 	})
 
@@ -493,7 +504,7 @@ describe('planCrafting', () => {
 				]
 			)
 			expect(raw(result)).toEqual({})
-			expect(node(result, 'Dust')?.groupInventory).toEqual([
+			expect(craft(result, 'Dust')?.groupInventory).toEqual([
 				{ item: 'Scales', qty: 3 },
 			])
 			expect(node(result, 'Bones')?.fromInventory).toBe(8)
@@ -514,7 +525,7 @@ describe('planCrafting', () => {
 		)
 		// Mixing would cover 75; one kind covers one craft from Fine Sand.
 		expect(node(result, 'Sand')?.fromInventory).toBe(40)
-		expect(node(result, 'Sand')?.gather).toBe(80)
+		expect(group(result, 'Sand')?.gather).toBe(80)
 	})
 
 	it('mixes partial stacks only when the group data allows it', () => {
@@ -560,7 +571,7 @@ describe('planCrafting', () => {
 			[recipe('dust', ['Dust', 1], [['Parts', 1]])]
 		)
 		expect(raw(result)).toEqual({})
-		expect(node(result, 'Dust')?.groupInventory).toEqual([
+		expect(craft(result, 'Dust')?.groupInventory).toEqual([
 			{ item: 'Bones', qty: 15 },
 		])
 	})
@@ -597,7 +608,7 @@ describe('planCrafting', () => {
 		// Either allocation covers three units. Prefer three A in Second over
 		// three A in First plus one A and one C in Second.
 		expect(raw(result)).toEqual({ First: 1 })
-		expect(node(result, 'Second')?.inventoryUsed).toEqual([
+		expect(group(result, 'Second')?.inventoryUsed).toEqual([
 			{ item: 'A', qty: 3 },
 		])
 	})
@@ -681,10 +692,10 @@ describe('planCrafting', () => {
 				needed: 3,
 				fromInventory: 3,
 			})
-			expect(node(result, 'Goal')?.groupInventory).toEqual([
+			expect(craft(result, 'Goal')?.groupInventory).toEqual([
 				{ item: 'VII', qty: 1 },
 			])
-			expect(node(result, 'Bench')?.groupInventory).toEqual([
+			expect(craft(result, 'Bench')?.groupInventory).toEqual([
 				{ item: 'I', qty: 9 },
 			])
 		}

@@ -173,24 +173,21 @@ it('gathers completed flame intermediates without expanding their recipes', () =
 	])
 	expect(
 		completed.nodes.find((node) => node.item === 'progress:flame:2')
-	).toMatchObject({ fromInventory: 1, crafts: 0, gather: 0 })
-	expect(
-		completed.nodes.find((node) => node.item === 'progress:flame:2')?.recipe
-	).toBeUndefined()
+	).toMatchObject({ kind: 'gather', fromInventory: 1, gather: 0 })
 	expect(completed.raw).toEqual([{ item: 'Wood', qty: 3 }])
 	expect(saved.gather).toEqual([])
 	const unfinished = planFor(index, { ...saved, inventory: {} })
 	expect(
-		unfinished.nodes.find((node) => node.item === 'progress:flame:2')?.recipe
-	).toBeDefined()
+		unfinished.nodes.find((node) => node.item === 'progress:flame:2')?.kind
+	).toBe('craft')
 	expect(unfinished.raw).toContainEqual({ item: 'Coal', qty: 5 })
 	const target = planFor(index, {
 		...saved,
 		targets: [{ item: 'progress:flame:2', qty: 1 }],
 	})
 	expect(
-		target.nodes.find((node) => node.item === 'progress:flame:2')?.recipe
-	).toBeDefined()
+		target.nodes.find((node) => node.item === 'progress:flame:2')?.kind
+	).toBe('craft')
 })
 
 const groupedGame = {

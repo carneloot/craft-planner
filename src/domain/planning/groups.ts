@@ -48,6 +48,7 @@ export function hasCraftableShortfall(
 ): boolean {
 	return plan.nodes.some(
 		(node) =>
+			node.kind === 'group' &&
 			node.gather > 0 &&
 			!options.gather.includes(node.item) &&
 			groupMembers(catalog.groups[node.item]).some((item) =>
@@ -56,19 +57,16 @@ export function hasCraftableShortfall(
 	)
 }
 
-export function reservationsOf(
-	plan: Plan,
-	groups: IngredientGroups
-): StockReservations {
+export function reservationsOf(plan: Plan): StockReservations {
 	const exact = new Map<string, number>()
 	const reserved = new Map<string, GroupStock>()
 	for (const node of plan.nodes) {
-		if (!groups[node.item]) exact.set(node.item, node.fromInventory)
+		if (node.kind !== 'group') exact.set(node.item, node.fromInventory)
 		else
 			reserved.set(node.item, {
 				fromInventory: node.fromInventory,
-				stock: node.inventoryUsed ?? [],
-				byConsumer: node.inventoryByConsumer ?? {},
+				stock: node.inventoryUsed,
+				byConsumer: node.inventoryByConsumer,
 			})
 	}
 	return { exact, groups: reserved }

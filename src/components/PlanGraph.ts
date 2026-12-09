@@ -77,7 +77,24 @@ interface Choice {
 	readonly coveredBatches: number
 }
 
-interface GraphNode extends PlanNode {
+/**
+ * A box in the graph: a plan node, a group's per-recipe junction, or an
+ * option the plan does not use. Every box has every count; kinds without one
+ * read 0.
+ */
+interface GraphNode {
+	item: string
+	needed: number
+	fromInventory: number
+	fromInProgress?: number
+	fromCrafting?: number
+	/** Set only for groups and junctions: the native stock reserved. */
+	inventoryUsed?: ReadonlyArray<Stack>
+	inventoryByConsumer?: { readonly [consumer: string]: ReadonlyArray<Stack> }
+	recipe?: Recipe
+	crafts: number
+	surplus: number
+	gather: number
 	readonly choice?: Choice
 	/** A separate recipe preview, excluded from the selected plan's totals. */
 	readonly alternative?: {
@@ -119,6 +136,20 @@ const choiceId = (group: string, consumer: string) =>
 
 const graphs = new WeakMap<Plan, GraphPlan>()
 
+function graphNode(node: PlanNode): GraphNode {
+	switch (node.kind) {
+		case 'craft': {
+			const { kind: _, groupInventory: __, ...craft } = node
+			return { ...craft, gather: 0 }
+		}
+		case 'gather':
+		case 'group': {
+			const { kind: _, ...rest } = node
+			return { ...rest, crafts: 0, surplus: 0 }
+		}
+	}
+}
+
 /**
  * Shows each recipe's group requirement as its own junction, fed by allocated
  * native stock, so per-craft costs and mixing rules stay visible.
@@ -133,8 +164,9 @@ function choiceGraph(
 ): GraphPlan {
 	const cached = graphs.get(plan)
 	if (cached) return cached
+	const planNodes = plan.nodes.map(graphNode)
 	const byItem = new Map<string, GraphNode>(
-		plan.nodes.map((node) => [node.item, node])
+		planNodes.map((node) => [node.item, node])
 	)
 	const extra = new Map<string, GraphNode>()
 	const edges: GraphEdge[] = []
@@ -245,7 +277,7 @@ function choiceGraph(
 		edges.push({ from: id, to: edge.to, qty: edge.qty })
 	}
 	const nodes = [
-		...plan.nodes
+		...planNodes
 			.filter((node) => !replaced.has(node.item))
 			.map((node) => extra.get(node.item) ?? node),
 		...[...extra.values()].filter(

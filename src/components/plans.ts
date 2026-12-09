@@ -58,7 +58,7 @@ export function kindsFor(
 ): (item: string) => ItemKind {
 	const targetItems = new Set(targets.map((target) => target.item))
 	const crafted = new Map(
-		plan?.nodes.map((node) => [node.item, node.recipe !== undefined])
+		plan?.nodes.map((node) => [node.item, node.kind === 'craft'])
 	)
 	return (item) =>
 		targetItems.has(item)

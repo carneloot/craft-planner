@@ -4,6 +4,7 @@ import {
 	ingredientOptions,
 	recipeIngredients,
 } from '#domain/ingredients'
+import { stockForCraft } from '#domain/planning/views'
 import { type GameData, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { Rooms } from '#state/Rooms'
@@ -218,8 +219,8 @@ function formFor(
 	if (!AsyncResult.isSuccess(game)) return undefined
 	const plan = planFor(catalogFor(game.value), saved)
 	const node = plan.nodes.find((node) => node.item === item)
-	const recipe = node?.recipe
-	if (!node || !recipe) return undefined
+	if (node?.kind !== 'craft') return undefined
+	const recipe = node.recipe
 	const perCraft = recipe.output.qty
 	const inCrafts = model.unit === 'crafts' || perCraft === 1
 	const crafts = Math.max(1, node.crafts)
@@ -228,27 +229,7 @@ function formFor(
 		model.amount === null ? amount : Math.floor(Number(model.amount) || 0)
 	const qty = Math.max(0, inCrafts ? typed * perCraft : typed)
 	const inputs = recipeIngredients(recipe, Math.ceil(qty / perCraft))
-	const available = { ...saved.inventory }
-	// Reserve the plan's exact demand first, then other recipes' group needs.
-	// A shared group can have different costs in each consuming recipe.
-	for (const other of plan.nodes) {
-		if (!other.inventoryUsed) {
-			const ownDemand = inputs
-				.filter((input) => input.item === other.item)
-				.reduce((sum, input) => sum + input.qty, 0)
-			available[other.item] = Math.max(
-				0,
-				(available[other.item] ?? 0) -
-					Math.max(0, other.fromInventory - ownDemand)
-			)
-		}
-		if (other.item !== node.item)
-			for (const stock of other.groupInventory ?? [])
-				available[stock.item] = Math.max(
-					0,
-					(available[stock.item] ?? 0) - stock.qty
-				)
-	}
+	const available = stockForCraft(plan, node, inputs, saved.inventory)
 	return {
 		recipe,
 		amount,

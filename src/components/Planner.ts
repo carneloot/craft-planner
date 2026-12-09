@@ -4,8 +4,9 @@ import {
 	type InventorySync,
 	workstationInProgress,
 } from '#domain/inventory'
-import type { PlanNode } from '#domain/plan'
+import type { CraftNode } from '#domain/plan'
 import type { Catalog } from '#domain/planning/catalog'
+import { craftSteps, materials as planMaterials } from '#domain/planning/views'
 import { type GameData, type Recipe, itemName } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
@@ -665,21 +666,11 @@ export const Planner = Html.component({
 						.children(Icon(Check, { className: 'size-4 stroke-2' }))
 				// Keep all plan materials, even when owned crafts remove their
 				// demand. Unrelated stock belongs in the inventory modal only.
-				const materials = [
-					...plan.raw,
-					...plan.nodes
-						.filter(
-							(node) =>
-								!node.recipe &&
-								!node.fromCrafting &&
-								!plan.raw.some((stack) => stack.item === node.item)
-						)
-						.map((node) => ({ item: node.item, qty: 0 })),
-				]
-				const steps = plan.nodes.filter((node) => node.recipe)
+				const materials = planMaterials(plan)
+				const steps = craftSteps(plan)
 				// An ingredient its consumers no longer need is finished too.
 				// Stock still to collect from storage keeps its step open.
-				const stepDone = (step: PlanNode) =>
+				const stepDone = (step: CraftNode) =>
 					!collections[step.item] &&
 					(isDone(saved.inventory[step.item] ?? 0, step.needed) ||
 						step.needed === 0)
@@ -1111,8 +1102,8 @@ export const Planner = Html.component({
 function StepItems<M extends PlannerMessage>(
 	h: Html.H<M>,
 	game: GameData,
-	steps: ReadonlyArray<PlanNode>,
-	stepDone: (step: PlanNode) => boolean,
+	steps: ReadonlyArray<CraftNode>,
+	stepDone: (step: CraftNode) => boolean,
 	showFinished: boolean,
 	kindOf: (item: string) => ItemKind,
 	focus: string | null,
@@ -1168,9 +1159,8 @@ function StepItems<M extends PlannerMessage>(
 				)
 		)
 
-	function Step(step: PlanNode, position: number | null) {
+	function Step(step: CraftNode, position: number | null) {
 		const recipe = step.recipe
-		if (!recipe) return null
 		const options = catalog.recipes.get(step.item) ?? []
 		const duration = stepDuration(step, speed)
 		const owned = saved.inventory[step.item] ?? 0
