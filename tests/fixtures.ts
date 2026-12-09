@@ -1,5 +1,6 @@
 import type { GameData } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
 import { localPlans, type SavedPlan } from '#state/SavedPlans'
 import { Settings, Theme } from '#state/Settings'
 import { Duration, Effect, Layer } from 'effect'
@@ -82,7 +83,9 @@ export const helmetPlan: SavedPlan = {
 
 export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/', data = game) =>
 	Layer.mergeAll(
-		GetGame.toLayer(() => Effect.succeed(data)),
+		GetPlan.layer.pipe(
+			Layer.provideMerge(GetGame.toLayer(() => Effect.succeed(data)))
+		),
 		LayoutGraph.toLayer(({ graph }) =>
 			Effect.promise(() => layoutGraph(new ELK(), graph))
 		),

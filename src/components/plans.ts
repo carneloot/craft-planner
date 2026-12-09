@@ -1,24 +1,15 @@
 import { planCrafting, type Plan } from '#domain/plan'
-import { type Catalog, catalogOf } from '#domain/planning/catalog'
+import { type Catalog, gameCatalog } from '#domain/planning/catalog'
 import { planOptions } from '#domain/planning/request'
-import type { GameData, ItemId } from '#domain/Recipe'
+import type { GameData, GameId, ItemId } from '#domain/Recipe'
 import { indexUses, type UsesIndex } from '#domain/uses'
 import type { SavedPlan } from '#state/SavedPlans'
 import { Result } from 'effect'
 
 import type { ItemKind } from './ui.ts'
 
-const catalogs = new WeakMap<GameData, Catalog>()
-
 /** The game's recipes and groups for the planner, built once per game. */
-export function catalogFor(game: GameData) {
-	let catalog = catalogs.get(game)
-	if (!catalog) {
-		catalog = catalogOf(game.recipes, game.ingredientGroups)
-		catalogs.set(game, catalog)
-	}
-	return catalog
-}
+export const catalogFor = gameCatalog
 
 const plans = new WeakMap<Catalog, WeakMap<SavedPlan, Map<string, Plan>>>()
 
@@ -81,4 +72,25 @@ export function usesIndexFor(game: GameData) {
 		usesIndexes.set(game, index)
 	}
 	return index
+}
+
+/** GetPlan arguments for a saved plan: only what the planner reads, so moving graph nodes never re-plans. */
+export function planArgs(
+	gameId: GameId,
+	saved: SavedPlan,
+	inProgress?: Readonly<Record<ItemId, number>>
+) {
+	return {
+		gameId,
+		request: {
+			targets: saved.targets,
+			recipeChoice: saved.recipeChoice,
+			...(saved.ingredientChoice
+				? { ingredientChoice: saved.ingredientChoice }
+				: {}),
+			gather: saved.gather,
+			inventory: saved.inventory,
+		},
+		...(inProgress ? { inProgress } : {}),
+	}
 }

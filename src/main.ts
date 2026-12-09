@@ -1,5 +1,6 @@
 import './index.css'
 import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
 import { Effect, Layer } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 import { AtomRegistry } from 'effect/reactivity'
@@ -16,7 +17,11 @@ if (!root) throw new Error('Missing root element')
 
 const fiber = BrowserHost.mount(
 	App.pipe(
-		Component.provide([GetGame.layer, ReadInventory.layer, LayoutGraph.layer])
+		Component.provide([
+			GetPlan.layer.pipe(Layer.provideMerge(GetGame.layer)),
+			ReadInventory.layer,
+			LayoutGraph.layer,
+		])
 	),
 	Router.props(AppRoute),
 	root

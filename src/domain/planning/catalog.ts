@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-import { IngredientGroups, ItemId, Recipe } from '../Recipe.ts'
+import { type GameData, IngredientGroups, ItemId, Recipe } from '../Recipe.ts'
 
 /** A game's recipes and ingredient groups, as the planner reads them. */
 export const Catalog = Schema.Struct({
@@ -21,4 +21,16 @@ export function catalogOf(
 		else byOutput.set(recipe.output.item, [recipe])
 	}
 	return { recipes: byOutput, groups }
+}
+
+const catalogs = new WeakMap<GameData, Catalog>()
+
+/** The game's recipes and groups for the planner, built once per game. */
+export function gameCatalog(game: GameData): Catalog {
+	let catalog = catalogs.get(game)
+	if (!catalog) {
+		catalog = catalogOf(game.recipes, game.ingredientGroups)
+		catalogs.set(game, catalog)
+	}
+	return catalog
 }

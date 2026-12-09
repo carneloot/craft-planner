@@ -19,11 +19,12 @@ import {
 import { RoomId } from '#domain/room'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
 import { isEmptyPlan } from '#state/planLink'
-import { Rooms } from '#state/Rooms'
+import { Rooms, type RoomState } from '#state/Rooms'
 import { PlanTabId, type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
-import { Duration, Effect, Record as Rec, Schema } from 'effect'
+import { Duration, Effect, Option, Record as Rec, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -58,7 +59,7 @@ import {
 import { LiveStock, pauseReasonFor } from './Inventory.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { Focus, PlanGraph } from './PlanGraph.ts'
-import { catalogFor, kindsFor, planFor } from './plans.ts'
+import { catalogFor, kindsFor, planArgs, planFor } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
 import {
 	Button,
@@ -366,6 +367,26 @@ const recipeLabel = (recipe: Recipe) =>
 	`${recipe.stations.join(' + ') || 'By hand'} (makes ${formatQty(recipe.output.qty)})`
 
 /** Targets, the gather list and the plan, for one game. */
+/**
+ * Batches running in workstations, from this browser's live sync or the
+ * room host's. Paused or disconnected sync counts nothing as in progress.
+ */
+function activeBatches(
+	live: typeof LiveStock.Type | undefined,
+	room: RoomState,
+	game: GameData
+) {
+	const shared = room.id !== null && !room.hosting
+	const sync = shared ? room.inventorySync : (live?.sync ?? null)
+	const paused =
+		sync?.paused === true || (shared && room.status !== 'connected')
+	return {
+		sync,
+		paused,
+		inProgress: paused ? {} : workstationInProgress(sync?.stations ?? [], game),
+	}
+}
+
 export const Planner = Html.component({
 	name: 'Planner',
 	props: Schema.Struct({
@@ -405,6 +426,19 @@ export const Planner = Html.component({
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
+		plan: {
+			query: GetPlan,
+			// Waits for the game, since active batches need its recipe outputs.
+			args: ({ props, reads, queries }) =>
+				AsyncResult.isSuccess(queries.game)
+					? planArgs(
+							props.gameId,
+							reads.saved,
+							activeBatches(props.live, reads.room, queries.game.value)
+								.inProgress
+						)
+					: undefined,
+		},
 	},
 }).make({
 	init: () => ({
@@ -581,14 +615,28 @@ export const Planner = Html.component({
 				const nameOf = (item: ItemId) => itemName(game, item)
 				const catalog = catalogFor(game)
 				const room = h.reads.room
-				const shared = room.id !== null && !room.hosting
-				const sync = shared ? room.inventorySync : (live?.sync ?? null)
-				const paused =
-					sync?.paused === true || (shared && room.status !== 'connected')
-				const inProgress = paused
-					? {}
-					: workstationInProgress(sync?.stations ?? [], game)
-				const plan = planFor(catalog, saved, inProgress)
+				const { sync, paused, inProgress } = activeBatches(
+					h.props.live,
+					h.reads.room,
+					game
+				)
+				const planned = h.queries.plan
+				if (!AsyncResult.isSuccess(planned))
+					return AsyncResult.isFailure(planned)
+						? h.p
+								.attr('role', 'alert')
+								.class('p-6 text-sm text-red-300')
+								.children(
+									Option.match(AsyncResult.error(planned), {
+										onNone: () => 'Could not plan these targets.',
+										onSome: (error) =>
+											`Could not plan these targets: ${error.message}`,
+									})
+								)
+						: h.p
+								.class('p-6 text-sm text-muted-foreground')
+								.children('Planning…')
+				const plan = planned.value
 				const collections = collectionNotices(
 					plan,
 					saved.inventory,
