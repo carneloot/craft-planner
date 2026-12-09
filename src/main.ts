@@ -8,7 +8,7 @@ import { Component, Router } from 'effect/ui'
 import { BrowserHost, BrowserRouter } from 'effect/ui/html'
 
 import { App } from './App.ts'
-import { GetPlanGraph } from './components/graphPlan.ts'
+import { GetPlanGraph, GetVisibleGraph } from './components/graphPlan.ts'
 import { ReadInventory } from './components/InventoryImport.ts'
 import { LayoutGraph } from './components/LayoutGraph.ts'
 import { ComparePlans } from './components/PlanWorkspace.ts'
@@ -20,7 +20,10 @@ if (!root) throw new Error('Missing root element')
 const fiber = BrowserHost.mount(
 	App.pipe(
 		Component.provide([
-			Layer.mergeAll(ComparePlans.layer, GetPlanGraph.layer).pipe(
+			Layer.mergeAll(
+				ComparePlans.layer,
+				GetVisibleGraph.layer.pipe(Layer.provideMerge(GetPlanGraph.layer))
+			).pipe(
 				Layer.provideMerge(GetPlan.layer),
 				Layer.provideMerge(GetGame.layer)
 			),

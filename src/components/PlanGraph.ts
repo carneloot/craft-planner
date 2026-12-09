@@ -37,17 +37,15 @@ import { ActivityBar, CraftingActivity } from './CraftingActivity.ts'
 import { NODE_HEIGHT, NODE_WIDTH, Point, roundedPath } from './graphGeometry.ts'
 import {
 	type Choice,
-	GetPlanGraph,
+	GetVisibleGraph,
 	GraphEdge,
 	GraphNode,
-	GraphPlan,
+	type GraphPlan,
 	ingredientNodes,
+	type VisibleGraph,
+	visibleItems,
 } from './graphPlan.ts'
-import {
-	type GraphLayout,
-	type LayoutInput,
-	LayoutGraph,
-} from './LayoutGraph.ts'
+import { type GraphLayout, LayoutGraph } from './LayoutGraph.ts'
 import { catalogFor, kindsFor, planArgs } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
 import { TrackViewport } from './TrackViewport.ts'
@@ -93,87 +91,27 @@ const keyItem = (key: string) => ItemId.make(key)
 /** The item a graph key starts with: the box's own item, or a junction's group. */
 const rootItem = (key: string) => ItemId.make(key.split('\u0000')[0]!)
 
-const Finished = Schema.Struct({
-	/** Items with nothing more needed that are not targets. */
-	items: Schema.ReadonlySet(Schema.String),
-	/** The graph without finished items. */
-	open: GraphPlan,
-})
-type Finished = typeof Finished.Type
-
-const finishedGraphs = new WeakMap<GraphPlan, Finished>()
-
-/**
- * The finished part of a plan. An unused group option is finished with the
- * junctions it feeds, so it folds away with them.
- */
-function finishedOf(plan: GraphPlan, targets: ReadonlySet<string>): Finished {
-	const cached = finishedGraphs.get(plan)
-	if (cached) return cached
-	const items = new Set<string>()
-	for (const node of plan.nodes)
-		if (!targets.has(node.item) && !node.spare && node.needed === 0)
-			items.add(node.item)
-	for (const node of plan.nodes)
-		if (
-			node.spare &&
-			plan.edges.every((edge) => edge.from !== node.item || items.has(edge.to))
-		)
-			items.add(node.item)
-	const finished: Finished = {
-		items,
-		open: {
-			nodes: plan.nodes.filter((node) => !items.has(node.item)),
-			edges: plan.edges.filter(
-				(edge) => !items.has(edge.from) && !items.has(edge.to)
-			),
-		},
-	}
-	finishedGraphs.set(plan, finished)
-	return finished
-}
-
-const layoutInputs = new WeakMap<GraphPlan, LayoutInput>()
-
-function layoutInput(plan: GraphPlan): LayoutInput {
-	const cached = layoutInputs.get(plan)
-	if (cached) return cached
-	const input = {
-		nodes: plan.nodes
-			.map((node) => node.item)
-			.sort((a, b) => a.localeCompare(b)),
-		edges: [...plan.edges]
-			.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
-			.map(({ from, to, qty, note }) => ({
-				from,
-				to,
-				label: note ?? (qty > 0 ? formatQty(qty) : ''),
-			})),
-	}
-	layoutInputs.set(plan, input)
-	return input
-}
-
 /** Keep the previous placement visible while a changed plan is being laid out. */
-function layoutPlan(plan: GraphPlan, result: GraphLayout): Laid {
-	const input = layoutInput(plan)
-	const current = Equal.equals(result.graph, input)
-	const byItem = new Map(plan.nodes.map((node) => [node.item, node]))
+function layoutPlan(
+	{ graph, layout }: VisibleGraph,
+	result: GraphLayout
+): Laid {
+	const current = Equal.equals(result.graph, layout)
+	const byItem = new Map(graph.nodes.map((node) => [node.item, node]))
 	const byEdge = HashMap.fromIterable(
-		plan.edges.map((edge) => [[edge.from, edge.to], edge] as const)
+		graph.edges.map((edge) => [[edge.from, edge.to], edge] as const)
 	)
-	const laid: Laid = {
-		nodes: input.nodes.map((item, i) => ({
+	return {
+		nodes: layout.nodes.map((item, i) => ({
 			node: byItem.get(item)!,
 			...(result.positions[item] ?? { x: PAD, y: PAD + i * (HEIGHT + 14) }),
 		})),
-		edges: input.edges.map((edge, i) => ({
+		edges: layout.edges.map((edge, i) => ({
 			...HashMap.getUnsafe(byEdge, [edge.from, edge.to]),
 			points: current ? result.edges[i]!.points : [],
 			label: current ? result.edges[i]!.label : null,
 		})),
 	}
-	return laid
 }
 
 /** The item, everything that goes into it, and everything it goes into. */
@@ -304,7 +242,7 @@ function centreOn(
 	item: string,
 	camera: Camera
 ): Camera | undefined {
-	const found = graphItem(laid, item)
+	const found = placement(laid, item)
 	if (!found) return undefined
 	const scale = clampScale(Math.max(camera.scale, 1))
 	const panel = box.width >= 640 ? 300 : 0
@@ -398,70 +336,21 @@ export const PlanGraphEvents = UiSchema.TaggedEnum({
 	RequestedClearTargets: {},
 })
 
-const collapsedGraphs = new WeakMap<
-	GraphPlan,
-	{ collapsed: ReadonlyArray<string>; graph: GraphPlan }
->()
-
-/** The whole graph, and what of it is finished. */
-function fullGraphFor(plan: GraphPlan, saved: SavedPlan) {
-	const targets = new Set(saved.targets.map((target) => target.item))
-	return { plan, finished: finishedOf(plan, targets) }
-}
-
-/**
- * The graph to show. Finished items are left out unless they are asked for;
- * collapsed branches are then hidden from what remains.
- */
-function graphFor(
-	whole: GraphPlan,
-	saved: SavedPlan,
-	showFinished: boolean,
-	collapsed: ReadonlyArray<string> = []
-) {
-	const { plan: full, finished } = fullGraphFor(whole, saved)
-	const plan = showFinished ? full : finished.open
-	if (collapsed.length === 0) return plan
-	const cached = collapsedGraphs.get(plan)
-	if (cached?.collapsed === collapsed) return cached.graph
-	const folded = new Set(collapsed)
-	const visible = ingredientNodes(
-		plan,
-		saved.targets.map((target) => target.item),
-		folded
-	)
-	const graph = {
-		nodes: plan.nodes.filter((node) => visible.has(node.item)),
-		edges: plan.edges.filter(
-			(edge) =>
-				visible.has(edge.from) && visible.has(edge.to) && !folded.has(edge.to)
-		),
-	}
-	collapsedGraphs.set(plan, { collapsed, graph })
-	return graph
-}
-
 /** The node for an item, or its first junction when the item is a group. */
-function graphItem(laid: Laid, item: string) {
+function graphItem(nodes: ReadonlyArray<GraphNode>, item: string) {
 	return (
-		laid.nodes.find(({ node }) => node.item === item) ??
-		laid.nodes.find(({ node }) => node.choice?.group === item)
+		nodes.find((node) => node.item === item) ??
+		nodes.find((node) => node.choice?.group === item)
 	)
 }
 
-function layoutOf(
-	graph: AsyncResult.AsyncResult<GraphPlan, unknown>,
-	layout: AsyncResult.AsyncResult<GraphLayout, unknown>,
-	saved: SavedPlan,
-	showFinished: boolean,
-	collapsed: ReadonlyArray<string> = []
-) {
-	if (!AsyncResult.isSuccess(graph) || !AsyncResult.isSuccess(layout))
-		return undefined
-	return layoutPlan(
-		graphFor(graph.value, saved, showFinished, collapsed),
-		layout.value
+/** Where an item's node, or its group's first junction, is placed. */
+function placement(laid: Laid, item: string) {
+	const node = graphItem(
+		laid.nodes.map((entry) => entry.node),
+		item
 	)
+	return laid.nodes.find((entry) => entry.node === node)
 }
 
 /**
@@ -525,25 +414,19 @@ export const PlanGraph = Html.component({
 			args: ({ props, reads }) =>
 				planArgs(props.gameId, reads.saved, props.inProgress),
 		},
-		graph: {
-			query: GetPlanGraph,
-			args: ({ props, reads }) =>
-				planArgs(props.gameId, reads.saved, props.inProgress),
+		visible: {
+			query: GetVisibleGraph,
+			args: ({ props, reads, model }) => ({
+				...planArgs(props.gameId, reads.saved, props.inProgress),
+				showFinished: props.showFinished ?? false,
+				collapsed: model.collapsed,
+			}),
 		},
 		layout: {
 			query: LayoutGraph,
-			args: ({ queries, reads, props, model }) =>
-				AsyncResult.isSuccess(queries.graph)
-					? {
-							graph: layoutInput(
-								graphFor(
-									queries.graph.value,
-									reads.saved,
-									props.showFinished ?? false,
-									model.collapsed
-								)
-							),
-						}
+			args: ({ queries }) =>
+				AsyncResult.isSuccess(queries.visible)
+					? { graph: queries.visible.value.layout }
 					: undefined,
 			onChange: () => PlanGraphMessage.LayoutChanged(),
 		},
@@ -571,40 +454,33 @@ export const PlanGraph = Html.component({
 	update: ($, message) => {
 		const { camera, box } = $.model
 		const showFinished = $.props.showFinished ?? false
-		const layoutKey = () => {
-			return AsyncResult.isSuccess($.queries.graph)
-				? layoutInput(
-						graphFor(
-							$.queries.graph.value,
-							$.reads.saved,
-							showFinished,
-							$.model.collapsed
-						)
-					)
-				: null
-		}
+		const visible = $.queries.visible
 		const layoutReady = () =>
 			AsyncResult.isSuccess($.queries.layout) &&
-			Equal.equals($.queries.layout.value.graph, layoutKey())
+			AsyncResult.isSuccess(visible) &&
+			Equal.equals($.queries.layout.value.graph, visible.value.layout)
 		const laid = () =>
-			layoutOf(
-				$.queries.graph,
-				$.queries.layout,
-				$.reads.saved,
-				showFinished,
-				$.model.collapsed
-			)
+			AsyncResult.isSuccess(visible) && AsyncResult.isSuccess($.queries.layout)
+				? layoutPlan(visible.value, $.queries.layout.value)
+				: undefined
 		const setCollapsed = (collapsed: ReadonlyArray<string>, item?: string) => {
 			const anchor = item
 				? laid()?.nodes.find(({ node }) => node.item === item)
 				: undefined
-			const current = layoutOf(
-				$.queries.graph,
-				$.queries.layout,
-				$.reads.saved,
-				showFinished,
-				collapsed
-			)
+			// Keep the selection only while its card stays visible.
+			let kept = false
+			if (AsyncResult.isSuccess(visible) && $.model.selected) {
+				const { shown } = visible.value
+				const items = visibleItems(
+					shown,
+					$.reads.saved.targets.map((target) => target.item),
+					collapsed
+				)
+				kept = !!graphItem(
+					shown.nodes.filter((node) => items.has(node.item)),
+					$.model.selected
+				)
+			}
 			return $.evolve({
 				collapsed,
 				layoutAnchor: anchor
@@ -614,10 +490,7 @@ export const PlanGraph = Html.component({
 				fitted: anchor ? false : $.model.fitted,
 				pending: null,
 				hovered: null,
-				selected:
-					current && $.model.selected && graphItem(current, $.model.selected)
-						? $.model.selected
-						: null,
+				selected: kept ? $.model.selected : null,
 			}).emit(PlanGraphEvents.ChangedCollapsed({ items: collapsed }))
 		}
 		const zoomCentre = (factor: number) =>
@@ -656,7 +529,7 @@ export const PlanGraph = Html.component({
 					(!$.model.pending && selected && position
 						? { item: selected, position }
 						: null)
-				const node = anchor && graphItem(current, anchor.item)
+				const node = anchor && placement(current, anchor.item)
 				if (anchor && node)
 					return $.evolve({
 						camera: {
@@ -707,20 +580,20 @@ export const PlanGraph = Html.component({
 						})
 			},
 			FocusedItem: ({ item: requested }) => {
-				const visible = laid()
-				const collapsed =
-					visible && !graphItem(visible, requested) ? [] : $.model.collapsed
-				const current = layoutOf(
-					$.queries.graph,
-					$.queries.layout,
-					$.reads.saved,
-					showFinished,
-					collapsed
-				)
+				if (!AsyncResult.isSuccess(visible))
+					return $.evolve({ selected: requested, pending: requested })
+				const { shown, graph } = visible.value
+				// Expand everything when the item is inside a collapsed branch.
+				const collapsed = graphItem(graph.nodes, requested)
+					? $.model.collapsed
+					: []
 				// A group is shown as junctions; focus the first one.
-				const item = current
-					? (graphItem(current, requested)?.node.item ?? requested)
-					: requested
+				const item =
+					graphItem(
+						collapsed === $.model.collapsed ? graph.nodes : shown.nodes,
+						requested
+					)?.item ?? requested
+				const current = laid()
 				const centred =
 					box && current && collapsed === $.model.collapsed && layoutReady()
 						? centreOn(box, current, item, camera)
@@ -861,11 +734,13 @@ export const PlanGraph = Html.component({
 				$.emit(PlanGraphEvents.RequestedRecipe({ item, recipeId })),
 			PickedIngredient: ({ group, item }) =>
 				$.evolve({
-					selected: laid()?.nodes.find(
-						({ node }) => node.item === $.model.selected
-					)?.node.alternative
-						? null
-						: $.model.selected,
+					selected:
+						AsyncResult.isSuccess(visible) &&
+						visible.value.graph.nodes.find(
+							(node) => node.item === $.model.selected
+						)?.alternative
+							? null
+							: $.model.selected,
 					hovered: null,
 				}).emit(PlanGraphEvents.RequestedIngredient({ group, item })),
 			ClickedSeeUses: ({ item }) =>
@@ -879,7 +754,7 @@ export const PlanGraph = Html.component({
 	view: (h, model) => {
 		const game = h.queries.game
 		const planned = h.queries.plan
-		const graphed = h.queries.graph
+		const graphed = h.queries.visible
 		if (
 			!AsyncResult.isSuccess(game) ||
 			!AsyncResult.isSuccess(planned) ||
@@ -898,14 +773,7 @@ export const PlanGraph = Html.component({
 		const nameOf = (item: string) => itemName(game.value, rootItem(item))
 		const catalog = catalogFor(game.value)
 		const showFinished = h.props.showFinished ?? false
-		const full = fullGraphFor(graphed.value, h.reads.saved)
-		const shown = graphFor(graphed.value, h.reads.saved, showFinished)
-		const plan = graphFor(
-			graphed.value,
-			h.reads.saved,
-			showFinished,
-			model.collapsed
-		)
+		const { full, finished, shown, graph: plan } = graphed.value
 		const visible = new Set(plan.nodes.map((node) => node.item))
 		// Count and offer only what expanding would show: finished items
 		// stay folded until Show finished.
@@ -920,13 +788,7 @@ export const PlanGraph = Html.component({
 		)
 		const itemKind = kindsFor(catalog, planned.value, h.reads.saved.targets)
 		const kindOf = (item: string) => itemKind(rootItem(item))
-		const laid = layoutOf(
-			graphed,
-			h.queries.layout,
-			h.reads.saved,
-			showFinished,
-			model.collapsed
-		)!
+		const laid = layoutPlan(graphed.value, h.queries.layout.value)
 		// Hidden cards stay drawn, invisible, on the nearest shown card they
 		// feed: finishing an item or collapsing a branch shrinks the cards into
 		// it, and Undo or Expand grows them back out.
@@ -935,7 +797,7 @@ export const PlanGraph = Html.component({
 			const seen = new Set([item])
 			for (const queue = [item]; queue.length > 0;) {
 				const current = queue.shift()!
-				for (const edge of full.plan.edges)
+				for (const edge of full.edges)
 					if (edge.from === current && !seen.has(edge.to)) {
 						const anchor = placed.get(edge.to)
 						if (anchor) return anchor
@@ -945,7 +807,7 @@ export const PlanGraph = Html.component({
 			}
 			return undefined
 		}
-		const folded = full.plan.nodes.flatMap((node) => {
+		const folded = full.nodes.flatMap((node) => {
 			const anchor = placed.has(node.item) ? undefined : anchorOf(node.item)
 			return anchor ? [{ node, x: anchor.x, y: anchor.y, folded: true }] : []
 		})
@@ -953,11 +815,10 @@ export const PlanGraph = Html.component({
 			...folded,
 			...laid.nodes.map((entry) => ({ ...entry, folded: false })),
 		]
-		const finishedCount = full.plan.nodes.filter(
-			(node) =>
-				full.finished.items.has(node.item) && !node.spare && !node.choice
+		const finishedCount = full.nodes.filter(
+			(node) => finished.has(node.item) && !node.spare && !node.choice
 		).length
-		const complete = full.plan.nodes.every(
+		const complete = full.nodes.every(
 			(node) =>
 				!h.props.targets.includes(keyItem(node.item)) ||
 				(node.needed > 0 &&
@@ -973,7 +834,7 @@ export const PlanGraph = Html.component({
 		const chain = focus ? supplyChain(plan, focus) : undefined
 		const dimmed = (item: string) => chain !== undefined && !chain.has(item)
 		const selected = model.selected
-			? graphItem(laid, model.selected)?.node
+			? graphItem(plan.nodes, model.selected)
 			: undefined
 		const dragging =
 			Object.keys(model.pointers).length > 0 && model.moved >= CLICK_SLOP
@@ -1432,7 +1293,7 @@ export const PlanGraph = Html.component({
 					NodePanel(
 						h,
 						selected,
-						full.plan,
+						full,
 						catalog,
 						h.reads.saved,
 						h.reads.settings.productionSpeed,

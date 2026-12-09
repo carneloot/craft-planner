@@ -17,6 +17,7 @@ import { GetPlan } from '#queries/GetPlan'
 import { Effect, Schema } from 'effect'
 import { Query } from 'effect/ui'
 
+import { LayoutInput } from './LayoutGraph.ts'
 import { formatQty } from './ui.ts'
 
 /** One recipe's group requirement and its ingredient substitution rule. */
@@ -343,4 +344,115 @@ export class GetPlanGraph extends Query.Service<GetPlanGraph>()(
 			}
 		})
 	)
+}
+
+export const VisibleGraph = Schema.Struct({
+	/** The whole graph. */
+	full: GraphPlan,
+	/** Items with nothing more needed that are not targets, with the unused options they feed. */
+	finished: Schema.ReadonlySet(Schema.String),
+	/** The graph without finished items, unless they are asked for. */
+	shown: GraphPlan,
+	/** What is drawn: the shown graph without collapsed branches. */
+	graph: GraphPlan,
+	/** The drawn graph's topology and labels, for layout. */
+	layout: LayoutInput,
+})
+export type VisibleGraph = typeof VisibleGraph.Type
+
+/** The items left when `collapsed` items hide their ingredients. */
+export function visibleItems(
+	shown: GraphPlan,
+	targets: ReadonlyArray<string>,
+	collapsed: ReadonlyArray<string>
+): ReadonlySet<string> {
+	return collapsed.length === 0
+		? new Set(shown.nodes.map((node) => node.item))
+		: ingredientNodes(shown, targets, new Set(collapsed))
+}
+
+/**
+ * The part of a plan's graph that is drawn. Finished items are left out
+ * unless they are asked for; collapsed branches are then hidden from what
+ * remains. Collapsing is presentation only; the plan stays unchanged.
+ */
+export class GetVisibleGraph extends Query.Service<GetVisibleGraph>()(
+	'plans/GetVisibleGraph',
+	{
+		args: {
+			...GetPlanGraph.args.fields,
+			showFinished: Schema.Boolean,
+			collapsed: Schema.Array(Schema.String),
+		},
+		success: VisibleGraph,
+		error: Schema.Union([GameNotFound, MissingGroupCost]),
+		staleTime: 'Infinity',
+	}
+) {
+	static readonly layer = this.toLayer(({ showFinished, collapsed, ...args }) =>
+		Effect.map(GetPlanGraph.get(args), (full) => {
+			const targets = args.request.targets.map((target) => target.item)
+			const finished = finishedItems(full, new Set(targets))
+			const shown = showFinished
+				? full
+				: {
+						nodes: full.nodes.filter((node) => !finished.has(node.item)),
+						edges: full.edges.filter(
+							(edge) => !finished.has(edge.from) && !finished.has(edge.to)
+						),
+					}
+			const visible = visibleItems(shown, targets, collapsed)
+			const folded = new Set(collapsed)
+			const graph =
+				collapsed.length === 0
+					? shown
+					: {
+							nodes: shown.nodes.filter((node) => visible.has(node.item)),
+							edges: shown.edges.filter(
+								(edge) =>
+									visible.has(edge.from) &&
+									visible.has(edge.to) &&
+									!folded.has(edge.to)
+							),
+						}
+			return { full, finished, shown, graph, layout: layoutInput(graph) }
+		})
+	)
+}
+
+/**
+ * Items with nothing more needed that are not targets. An unused group
+ * option is finished with the junctions it feeds, so it folds away with them.
+ */
+function finishedItems(
+	plan: GraphPlan,
+	targets: ReadonlySet<string>
+): ReadonlySet<string> {
+	const items = new Set<string>()
+	for (const node of plan.nodes)
+		if (!targets.has(node.item) && !node.spare && node.needed === 0)
+			items.add(node.item)
+	for (const node of plan.nodes)
+		if (
+			node.spare &&
+			plan.edges.every((edge) => edge.from !== node.item || items.has(edge.to))
+		)
+			items.add(node.item)
+	return items
+}
+
+/** A graph's topology and edge labels, in an order that ignores plan order. */
+function layoutInput(plan: GraphPlan): LayoutInput {
+	return {
+		nodes: plan.nodes
+			.map((node) => node.item)
+			.sort((a, b) => a.localeCompare(b)),
+		edges: [...plan.edges]
+			.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
+			.map(({ from, to, qty, note }) => ({
+				from,
+				to,
+				label: note ?? (qty > 0 ? formatQty(qty) : ''),
+			})),
+	}
 }
