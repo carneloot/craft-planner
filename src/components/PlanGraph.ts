@@ -15,7 +15,7 @@ import { GetPlan } from '#queries/GetPlan'
 import { Rooms } from '#state/Rooms'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
-import { Duration, Schema } from 'effect'
+import { Duration, Equal, HashMap, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -157,10 +157,10 @@ function layoutInput(plan: GraphPlan): LayoutInput {
 /** Keep the previous placement visible while a changed plan is being laid out. */
 function layoutPlan(plan: GraphPlan, result: GraphLayout): Laid {
 	const input = layoutInput(plan)
-	const current = result.key === JSON.stringify(input)
+	const current = Equal.equals(result.graph, input)
 	const byItem = new Map(plan.nodes.map((node) => [node.item, node]))
-	const byEdge = new Map(
-		plan.edges.map((edge) => [JSON.stringify([edge.from, edge.to]), edge])
+	const byEdge = HashMap.fromIterable(
+		plan.edges.map((edge) => [[edge.from, edge.to], edge] as const)
 	)
 	const laid: Laid = {
 		nodes: input.nodes.map((item, i) => ({
@@ -168,7 +168,7 @@ function layoutPlan(plan: GraphPlan, result: GraphLayout): Laid {
 			...(result.positions[item] ?? { x: PAD, y: PAD + i * (HEIGHT + 14) }),
 		})),
 		edges: input.edges.map((edge, i) => ({
-			...byEdge.get(JSON.stringify([edge.from, edge.to]))!,
+			...HashMap.getUnsafe(byEdge, [edge.from, edge.to]),
 			points: current ? result.edges[i]!.points : [],
 			label: current ? result.edges[i]!.label : null,
 		})),
@@ -562,21 +562,19 @@ export const PlanGraph = Html.component({
 		const showFinished = $.props.showFinished ?? false
 		const layoutKey = () => {
 			return AsyncResult.isSuccess($.queries.graph)
-				? JSON.stringify(
-						layoutInput(
-							graphFor(
-								$.queries.graph.value,
-								$.reads.saved,
-								showFinished,
-								$.model.collapsed
-							)
+				? layoutInput(
+						graphFor(
+							$.queries.graph.value,
+							$.reads.saved,
+							showFinished,
+							$.model.collapsed
 						)
 					)
 				: null
 		}
 		const layoutReady = () =>
 			AsyncResult.isSuccess($.queries.layout) &&
-			$.queries.layout.value.key === layoutKey()
+			Equal.equals($.queries.layout.value.graph, layoutKey())
 		const laid = () =>
 			layoutOf(
 				$.queries.graph,
