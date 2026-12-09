@@ -4,7 +4,7 @@ import { emptyRoom, Rooms, roomState, roomWriter } from '#state/Rooms'
 import { localPlans, type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { afterEach, expect, it, layer, vi } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Result } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { TestClock } from 'effect/testing'
 import { Router } from 'effect/ui'
@@ -13,8 +13,10 @@ import { Locator } from 'effect/ui/testing'
 
 import { App } from '../../src/App.ts'
 import { Planner } from '../../src/components/Planner.ts'
-import { catalogFor, planFor } from '../../src/components/plans.ts'
+import { catalogFor } from '../../src/components/plans.ts'
 import { TrackViewport } from '../../src/components/TrackViewport.ts'
+import { planCrafting } from '../../src/domain/plan.ts'
+import { planOptions } from '../../src/domain/planning/request.ts'
 import { AppRoute } from '../../src/routes.ts'
 import { emptyPlan, follow, game, helmetPlan, uiLayer } from '../fixtures.ts'
 import {
@@ -173,7 +175,9 @@ it('gathers completed flame intermediates without expanding their recipes', () =
 		targets: [{ item: itemId('progress:flame:3'), qty: 1 }],
 		inventory: { [itemId('progress:flame:2')]: 1 },
 	}
-	const completed = planFor(index, saved)
+	const planFor = (plan: SavedPlan) =>
+		Result.getOrThrow(planCrafting(index, plan.targets, planOptions(plan)))
+	const completed = planFor(saved)
 	expect(completed.nodes.map((node) => node.item).sort()).toEqual([
 		'Wood',
 		'progress:flame:2',
@@ -184,12 +188,12 @@ it('gathers completed flame intermediates without expanding their recipes', () =
 	).toMatchObject({ kind: 'gather', fromInventory: 1, gather: 0 })
 	expect(completed.raw).toEqual([{ item: 'Wood', qty: 3 }])
 	expect(saved.gather).toEqual([])
-	const unfinished = planFor(index, { ...saved, inventory: {} })
+	const unfinished = planFor({ ...saved, inventory: {} })
 	expect(
 		unfinished.nodes.find((node) => node.item === 'progress:flame:2')?.kind
 	).toBe('craft')
 	expect(unfinished.raw).toContainEqual({ item: 'Coal', qty: 5 })
-	const target = planFor(index, {
+	const target = planFor({
 		...saved,
 		targets: [{ item: itemId('progress:flame:2'), qty: 1 }],
 	})

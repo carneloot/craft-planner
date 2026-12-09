@@ -1,44 +1,13 @@
-import { planCrafting, type Plan } from '#domain/plan'
+import type { Plan } from '#domain/plan'
 import { type Catalog, gameCatalog } from '#domain/planning/catalog'
-import { planOptions } from '#domain/planning/request'
 import type { GameData, GameId, ItemId } from '#domain/Recipe'
 import { indexUses, type UsesIndex } from '#domain/uses'
 import type { SavedPlan } from '#state/SavedPlans'
-import { Result } from 'effect'
 
 import type { ItemKind } from './ui.ts'
 
 /** The game's recipes and groups for the planner, built once per game. */
 export const catalogFor = gameCatalog
-
-const plans = new WeakMap<Catalog, WeakMap<SavedPlan, Map<string, Plan>>>()
-
-/** The saved plan's plan, cached per catalog, saved plan, and active batches. */
-export function planFor(
-	catalog: Catalog,
-	saved: SavedPlan,
-	inProgress?: Readonly<Record<ItemId, number>>
-) {
-	let byPlan = plans.get(catalog)
-	if (!byPlan) {
-		byPlan = new WeakMap()
-		plans.set(catalog, byPlan)
-	}
-	let byProgress = byPlan.get(saved)
-	if (!byProgress) {
-		byProgress = new Map()
-		byPlan.set(saved, byProgress)
-	}
-	const key = JSON.stringify(inProgress ?? {})
-	let plan = byProgress.get(key)
-	if (!plan) {
-		plan = Result.getOrThrow(
-			planCrafting(catalog, saved.targets, planOptions(saved, inProgress))
-		)
-		byProgress.set(key, plan)
-	}
-	return plan
-}
 
 /**
  * Each item's kind: the plan's targets, the items it crafts, and the items it
