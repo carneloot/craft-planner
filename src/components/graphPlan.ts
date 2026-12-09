@@ -82,6 +82,16 @@ export const GraphPlan = Schema.Struct({
 })
 export type GraphPlan = typeof GraphPlan.Type
 
+/**
+ * A graph key as an item ID, for item lookups and plan edits. Plan and option
+ * boxes are keyed by their item ID; a junction's or alternative's synthetic
+ * key matches no item.
+ */
+export const keyItem = (key: string) => ItemId.make(key)
+
+/** The item a graph key starts with: the box's own item, or a junction's group. */
+export const rootItem = (key: string) => ItemId.make(key.split('\u0000')[0]!)
+
 export const choiceId = (group: string, consumer: string) =>
 	`${group}\u0000${consumer}`
 

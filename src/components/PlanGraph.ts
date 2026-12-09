@@ -1,21 +1,11 @@
-import { groupMembers, ingredientOptions } from '#domain/ingredients'
-import type { Catalog } from '#domain/planning/catalog'
 import { IngredientChoice } from '#domain/planning/policy'
-import {
-	type GameData,
-	GameId,
-	ItemId,
-	itemName,
-	Recipe,
-	RecipeId,
-} from '#domain/Recipe'
-import { stepDuration } from '#domain/time'
+import { GameId, ItemId, itemName, RecipeId } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { GetPlan } from '#queries/GetPlan'
 import { Rooms } from '#state/Rooms'
-import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
+import { SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
-import { Duration, Equal, HashMap, Schema } from 'effect'
+import { Equal, HashMap, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -26,46 +16,40 @@ import {
 	Maximize,
 	Minus,
 	Plus,
-	Timer,
-	X,
 } from 'lucide'
 
 import { Icon } from '../fluid/components/icons'
-import { Select } from '../fluid/components/select'
 import { CollectionNotice, CollectionWarning } from './CollectionNotice.ts'
 import { ActivityBar, CraftingActivity } from './CraftingActivity.ts'
+import {
+	Box,
+	Camera,
+	centreOn,
+	dragCamera,
+	fitCamera,
+	zoomAround,
+} from './graphCamera.ts'
 import { NODE_HEIGHT, NODE_WIDTH, Point, roundedPath } from './graphGeometry.ts'
 import {
-	type Choice,
 	GetVisibleGraph,
 	GraphEdge,
 	GraphNode,
 	type GraphPlan,
 	ingredientNodes,
+	keyItem,
+	rootItem,
 	type VisibleGraph,
 	visibleItems,
 } from './graphPlan.ts'
 import { EdgeLabel, type GraphLayout, LayoutGraph } from './LayoutGraph.ts'
+import { NodePanel, nodePanelCases, subtitle } from './NodePanel.ts'
 import { catalogFor, kindsFor, planArgs } from './plans.ts'
-import { RecordCraft } from './RecordCraft.ts'
 import { TrackViewport } from './TrackViewport.ts'
-import {
-	Button,
-	formatCraftTime,
-	formatQty,
-	isDone,
-	type ItemKind,
-	kindClass,
-	kindColor,
-	Progress,
-	QtyInput,
-} from './ui.ts'
+import { Button, formatQty, isDone, kindColor } from './ui.ts'
 
 const WIDTH = NODE_WIDTH
 const HEIGHT = NODE_HEIGHT
 const PAD = 24
-const MIN_SCALE = 0.1
-const MAX_SCALE = 3
 /** Movement in pixels under which a press counts as a click, not a drag. */
 const CLICK_SLOP = 4
 
@@ -82,16 +66,6 @@ const Laid = Schema.Struct({
 	),
 })
 type Laid = typeof Laid.Type
-
-/**
- * A graph key as an item ID, for item lookups and plan edits. Plan and option
- * boxes are keyed by their item ID; a junction's or alternative's synthetic
- * key matches no item.
- */
-const keyItem = (key: string) => ItemId.make(key)
-
-/** The item a graph key starts with: the box's own item, or a junction's group. */
-const rootItem = (key: string) => ItemId.make(key.split('\u0000')[0]!)
 
 /** Keep the previous placement visible while a changed plan is being laid out. */
 function layoutPlan(
@@ -138,112 +112,11 @@ function supplyChain(plan: GraphPlan, item: string): ReadonlySet<string> {
 const truncate = (text: string, max: number) =>
 	text.length > max ? `${text.slice(0, max - 1)}…` : text
 
-function subtitle(node: GraphNode, catalog: Catalog): string {
-	if (node.alternative)
-		return `Alternative · ${subtitle({ ...node, alternative: undefined }, catalog)}`
-	if (node.spare)
-		return node.spare === 'owned'
-			? 'Owned, not used'
-			: catalog.recipes.has(keyItem(node.item))
-				? 'Craftable alternative'
-				: 'Not owned'
-	const choice = node.choice
-	if (choice && node.needed > 0 && node.gather > 0)
-		return choice.mode === 'units'
-			? `${formatQty(node.gather)} short`
-			: `${formatQty(choice.batches - choice.coveredBatches)} of ${formatQty(choice.batches)} batches short`
-	if (node.needed === 0) return 'No more needed'
-	if (node.needed > 0 && node.fromInventory >= node.needed)
-		return 'Covered by inventory'
-	if (node.fromInProgress && node.crafts === 0 && node.gather === 0)
-		return 'In progress'
-	if (node.recipe) {
-		const where = node.recipe.stations.join(' + ') || 'By hand'
-		return `Craft ${formatQty(node.crafts)}× · ${where}`
-	}
-	if (node.fromCrafting)
-		return `${formatQty(node.fromCrafting)} from planned crafts`
-	return node.gather > 0
-		? `Gather ${formatQty(node.gather)}`
-		: 'Covered by inventory'
-}
-
-const recipeLabel = (recipe: Recipe) =>
-	`${recipe.stations.join(' + ') || 'By hand'} (makes ${formatQty(recipe.output.qty)})`
-
-const Box = Schema.Struct({
-	left: Schema.Number,
-	top: Schema.Number,
-	width: Schema.Number,
-	height: Schema.Number,
-})
-type Box = typeof Box.Type
-
 /** A request to show an item; `seq` grows with each request. */
 export const Focus = Schema.Struct({ item: Schema.String, seq: Schema.Number })
 
-const Camera = Schema.Struct({
-	x: Schema.Number,
-	y: Schema.Number,
-	scale: Schema.Number,
-})
-type Camera = typeof Camera.Type
-
-const clampScale = (scale: number) =>
-	Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale))
-
-/** Shows the whole graph centred in the box, never above 100%. */
-function fitCamera(box: Box, laid: Laid): Camera {
-	if (laid.nodes.length === 0)
-		return { x: box.width / 2, y: box.height / 2, scale: 1 }
-	const scale = clampScale(
-		Math.min(box.width / laid.width, box.height / laid.height, 1)
-	)
-	return {
-		scale,
-		x: (box.width - laid.width * scale) / 2,
-		y: (box.height - laid.height * scale) / 2,
-	}
-}
-
-/**
- * Puts an item's node in the middle of the space left of its panel, zoomed
- * in to at least 100%.
- */
-function centreOn(
-	box: Box,
-	laid: Laid,
-	item: string,
-	camera: Camera
-): Camera | undefined {
-	const found = placement(laid, item)
-	if (!found) return undefined
-	const scale = clampScale(Math.max(camera.scale, 1))
-	const panel = box.width >= 640 ? 300 : 0
-	return {
-		scale,
-		x: (box.width - panel) / 2 - (found.x + WIDTH / 2) * scale,
-		y: box.height / 2 - (found.y + HEIGHT / 2) * scale,
-	}
-}
-
-/** Scales by `factor` and keeps the graph point under (px, py) in place. */
-function zoomAround(
-	camera: Camera,
-	px: number,
-	py: number,
-	factor: number
-): Camera {
-	const scale = clampScale(camera.scale * factor)
-	const ratio = scale / camera.scale
-	return {
-		scale,
-		x: px - (px - camera.x) * ratio,
-		y: py - (py - camera.y) * ratio,
-	}
-}
-
 const PlanGraphMessage = UiSchema.TaggedEnum({
+	...nodePanelCases,
 	LayoutChanged: {},
 	ClickedToggleIngredients: { item: Schema.String },
 	ClickedExpandAll: {},
@@ -275,19 +148,7 @@ const PlanGraphMessage = UiSchema.TaggedEnum({
 	ClickedZoomIn: {},
 	ClickedZoomOut: {},
 	ClickedFit: {},
-	ClickedClosePanel: {},
 	FocusedItem: { item: Schema.String },
-	RecordedCraft: {
-		item: ItemId,
-		qty: Schema.Number,
-		change: Schema.Record(ItemId, Schema.Number),
-	},
-	UpdatedOwned: { item: ItemId, value: Schema.String },
-	ClickedGatherInstead: { item: ItemId },
-	ClickedCraft: { item: ItemId },
-	PickedRecipe: { item: ItemId, recipeId: RecipeId },
-	PickedIngredient: { group: ItemId, item: IngredientChoice },
-	ClickedSeeUses: { item: ItemId },
 	ClickedShowFinished: {},
 	ClickedClearTargets: {},
 })
@@ -519,7 +380,7 @@ export const PlanGraph = Html.component({
 				if (Object.keys($.model.pointers).length > 0)
 					return $.evolve({ layoutPositions, layoutAnchor: null })
 				const centred = $.model.pending
-					? centreOn(box, current, $.model.pending, camera)
+					? centreOn(box, placement(current, $.model.pending), camera)
 					: undefined
 				return centred
 					? $.evolve({
@@ -541,7 +402,7 @@ export const PlanGraph = Html.component({
 				const current = laid()
 				const centred =
 					$.model.pending && current && layoutReady()
-						? centreOn(box, current, $.model.pending, camera)
+						? centreOn(box, placement(current, $.model.pending), camera)
 						: undefined
 				return centred
 					? $.evolve({ box, camera: centred, fitted: false, pending: null })
@@ -570,7 +431,7 @@ export const PlanGraph = Html.component({
 				const current = laid()
 				const centred =
 					box && current && collapsed === $.model.collapsed && layoutReady()
-						? centreOn(box, current, item, camera)
+						? centreOn(box, placement(current, item), camera)
 						: undefined
 				const next = centred
 					? $.evolve({
@@ -620,41 +481,19 @@ export const PlanGraph = Html.component({
 			MovedPointer: ({ pointerId, x, y }) => {
 				const previous = $.model.pointers[pointerId]
 				if (!previous || !box) return $.model
-				const pointers = { ...$.model.pointers, [pointerId]: { x, y } }
 				const other = Object.entries($.model.pointers).find(
 					([id]) => id !== String(pointerId)
 				)?.[1]
 				const moved = $.model.moved + Math.hypot(x - previous.x, y - previous.y)
-				let next: Camera
-				if (other) {
-					// Two fingers: scale by the change in their distance around
-					// their midpoint, and pan by the midpoint's movement.
-					const before = Math.hypot(previous.x - other.x, previous.y - other.y)
-					const after = Math.hypot(x - other.x, y - other.y)
-					const midX = (x + other.x) / 2 - box.left
-					const midY = (y + other.y) / 2 - box.top
-					const zoomed = zoomAround(
-						camera,
-						midX,
-						midY,
-						before > 0 ? after / before : 1
-					)
-					next = {
-						...zoomed,
-						x: zoomed.x + (x - previous.x) / 2,
-						y: zoomed.y + (y - previous.y) / 2,
-					}
-				} else {
-					next = {
-						...camera,
-						x: camera.x + x - previous.x,
-						y: camera.y + y - previous.y,
-					}
-				}
 				return $.evolve({
-					pointers,
+					pointers: { ...$.model.pointers, [pointerId]: { x, y } },
 					moved,
-					...(moved >= CLICK_SLOP ? { camera: next, fitted: false } : {}),
+					...(moved >= CLICK_SLOP
+						? {
+								camera: dragCamera(camera, box, previous, { x, y }, other),
+								fitted: false,
+							}
+						: {}),
 				})
 			},
 			ReleasedPointer: ({ pointerId }) => {
@@ -1356,379 +1195,4 @@ function ZoomButton<M>(
 			'grid size-11 cursor-pointer place-items-center border-r border-border text-sm text-muted-foreground last:border-0 hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ember'
 		)
 		.children(Icon<M>(icon, { className: 'size-4' }))
-}
-
-type PlanGraphMessage = typeof PlanGraphMessage.Type
-
-/** Edits one item: owned count, recipe, and whether to craft or gather it. */
-function NodePanel<M extends PlanGraphMessage>(
-	h: Html.H<M>,
-	node: GraphNode,
-	plan: GraphPlan,
-	catalog: Catalog,
-	saved: SavedPlan,
-	speed: number,
-	game: GameData,
-	kindOf: (item: string) => ItemKind,
-	inventoryReadOnly: boolean,
-	activity: CraftingActivity | undefined,
-	collection: CollectionNotice | undefined
-) {
-	const message = (value: PlanGraphMessage) => value as M
-	const alternative = node.alternative
-	if (alternative) {
-		const name = itemName(game, rootItem(alternative.item))
-		return h.div
-			.attrs({ role: 'dialog', 'aria-label': name })
-			.on('keydown', ({ key }) =>
-				key === 'Escape'
-					? message(PlanGraphMessage.ClickedClosePanel())
-					: undefined
-			)
-			.class(
-				'absolute top-3 right-3 flex w-72 max-w-[calc(100%-1.5rem)] flex-col gap-3 rounded-lg border border-border bg-surface-3 p-4 shadow-xl'
-			)
-			.children(
-				h.div.class('flex items-start justify-between gap-2').children(
-					h.h3
-						.class('text-sm font-semibold', kindClass(kindOf(node.item)))
-						.children(name),
-					h.button
-						.attrs({ type: 'button', 'aria-label': 'Close' })
-						.on('click', message(PlanGraphMessage.ClickedClosePanel()))
-						.class(
-							'grid size-7 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
-						)
-						.children(Icon(X, { className: 'size-4' }))
-				),
-				h.p
-					.class('text-xs text-muted-foreground')
-					.children(
-						`${formatQty(node.needed)} if selected · ${subtitle(node, catalog)}`
-					),
-				h.p
-					.class('text-xs text-muted-foreground')
-					.children(
-						`Recipe preview for ${itemName(game, alternative.option)}. Not included in required materials until selected.`
-					),
-				Button(
-					h,
-					`Use for ${itemName(game, alternative.group)}`,
-					message(
-						PlanGraphMessage.PickedIngredient({
-							group: alternative.group,
-							item: alternative.option,
-						})
-					)
-				)
-			)
-	}
-	const choice = node.choice
-	const item = keyItem(node.item)
-	const name = itemName(game, choice?.group ?? item)
-	const owned = node.inventoryUsed
-		? node.fromInventory
-		: (saved.inventory[item] ?? 0)
-	const group = choice ? undefined : game.ingredientGroups?.[item]
-	const members = groupMembers(group)
-	const duration = stepDuration(node, speed)
-	const options = catalog.recipes.get(item) ?? []
-	const craftable = (choice?.options ?? []).filter((option) =>
-		catalog.recipes.has(option.item)
-	)
-	const alternativeGroups = node.spare
-		? [
-				...new Set(
-					plan.nodes.flatMap((junction) =>
-						junction.choice?.options.some((option) => option.item === node.item)
-							? [junction.choice.group]
-							: []
-					)
-				),
-			]
-		: []
-	return h.div
-		.attrs({ role: 'dialog', 'aria-label': name })
-		.on('keydown', ({ key }) =>
-			key === 'Escape'
-				? message(PlanGraphMessage.ClickedClosePanel())
-				: undefined
-		)
-		.class(
-			'absolute top-3 right-3 flex w-72 max-w-[calc(100%-1.5rem)] flex-col gap-3 rounded-lg border border-border bg-surface-3 p-4 shadow-xl'
-		)
-		.children(
-			h.div.class('flex items-start justify-between gap-2').children(
-				h.div.children(
-					h.h3
-						.class('text-sm font-semibold', kindClass(kindOf(node.item)))
-						.children(name),
-					h.p
-						.class('text-xs text-muted-foreground')
-						.children(
-							`${formatQty(node.needed)} needed${choice ? ` for ${choice.consumers.map((item) => itemName(game, item)).join(', ')}` : ''} · ${subtitle(node, catalog)}`
-						)
-				),
-				h.button
-					.attrs({ type: 'button', 'aria-label': 'Close' })
-					.on('click', message(PlanGraphMessage.ClickedClosePanel()))
-					.class(
-						'grid size-7 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
-					)
-					.children(Icon(X, { className: 'size-4' }))
-			),
-			Progress(h, owned, node.needed),
-			(node.fromInProgress ?? 0) > 0 &&
-				h.p
-					.class('text-xs text-muted-foreground')
-					.children(
-						`${formatQty(node.fromInProgress!)} already in progress. Not included in owned inventory.`
-					),
-			ActivityBar(h, name, activity),
-			CollectionWarning(h, name, collection),
-			node.recipe &&
-				RecordCraft(h, {
-					key: `record-${node.item}`,
-					props: {
-						gameId: game.id,
-						item,
-						cancellable: false,
-						disabled: inventoryReadOnly,
-					},
-					onEmit: {
-						Recorded: ({ item, qty, change }) =>
-							message(PlanGraphMessage.RecordedCraft({ item, qty, change })),
-						Cancelled: () => undefined,
-					},
-				}),
-			Duration.isPositive(duration) &&
-				h.p
-					.class('flex items-center gap-1 text-xs text-ember')
-					.children(
-						Icon(Timer, { className: 'size-3.5' }),
-						formatCraftTime(duration)
-					),
-			choice && ChoiceDetails(h, node, choice, game, saved, inventoryReadOnly),
-			choice &&
-				craftable.length > 1 &&
-				h.div
-					.class('flex flex-col gap-1 text-xs text-muted-foreground')
-					.children(
-						'Craft with',
-						Select(h, {
-							key: `ingredient-${choice.group}`,
-							props: {
-								label: `Ingredient to craft for ${name}`,
-								value: saved.ingredientChoice?.[choice.group] ?? '',
-								size: 'compact',
-								items: [
-									{ value: '', label: 'Automatic' },
-									...craftable.map((option) => ({
-										value: option.item,
-										label: itemName(game, option.item),
-									})),
-								],
-							},
-							onPick: (item) =>
-								message(
-									PlanGraphMessage.PickedIngredient({
-										group: choice.group,
-										// '' is the Automatic option.
-										item: item === '' ? '' : ItemId.make(item),
-									})
-								),
-						}),
-						h.p.children('Uses owned items first. Crafts only the shortfall.')
-					),
-			group &&
-				h.div.class('flex flex-col gap-2').children(
-					plan.nodes.flatMap(
-						(consumer) =>
-							consumer.recipe?.inputs
-								.filter(
-									(input) => input.item === node.item && group.mode !== 'units'
-								)
-								.map((input) =>
-									h.p.class('text-xs text-muted-foreground').children(
-										`${itemName(game, keyItem(consumer.item))}: ${ingredientOptions(
-											input,
-											game.ingredientGroups
-										)
-											.map(
-												(alternative) =>
-													`${formatQty(alternative.qty)} ${itemName(game, alternative.item)}`
-											)
-											.join(' or ')} per craft.`
-									)
-								) ?? []
-					),
-					h.p
-						.class('text-xs text-muted-foreground')
-						.children(
-							'Covered by: ',
-							node.inventoryUsed
-								?.map(
-									(stock) =>
-										`${formatQty(stock.qty)} ${itemName(game, stock.item)}`
-								)
-								.join(', ') || 'no stock yet',
-							'. Specific item requirements are reserved first.'
-						),
-					h.div.class('flex max-h-48 flex-col gap-2 overflow-y-auto').children(
-						members.map((item) =>
-							h.label
-								.class(
-									'flex items-center justify-between gap-2 text-xs text-muted-foreground'
-								)
-								.children(
-									itemName(game, item),
-									QtyInput(h, {
-										label: `${itemName(game, item)} owned`,
-										value: saved.inventory[item] ?? 0,
-										disabled: inventoryReadOnly,
-										onInput: (value) =>
-											message(PlanGraphMessage.UpdatedOwned({ item, value })),
-									})
-								)
-						)
-					)
-				),
-			!choice &&
-				(!group || (saved.inventory[item] ?? 0) > 0) &&
-				h.label
-					.class(
-						'flex items-center justify-between gap-2 text-xs text-muted-foreground'
-					)
-					.children(
-						'Have',
-						QtyInput(h, {
-							label: `${name} owned`,
-							value: saved.inventory[item] ?? 0,
-							disabled: inventoryReadOnly,
-							onInput: (value) =>
-								message(PlanGraphMessage.UpdatedOwned({ item, value })),
-						})
-					),
-			node.recipe &&
-				options.length > 1 &&
-				h.div
-					.class('flex flex-col gap-1 text-xs text-muted-foreground')
-					.children(
-						'Recipe',
-						Select(h, {
-							key: `recipe-${node.item}`,
-							props: {
-								label: `Recipe for ${name}`,
-								value: node.recipe.id,
-								size: 'compact',
-								items: options.map((option) => ({
-									value: option.id,
-									label: recipeLabel(option),
-								})),
-							},
-							onPick: (recipeId) =>
-								message(
-									PlanGraphMessage.PickedRecipe({
-										item,
-										recipeId: RecipeId.make(recipeId),
-									})
-								),
-						})
-					),
-			node.recipe
-				? Button(
-						h,
-						'Gather instead',
-						message(PlanGraphMessage.ClickedGatherInstead({ item }))
-					)
-				: !node.spare &&
-						catalog.recipes.has(item) &&
-						Button(
-							h,
-							'Craft instead',
-							message(PlanGraphMessage.ClickedCraft({ item }))
-						),
-			catalog.recipes.has(item) &&
-				alternativeGroups.map((group) =>
-					Button(
-						h,
-						`Use for ${itemName(game, group)}`,
-						message(PlanGraphMessage.PickedIngredient({ group, item }))
-					)
-				),
-			Button(
-				h,
-				'See what it makes',
-				message(
-					PlanGraphMessage.ClickedSeeUses({ item: choice?.group ?? item })
-				)
-			)
-		)
-}
-
-/** A group's options, their combined use, and the shortfall. */
-function ChoiceDetails<M extends PlanGraphMessage>(
-	h: Html.H<M>,
-	node: GraphNode,
-	choice: Choice,
-	game: GameData,
-	saved: SavedPlan,
-	inventoryReadOnly: boolean
-) {
-	const name = (item: ItemId) => itemName(game, item)
-	const used = (item: ItemId) =>
-		node.inventoryUsed?.find((stock) => stock.item === item)?.qty ?? 0
-	return h.div
-		.class('flex flex-col gap-2 text-xs text-muted-foreground')
-		.children(
-			h.p.children(
-				choice.mode === 'units'
-					? 'Any mix of these items, one per unit.'
-					: `${formatQty(choice.perBatch)} per craft, ${formatQty(choice.batches)} ${choice.batches === 1 ? 'craft' : 'crafts'}. Each craft uses one option.`
-			),
-			h.p.children(
-				'Covered by: ',
-				node.inventoryUsed
-					?.map((stock) => `${formatQty(stock.qty)} ${name(stock.item)}`)
-					.join(', ') || 'no stock yet',
-				'. Specific item requirements are reserved first.'
-			),
-			h.div.class('flex max-h-48 flex-col gap-2 overflow-y-auto').children(
-				choice.options.map((option) =>
-					h.label.class('flex items-center justify-between gap-2').children(
-						h.span
-							.class('flex min-w-0 flex-col')
-							.children(
-								h.span.class('text-foreground').children(name(option.item)),
-								[
-									choice.mode !== 'units' &&
-										`${formatQty(option.qty)} per craft`,
-									used(option.item) > 0 &&
-										`${formatQty(used(option.item))} used`,
-								]
-									.filter(Boolean)
-									.join(' · ')
-							),
-						QtyInput(h, {
-							label: `${name(option.item)} owned`,
-							value: saved.inventory[option.item] ?? 0,
-							disabled: inventoryReadOnly,
-							onInput: (value) =>
-								PlanGraphMessage.UpdatedOwned({
-									item: option.item,
-									value,
-								}) as M,
-						})
-					)
-				)
-			),
-			node.gather > 0 &&
-				h.p
-					.class('text-ember')
-					.children(
-						choice.mode === 'units'
-							? `${formatQty(node.gather)} missing: any mix of the items above.`
-							: `Each missing craft needs ${choice.options.map((option) => `${formatQty(option.qty)} ${name(option.item)}`).join(' or ')}.`
-					)
-		)
 }
