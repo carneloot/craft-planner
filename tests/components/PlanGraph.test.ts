@@ -141,7 +141,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 	)
 
 	it.effect(
-		'refits after crafting following collapse, but respects manual zoom',
+		'refits after crafting when Fit is re-enabled after collapse, but respects manual zoom',
 		() =>
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
@@ -163,6 +163,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				)
 				expect(p.root.get(graph).attrs!['aria-busy']).toBe('false')
 				expect(p.root.get(camera).attrs!.transform).not.toBe(before)
+				yield* p.click(HtmlLocator.role('button', { name: 'Fit to view' }))
 				registry.set(SavedPlans.family(game.id), {
 					...helmetPlan,
 					inventory: { Bars: 8 },
@@ -195,12 +196,13 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 							2) *
 							scale!
 				).toBeCloseTo(300)
-				// Undo while still collapsed must leave room for the restored branch.
+				// Fit after expansion must leave room for the restored branch.
 				registry.set(SavedPlans.family(game.id), helmetPlan)
 				yield* p.expect(bars).toHaveAccessibleName(/Craft 2× · Smelter$/)
 				yield* p.click(
 					HtmlLocator.role('button', { name: 'Expand ingredients for Bars' })
 				)
+				yield* p.click(HtmlLocator.role('button', { name: 'Fit to view' }))
 				const [undoX, , undoScale] = p.root
 					.get(camera)
 					.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
@@ -253,7 +255,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 	)
 
 	it.effect(
-		'relays out collapsed branches and preserves manually adjusted zoom and pan',
+		'keeps the toggled card in place while recalculating at fitted and manual zoom',
 		() =>
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
@@ -269,12 +271,29 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				}
 				yield* p.mounted(TrackViewport, viewport)
 				const camera = Locator.attr('transform', /^translate\(.+ scale\(/)
+				const screenPosition = (item: string) => {
+					const [x, y] = p.root
+						.get(HtmlLocator.role('button', { name: new RegExp(`^${item},`) }))
+						.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
+						.map(Number)
+					const [cx, cy, scale] = p.root
+						.get(camera)
+						.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+						.map(Number)
+					return { x: cx! + x! * scale!, y: cy! + y! * scale!, scale }
+				}
 				const positions = new Map(
 					p.root
 						.all(Locator.attr('role', 'button'))
 						.map((node) => [node.attrs?.['aria-label'], node.attrs?.style])
 				)
+				// Collapsing Bars must anchor Bars even with Helmet selected.
+				yield* p.keydown(
+					HtmlLocator.role('button', { name: /^Helmet,/ }),
+					'Enter'
+				)
 				for (const adjusted of [false, true]) {
+					yield* p.click(HtmlLocator.role('button', { name: 'Fit to view' }))
 					if (adjusted) {
 						yield* p.click(HtmlLocator.role('button', { name: 'Zoom in' }))
 						yield* p.fire(graph, 'pointerdown', {
@@ -291,17 +310,21 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 						})
 						yield* p.fire(graph, 'pointerup', { pointerId: 1 })
 					}
-					const before = p.root.get(camera).attrs!.transform
 					for (const name of [
 						'Collapse ingredients for Bars',
 						'Expand ingredients for Bars',
 						'Collapse ingredients for Helmet',
-						'Expand all',
+						'Expand ingredients for Helmet',
 					]) {
+						const item = name.endsWith('Bars') ? 'Bars' : 'Helmet'
+						const before = screenPosition(item)
 						yield* p.click(HtmlLocator.role('button', { name }))
 						yield* p.expect(graph).toHaveAttribute('aria-busy', 'false')
+						const anchored = screenPosition(item)
+						expect(anchored.x).toBeCloseTo(before.x)
+						expect(anchored.y).toBeCloseTo(before.y)
+						expect(anchored.scale).toBe(before.scale)
 						const after = p.root.get(camera).attrs!.transform
-						if (adjusted) expect(after).toBe(before)
 						yield* p.mounted(TrackViewport, viewport)
 						expect(p.root.get(camera).attrs!.transform).toBe(after)
 						const helmet = p.root.get(
@@ -313,6 +336,76 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 						else expect(helmet.attrs?.style).toBe(original)
 					}
 				}
+			})
+	)
+
+	it.effect(
+		'anchors the selection across inventory, recipe, and target updates',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Helmet'],
+				})
+				yield* p.mounted(TrackViewport, {
+					_tag: 'Resized',
+					left: 0,
+					top: 0,
+					width: 1000,
+					height: 600,
+				})
+				const selected = HtmlLocator.role('button', { name: /^Bars,/ })
+				yield* p.keydown(selected, 'Enter')
+				const position = () => {
+					const [x, y] = p.root
+						.get(selected)
+						.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
+						.map(Number)
+					const [cx, cy, scale] = p.root
+						.get(Locator.attr('transform', /^translate\(.+ scale\(/))
+						.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+						.map(Number)
+					return { x: cx! + x! * scale!, y: cy! + y! * scale!, scale }
+				}
+				const before = position()
+				const originalPlacement = p.root.get(selected).attrs!.style
+				let moved = false
+				const registry = yield* AtomRegistry.AtomRegistry
+				for (const saved of [
+					{ ...helmetPlan, inventory: { Bars: 8 } },
+					helmetPlan,
+					{ ...helmetPlan, recipeChoice: { Bars: 'bars-furnace' } },
+					{ ...helmetPlan, gather: ['Bars'] },
+					{
+						...helmetPlan,
+						targets: [
+							{ item: 'Helmet', qty: 3 },
+							{ item: 'Barstool', qty: 2 },
+						],
+					},
+				]) {
+					registry.set(SavedPlans.family(game.id), saved)
+					yield* p.expect(graph).toHaveAttribute('aria-busy', 'false')
+					const after = position()
+					expect(after.x).toBeCloseTo(before.x)
+					expect(after.y).toBeCloseTo(before.y)
+					expect(after.scale).toBe(before.scale)
+					moved ||= p.root.get(selected).attrs!.style !== originalPlacement
+				}
+				expect(moved).toBe(true)
+				const camera = Locator.attr('transform', /^translate\(.+ scale\(/)
+				const beforeRemoval = p.root.get(camera).attrs!.transform
+				registry.set(SavedPlans.family(game.id), {
+					...helmetPlan,
+					targets: [{ item: 'Ore', qty: 1 }],
+				})
+				yield* p.expect(selected).toBeAbsent()
+				yield* p.expect(graph).toHaveAttribute('aria-busy', 'false')
+				expect(p.root.get(camera).attrs!.transform).toBe(beforeRemoval)
+				registry.set(SavedPlans.family(game.id), helmetPlan)
+				yield* p.expect(selected).toExist()
+				yield* p.expect(graph).toHaveAttribute('aria-busy', 'false')
+				expect(p.root.get(camera).attrs!.transform).toBe(beforeRemoval)
 			})
 	)
 

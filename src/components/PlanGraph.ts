@@ -500,6 +500,14 @@ export const PlanGraph = Html.component({
 		selected: Schema.NullOr(Schema.String),
 		/** Presentation only; the crafting plan and its totals stay unchanged. */
 		collapsed: Schema.Array(Schema.String),
+		/** Last applied placement, before a query replaces its coordinates. */
+		layoutPositions: Schema.Record(Schema.String, Point),
+		/** Keep the toggled card under the pointer after ELK moves it. */
+		layoutAnchor: Schema.NullOr(
+			Schema.Struct({ item: Schema.String, position: Point })
+		),
+		/** Match the camera's compensation to the cards' layout transition. */
+		layoutGlide: Schema.Boolean,
 		/** A node to centre once the box is measured. */
 		pending: Schema.NullOr(Schema.String),
 	}),
@@ -550,6 +558,9 @@ export const PlanGraph = Html.component({
 		pressedNode: null,
 		hovered: null,
 		collapsed: $.props.initialCollapsed ?? [],
+		layoutPositions: {},
+		layoutAnchor: null,
+		layoutGlide: false,
 		selected: $.props.focus?.item ?? null,
 		pending: $.props.focus?.item ?? null,
 	}),
@@ -583,7 +594,10 @@ export const PlanGraph = Html.component({
 				showFinished,
 				$.model.collapsed
 			)
-		const setCollapsed = (collapsed: ReadonlyArray<string>) => {
+		const setCollapsed = (collapsed: ReadonlyArray<string>, item?: string) => {
+			const anchor = item
+				? laid()?.nodes.find(({ node }) => node.item === item)
+				: undefined
 			const current = layoutOf(
 				$.queries.graph,
 				$.queries.layout,
@@ -593,6 +607,12 @@ export const PlanGraph = Html.component({
 			)
 			return $.evolve({
 				collapsed,
+				layoutAnchor: anchor
+					? { item: anchor.node.item, position: { x: anchor.x, y: anchor.y } }
+					: null,
+				layoutGlide: anchor !== undefined,
+				fitted: anchor ? false : $.model.fitted,
+				pending: null,
 				hovered: null,
 				selected:
 					current && $.model.selected && graphItem(current, $.model.selected)
@@ -604,6 +624,7 @@ export const PlanGraph = Html.component({
 			box
 				? $.evolve({
 						camera: zoomAround(camera, box.width / 2, box.height / 2, factor),
+						layoutGlide: false,
 						fitted: false,
 					})
 				: $.model
@@ -612,31 +633,62 @@ export const PlanGraph = Html.component({
 				setCollapsed(
 					$.model.collapsed.includes(item)
 						? $.model.collapsed.filter((entry) => entry !== item)
-						: [...$.model.collapsed, item]
+						: [...$.model.collapsed, item],
+					item
 				),
 			ClickedExpandAll: () => setCollapsed([]),
 			LayoutChanged: () => {
 				const result = $.queries.layout
 				const current = laid()
 				if (
-					!box ||
 					!current ||
 					!AsyncResult.isSuccess(result) ||
 					!layoutReady() ||
-					result.waiting ||
-					Object.keys($.model.pointers).length > 0
+					result.waiting
 				)
 					return $.model
+				const layoutPositions = result.value.positions
+				if (!box) return $.evolve({ layoutPositions })
+				const selected = $.model.selected
+				const position = selected && $.model.layoutPositions[selected]
+				const anchor =
+					$.model.layoutAnchor ??
+					(!$.model.pending && selected && position
+						? { item: selected, position }
+						: null)
+				const node = anchor && graphItem(current, anchor.item)
+				if (anchor && node)
+					return $.evolve({
+						camera: {
+							...camera,
+							x: camera.x + (anchor.position.x - node.x) * camera.scale,
+							y: camera.y + (anchor.position.y - node.y) * camera.scale,
+						},
+						layoutPositions,
+						layoutAnchor: null,
+						layoutGlide: Object.keys($.model.pointers).length === 0,
+						fitted: false,
+					})
+				if (Object.keys($.model.pointers).length > 0)
+					return $.evolve({ layoutPositions, layoutAnchor: null })
 				const centred = $.model.pending
 					? centreOn(box, current, $.model.pending, camera)
 					: undefined
 				return centred
-					? $.evolve({ camera: centred, fitted: false, pending: null })
+					? $.evolve({
+							camera: centred,
+							fitted: false,
+							pending: null,
+							layoutPositions,
+							layoutAnchor: null,
+						})
 					: $.model.fitted
 						? $.evolve({
 								camera: fitCamera(box, current),
+								layoutPositions,
+								layoutAnchor: null,
 							})
-						: $.model
+						: $.evolve({ layoutPositions, layoutAnchor: null })
 			},
 			Resized: ({ box }) => {
 				const current = laid()
@@ -676,11 +728,19 @@ export const PlanGraph = Html.component({
 				const next = centred
 					? $.evolve({
 							collapsed,
+							layoutAnchor: null,
+							layoutGlide: false,
 							selected: item,
 							camera: centred,
 							fitted: false,
 						})
-					: $.evolve({ collapsed, selected: item, pending: item })
+					: $.evolve({
+							collapsed,
+							layoutAnchor: null,
+							layoutGlide: false,
+							selected: item,
+							pending: item,
+						})
 				return collapsed !== $.model.collapsed
 					? next.emit(PlanGraphEvents.ChangedCollapsed({ items: collapsed }))
 					: next
@@ -694,6 +754,7 @@ export const PlanGraph = Html.component({
 								y - box.top,
 								Math.exp(-deltaY * (pinch ? 0.01 : 0.0015))
 							),
+							layoutGlide: false,
 							fitted: false,
 						})
 					: $.model,
@@ -704,6 +765,7 @@ export const PlanGraph = Html.component({
 				const single = Object.keys(held).length === 0
 				return $.evolve({
 					pointers: { ...held, [pointerId]: { x, y } },
+					layoutGlide: false,
 					moved: single ? 0 : CLICK_SLOP,
 					pressedNode: single ? item : null,
 				})
@@ -782,6 +844,7 @@ export const PlanGraph = Html.component({
 					? $.evolve({
 							camera: fitCamera(box, current),
 							fitted: true,
+							layoutAnchor: null,
 						})
 					: $.model
 			},
@@ -1004,7 +1067,7 @@ export const PlanGraph = Html.component({
 							.attr('transform', `translate(${x} ${y}) scale(${scale})`)
 							// Refitting follows the cards; the user's pans and zooms don't wait.
 							.class(
-								model.fitted &&
+								(model.fitted || model.layoutGlide) &&
 									Object.keys(model.pointers).length === 0 &&
 									'graph-camera-glide'
 							)

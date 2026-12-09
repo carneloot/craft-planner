@@ -1294,14 +1294,41 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 
 					// Two Helmets need 8 Bars; only the 7 owned are taken.
 					yield* p.click(HtmlLocator.role('tab', { name: 'Graph' }))
+					yield* p.mounted(TrackViewport, {
+						_tag: 'Resized',
+						left: 0,
+						top: 0,
+						width: 1000,
+						height: 600,
+					})
+					const helmet = HtmlLocator.role('button', { name: /^Helmet,/ })
+					const position = () => {
+						const [x, y] = p.root
+							.get(helmet)
+							.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
+							.map(Number)
+						const [cx, cy, scale] = p.root
+							.get(Locator.attr('transform', /^translate\(.+ scale\(/))
+							.attrs!.transform!.match(/-?\d+(?:\.\d+)?/g)!
+							.map(Number)
+						return { x: cx! + x! * scale!, y: cy! + y! * scale!, scale }
+					}
+					const expectAnchored = () => {
+						const after = position()
+						expect(after.x).toBeCloseTo(beforeRecord.x)
+						expect(after.y).toBeCloseTo(beforeRecord.y)
+						expect(after.scale).toBe(beforeRecord.scale)
+					}
 					yield* p.keydown(
 						HtmlLocator.role('button', { name: /^Helmet, 2 needed/ }),
 						'Enter'
 					)
+					const beforeRecord = position()
 					yield* p.click(
 						record.pipe(Locator.inside(HtmlLocator.role('dialog')))
 					)
 					expect(inventory()).toEqual({ Ore: 3, Bars: 0, Helmet: 2 })
+					expectAnchored()
 					// The Bars and Ore the Helmets used up fold away until asked for.
 					const usedBars = HtmlLocator.role('button', { name: /^Bars, / })
 					yield* p.expect(usedBars).toBeAbsent()
@@ -1321,6 +1348,7 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 					yield* p
 						.expect(usedBars)
 						.toHaveAccessibleName('Bars, 0 needed. Done. No more needed')
+					expectAnchored()
 					yield* p.click(HtmlLocator.role('tab', { name: 'Steps (0)' }))
 					yield* p
 						.expect(HtmlLocator.role('button', { name: 'Done (2)' }))
