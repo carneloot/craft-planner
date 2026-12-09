@@ -345,7 +345,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Helmet'],
+					targets: [itemId('Helmet')],
 				})
 				yield* p.mounted(TrackViewport, {
 					_tag: 'Resized',
@@ -372,15 +372,18 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				let moved = false
 				const registry = yield* AtomRegistry.AtomRegistry
 				for (const saved of [
-					{ ...helmetPlan, inventory: { Bars: 8 } },
+					{ ...helmetPlan, inventory: { [itemId('Bars')]: 8 } },
 					helmetPlan,
-					{ ...helmetPlan, recipeChoice: { Bars: 'bars-furnace' } },
-					{ ...helmetPlan, gather: ['Bars'] },
+					{
+						...helmetPlan,
+						recipeChoice: { [itemId('Bars')]: recipeId('bars-furnace') },
+					},
+					{ ...helmetPlan, gather: [itemId('Bars')] },
 					{
 						...helmetPlan,
 						targets: [
-							{ item: 'Helmet', qty: 3 },
-							{ item: 'Barstool', qty: 2 },
+							{ item: itemId('Helmet'), qty: 3 },
+							{ item: itemId('Barstool'), qty: 2 },
 						],
 					},
 				]) {
@@ -397,7 +400,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				const beforeRemoval = p.root.get(camera).attrs!.transform
 				registry.set(SavedPlans.family(game.id), {
 					...helmetPlan,
-					targets: [{ item: 'Ore', qty: 1 }],
+					targets: [{ item: itemId('Ore'), qty: 1 }],
 				})
 				yield* p.expect(selected).toBeAbsent()
 				yield* p.expect(graph).toHaveAttribute('aria-busy', 'false')
