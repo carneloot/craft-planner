@@ -26,9 +26,9 @@ export function indexRecipes(
 const indexGroups = new WeakMap<RecipeIndex, IngredientGroups>()
 
 export interface PlanOptions {
-	/** Recipe ID to use per item; the item's first recipe otherwise. */
+	/** Recipe ID to use per item; the first non-explicit recipe otherwise. */
 	readonly recipeChoice: { readonly [item: string]: string }
-	/** Native item to craft for a group shortfall; the first craftable otherwise. */
+	/** Native item to craft for a group shortfall, opting into its recipe if needed. */
 	readonly ingredientChoice?: { readonly [group: string]: string }
 	/** Items to gather even though they have a recipe. */
 	readonly gather: ReadonlyArray<string>
@@ -112,17 +112,31 @@ function expandPlan(
 ): Plan {
 	const groups = options.ingredientGroups ?? indexGroups.get(index) ?? {}
 	const gather = new Set(options.gather)
+	const selectedIngredients = new Set(
+		Object.values(options.ingredientChoice ?? {})
+	)
 	const recipeFor = (item: string): Recipe | undefined => {
 		if (Object.hasOwn(groups, item)) return undefined
 		if (gather.has(item)) return undefined
 		const recipes = index.get(item)
 		const chosen = options.recipeChoice[item]
-		return recipes?.find((recipe) => recipe.id === chosen) ?? recipes?.[0]
+		return (
+			recipes?.find((recipe) => recipe.id === chosen) ??
+			recipes?.find((recipe) => !recipe.explicitOnly) ??
+			(selectedIngredients.has(item) ? recipes?.[0] : undefined)
+		)
 	}
 	const craftOption = (input: Stack) => {
 		if (gather.has(input.item)) return undefined
 		const craftable = ingredientOptions(input, groups).filter((option) =>
-			index.has(option.item)
+			index
+				.get(option.item)
+				?.some(
+					(recipe) =>
+						!recipe.explicitOnly ||
+						recipe.id === options.recipeChoice[option.item] ||
+						option.item === options.ingredientChoice?.[input.item]
+				)
 		)
 		return (
 			craftable.find(

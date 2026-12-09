@@ -243,4 +243,20 @@ function extract_crock_pot(names, json, foods_source, warly_source, nonfoods_sou
 	emit(foods, "cookpot", "COOKPOT", "")
 	emit(nonfoods, "cookpot", "COOKPOT", "")
 	emit(warly, "portablecookpot", "PORTABLECOOKPOT", "masterchef")
+	-- spicedfoods.lua generates these four variants of foods and Warly dishes,
+	-- never nonfoods. It clears stacksize, so even Jellybeans season one at a time.
+	for _, recipes in ipairs({ foods, warly }) do
+		local ids = {}
+		for id in pairs(recipes) do ids[#ids + 1] = id end
+		table.sort(ids)
+		for _, id in ipairs(ids) do
+			for _, spice in ipairs({ "spice_garlic", "spice_sugar", "spice_chili", "spice_salt" }) do
+				local product = id .. "_" .. spice
+				local name = assert(names[string.upper(spice) .. "_FOOD"]):gsub("{food}", assert(names[string.upper(id)]))
+				print(json({ "name", spice, assert(names[string.upper(spice)]) }))
+				print(json({ "name", product, name }))
+				print(json({ "season:" .. product, product, 1, "SEASONING", "masterchef", "", {{ id, 1 }, { spice, 1 }}, {} }))
+			end
+		end
+	end
 end

@@ -32,6 +32,8 @@ export const Recipe = Schema.Struct({
 	inputs: Schema.Array(Stack),
 	/** Crafters and workshops needed, in the order the game lists them. */
 	stations: Schema.Array(Schema.String),
+	/** Trades and conversions used only when the user selects this recipe. */
+	explicitOnly: Schema.optionalKey(Schema.Boolean),
 	/** Crafting duration for one batch, encoded as an ISO 8601 duration. */
 	time: Schema.optionalKey(Schema.DurationFromIsoString),
 })

@@ -62,6 +62,301 @@ describe("bundled Don't Starve Together recipes", () => {
 		])
 	})
 
+	it('includes seasoning, sculptures, sewing, event dishes and level-specific tea trades', () => {
+		expect(
+			game.recipes.filter(({ id }) => id.startsWith('season:'))
+		).toHaveLength(316)
+		expect(index.get('jellybean_spice_salt')?.[0]).toMatchObject({
+			output: { item: 'jellybean_spice_salt', qty: 1 },
+			inputs: [
+				{ item: 'jellybean', qty: 1 },
+				{ item: 'spice_salt', qty: 1 },
+			],
+		})
+		const sculptures = game.recipes.filter(({ id }) =>
+			id.startsWith('chesspiece_')
+		)
+		expect(sculptures).toHaveLength(165)
+		for (const material of ['marble', 'stone', 'moonglass']) {
+			expect(
+				sculptures.find(
+					({ id }) => id === `chesspiece_pawn_builder:${material}`
+				)
+			).toMatchObject({
+				output: { item: `chesspiece_pawn_${material}`, qty: 1 },
+				inputs: [
+					{ item: material === 'stone' ? 'cutstone' : material, qty: 1 },
+					{ item: 'rocks', qty: 2 },
+				],
+			})
+		}
+		expect(game.recipes.filter(({ id }) => id.startsWith('sew:'))).toHaveLength(
+			9
+		)
+		expect(index.get('victorian_blueprint')?.[0]?.inputs).toEqual([
+			{ item: 'yotb_pattern_fragment_1', qty: 1 },
+			{ item: 'yotb_pattern_fragment_2', qty: 1 },
+			{ item: 'yotb_pattern_fragment_3', qty: 1 },
+		])
+		expect(
+			game.recipes.filter(({ id }) => id.startsWith('wintercooking_'))
+		).toHaveLength(18)
+		expect(
+			game.recipes.find(({ id }) => id === 'wintercooking_roastturkey')
+		).toMatchObject({
+			output: { item: 'roastturkey', qty: 1 },
+			stations: ["Masonry Oven (Winter's Feast)"],
+		})
+		const teas = index.get('hermitcrabtea_petals')!
+		expect(teas.map(({ inputs }) => inputs)).toEqual(
+			[8, 6, 4].map((qty) => [
+				{ item: 'messagebottleempty', qty: 1 },
+				{ item: 'petals_dried', qty },
+			])
+		)
+		expect(new Set(teas.map(({ stations }) => stations[0])).size).toBe(3)
+		expect(teas.every(({ explicitOnly }) => explicitOnly)).toBe(true)
+	})
+
+	it('keeps construction prerequisites and skips only stages already owned', () => {
+		expect(
+			game.recipes.filter(({ id }) => id.startsWith('construction:'))
+		).toHaveLength(14)
+		const plan = planCrafting(
+			index,
+			[{ item: 'cotl_tabernacle_level3', qty: 1 }],
+			{
+				recipeChoice: {},
+				gather: [],
+				inventory: { cotl_tabernacle_level1: 1 },
+			}
+		)
+		expect(
+			Object.fromEntries(plan.raw.map(({ item, qty }) => [item, qty]))
+		).toEqual({
+			goldnugget: 10,
+			rocks: 45,
+			log: 2,
+		})
+		const skipped = planCrafting(
+			index,
+			[{ item: 'cotl_tabernacle_level3', qty: 1 }],
+			{
+				recipeChoice: {},
+				gather: [],
+				inventory: { cotl_tabernacle_level2: 1 },
+			}
+		)
+		expect(
+			Object.fromEntries(skipped.raw.map(({ item, qty }) => [item, qty]))
+		).toEqual({
+			goldnugget: 10,
+			rocks: 30,
+			log: 1,
+		})
+		expect(
+			index.get('multiplayer_portal_moonrock_constr')?.[0]?.inputs
+		).toEqual([
+			{ item: 'multiplayer_portal', qty: 1 },
+			{ item: 'multiplayer_portal_moonrock_constr_plans', qty: 1 },
+		])
+		expect(index.get('hermithotspring')?.[0]?.inputs).toContainEqual({
+			item: 'shovel',
+			qty: 1,
+		})
+	})
+
+	it('uses fixed bird, fermentation and compost yields with mixed owned ingredients', () => {
+		expect(
+			game.recipes.find(({ id }) => id === 'bird:monstermeat')
+		).toMatchObject({
+			output: { item: 'bird_egg', qty: 1 },
+			explicitOnly: true,
+			inputs: [{ item: 'monstermeat', qty: 1 }],
+			stations: ['Birdcage (normal bird) (from Monster Meat)'],
+		})
+		expect(game.recipes.find(({ id }) => id === 'bird:carrot')?.output).toEqual(
+			{ item: 'carrot_seeds', qty: 1 }
+		)
+		expect(index.get('soil_amender_fermented')?.[0]?.inputs).toEqual([
+			{ item: 'soil_amender', qty: 1 },
+		])
+		expect(
+			craftChange(
+				index.get('compost')![0]!,
+				4,
+				{
+					cutgrass: 1,
+					twigs: 2,
+					petals: 1,
+					log: 1,
+					hambat: 1,
+					carrot_seeds: 1,
+					spoiled_food: 1,
+				},
+				game.ingredientGroups
+			)
+		).toEqual({
+			cutgrass: -1,
+			twigs: -2,
+			petals: -1,
+			log: -1,
+			hambat: -1,
+			carrot_seeds: -1,
+			spoiled_food: -1,
+			compost: 4,
+		})
+		expect(
+			planCrafting(index, [{ item: 'compost', qty: 1 }], {
+				recipeChoice: {},
+				gather: [],
+				inventory: {},
+			}).raw
+		).toEqual([{ item: 'cave_banana', qty: 2 }])
+	})
+
+	it('groups Pig King offerings by verified gold yield and opts in before spending them', () => {
+		const trades = game.recipes.filter(({ id }) => id.startsWith('pigking:'))
+		expect(trades).toHaveLength(10)
+		for (const [qty, member] of [
+			[1, 'meat'],
+			[2, 'manrabbit_tail'],
+			[3, 'trinket_46'],
+			[4, 'trinket_1'],
+			[5, 'eel'],
+			[6, 'trinket_2'],
+			[7, 'trinket_9'],
+			[8, 'cotl_trinket'],
+			[9, 'trinket_26'],
+			[15, 'vault_pillar_guard_piece_1'],
+		] as const) {
+			const group = `group:dst-pig-king-gold-${qty}`
+			expect(trades.find((recipe) => recipe.output.qty === qty)).toMatchObject({
+				explicitOnly: true,
+				inputs: [{ item: qty === 9 ? member : group, qty: 1 }],
+			})
+			if (qty !== 9) {
+				expect(game.ingredientGroups?.[group]).toMatchObject({
+					mode: 'units',
+					members: expect.arrayContaining([member]),
+				})
+			}
+		}
+		const members = trades.flatMap((recipe) => {
+			const group = game.ingredientGroups?.[recipe.inputs[0]!.item]
+			return group?.mode === 'units' ? group.members : [recipe.inputs[0]!.item]
+		})
+		for (const rejected of [
+			'monstermeat',
+			'cookedmonstermeat',
+			'humanmeat',
+			'barnacle',
+			'froglegs',
+		]) {
+			expect(members).not.toContain(rejected)
+		}
+		const options = {
+			recipeChoice: {},
+			gather: [],
+			inventory: { goldnugget: 1, trinket_2: 1 },
+		}
+		const targets = [{ item: 'goldnugget', qty: 14 }]
+		expect(planCrafting(index, targets, options).raw).toEqual([
+			{ item: 'goldnugget', qty: 13 },
+		])
+		const group = 'group:dst-pig-king-gold-6'
+		const recipe = trades.find(({ output }) => output.qty === 6)!
+		const plan = planCrafting(index, targets, {
+			...options,
+			recipeChoice: { goldnugget: recipe.id },
+		})
+		expect(plan.raw).toEqual([{ item: group, qty: 2 }])
+		expect(
+			plan.nodes.find(({ item }) => item === group)?.inventoryUsed
+		).toEqual([{ item: 'trinket_2', qty: 1 }])
+		expect(plan.nodes.find(({ item }) => item === 'goldnugget')).toMatchObject({
+			crafts: 3,
+			surplus: 5,
+		})
+		expect(
+			craftChange(recipe, 18, { trinket_2: 3 }, game.ingredientGroups)
+		).toEqual({
+			trinket_2: -3,
+			goldnugget: 18,
+		})
+	})
+
+	it('uses mixed eligible Antlion offerings and pig food without accepting special rewards or raw nuts', () => {
+		const antlion = index
+			.get('townportaltalisman')!
+			.find(({ id }) => id.startsWith('antlion:'))!
+		const pig = index.get('poop')!.find(({ id }) => id.startsWith('feedpig:'))!
+		for (const recipe of [antlion, pig]) {
+			expect(recipe.explicitOnly).toBe(true)
+			expect(
+				planCrafting(index, [{ item: recipe.output.item, qty: 2 }], {
+					recipeChoice: {},
+					gather: [],
+					inventory: {},
+				}).raw
+			).toEqual([{ item: recipe.output.item, qty: 2 }])
+		}
+		const offerings = game.ingredientGroups?.['group:dst-antlion-offerings']
+		expect(offerings).toMatchObject({
+			mode: 'units',
+			members: expect.arrayContaining([
+				'bird_egg',
+				'trinket_1',
+				'trinket_46',
+				'vault_pillar_guard_piece_3',
+			]),
+		})
+		if (offerings?.mode !== 'units') throw new Error('Expected unit offerings')
+		for (const rejected of [
+			'antliontrinket',
+			'cotl_trinket',
+			'heatrock',
+			'bird_egg_cooked',
+			'rocks',
+		]) {
+			expect(offerings.members).not.toContain(rejected)
+		}
+		expect(
+			craftChange(
+				antlion,
+				2,
+				{ bird_egg: 1, trinket_1: 1 },
+				game.ingredientGroups
+			)
+		).toEqual({
+			bird_egg: -1,
+			trinket_1: -1,
+			townportaltalisman: 2,
+		})
+		expect(
+			craftChange(
+				pig,
+				3,
+				{ acorn: 4, petals: 1, carrot_cooked: 1, durian: 1 },
+				game.ingredientGroups
+			)
+		).toEqual({
+			petals: -1,
+			carrot_cooked: -1,
+			durian: -1,
+			poop: 3,
+		})
+		const plan = planCrafting(index, [{ item: 'townportaltalisman', qty: 3 }], {
+			recipeChoice: { townportaltalisman: antlion.id },
+			gather: [],
+			inventory: { townportaltalisman: 1, bird_egg: 1, trinket_1: 1 },
+		})
+		expect(plan.raw).toEqual([])
+		expect(
+			plan.nodes.find(({ item }) => item === 'townportaltalisman')?.crafts
+		).toBe(2)
+	})
+
 	it('rounds cooking yields after stock and expands crafted cooking ingredients', () => {
 		const plan = planCrafting(
 			index,
@@ -80,9 +375,8 @@ describe("bundled Don't Starve Together recipes", () => {
 			Object.fromEntries(plan.raw.map(({ item, qty }) => [item, qty]))
 		).toEqual({
 			royal_jelly: 2,
-			berries: 6,
-			'group:dst-hearty-meat': 1,
-			'group:dst-berries-or-ice': 11,
+			berries: 17,
+			meat: 1,
 			saltrock: 1,
 			rocks: 2,
 			nitre: 1,
@@ -94,7 +388,7 @@ describe("bundled Don't Starve Together recipes", () => {
 		})
 		expect(
 			Object.fromEntries(rounded.raw.map(({ item, qty }) => [item, qty]))
-		).toEqual({ royal_jelly: 3, 'group:dst-berries-or-ice': 9 })
+		).toEqual({ royal_jelly: 3, berries: 9 })
 	})
 
 	it('shares mixed native stock across overlapping cooking groups without counting it twice', () => {
@@ -122,13 +416,115 @@ describe("bundled Don't Starve Together recipes", () => {
 			gather: [],
 			inventory: { ...inventory, smallmeat: 0 },
 		})
-		expect(short.raw).toHaveLength(1)
-		expect(short.raw[0]?.qty).toBe(1)
-		expect([
-			'group:dst-hearty-meat',
-			'group:dst-large-meat',
-			'group:dst-meat',
-		]).toContain(short.raw[0]?.item)
+		expect(short.raw).toEqual([{ item: 'meat', qty: 1 }])
+	})
+
+	it('includes one-for-one fire cooking and drying with distinct alternate sources', () => {
+		const processing = game.recipes.filter(({ id }) => /^(cook|dry):/.test(id))
+		expect(processing.filter(({ id }) => id.startsWith('cook:'))).toHaveLength(
+			93
+		)
+		expect(processing.filter(({ id }) => id.startsWith('dry:'))).toHaveLength(
+			21
+		)
+		for (const recipe of processing) {
+			expect(recipe.output.qty).toBe(1)
+			expect(recipe.inputs).toHaveLength(1)
+			expect(recipe.inputs[0]?.qty).toBe(1)
+			expect(recipe.stations.join(' ')).toMatch(
+				recipe.id.startsWith('cook:')
+					? /^Fire \(from .+\)$/
+					: /^Drying Rack \(from .+\)$/
+			)
+		}
+		for (const [id, product] of [
+			['cook:meat', 'cookedmeat'],
+			['cook:corn', 'corn_cooked'],
+			['cook:bird_egg', 'bird_egg_cooked'],
+			['cook:carrot_seeds', 'seeds_cooked'],
+			['cook:oceanfish_small_5_inv', 'corn_cooked'],
+			['cook:oceanfish_small_6_inv', 'plantmeat_cooked'],
+			['cook:oceanfish_medium_8_inv', 'fishmeat_cooked'],
+			['dry:batwing', 'smallmeat_dried'],
+			['dry:fish', 'fishmeat_small_dried'],
+			['dry:fishmeat', 'fishmeat_dried'],
+			['dry:kelp', 'kelp_dried'],
+			['dry:petals', 'petals_dried'],
+		]) {
+			expect(game.recipes.find((recipe) => recipe.id === id)?.output.item).toBe(
+				product
+			)
+		}
+		expect(index.get('smallmeat_dried')?.map(({ id }) => id)).toEqual([
+			'dry:smallmeat',
+			'dry:drumstick',
+			'dry:batwing',
+			'dry:batnose',
+			'dry:froglegs',
+		])
+		expect(
+			index.get('smallmeat_dried')?.map(({ stations }) => stations[0])
+		).toEqual([
+			'Drying Rack (from Morsel)',
+			'Drying Rack (from Drumstick)',
+			'Drying Rack (from Batilisk Wing)',
+			'Drying Rack (from Naked Nostrils)',
+			'Drying Rack (from Frog Legs)',
+		])
+		// Rabbit cooking depends on sanity, rather than having a fixed product.
+		expect(game.recipes.some(({ id }) => id === 'cook:rabbit')).toBe(false)
+	})
+
+	it('expands processing chains after stock, honors alternate drying sources and gather overrides', () => {
+		const targets = [
+			{ item: 'meat_dried', qty: 3 },
+			{ item: 'cookedmeat', qty: 2 },
+			{ item: 'kelp_dried', qty: 2 },
+			{ item: 'smallmeat_dried', qty: 5 },
+		]
+		const options = {
+			recipeChoice: { smallmeat_dried: 'dry:froglegs' },
+			gather: [],
+			inventory: {
+				meat_dried: 1,
+				cookedmeat: 1,
+				meat: 2,
+				smallmeat_dried: 1,
+				froglegs: 2,
+			},
+		}
+		const plan = planCrafting(index, targets, options)
+		expect(
+			Object.fromEntries(plan.raw.map(({ item, qty }) => [item, qty]))
+		).toEqual({
+			meat: 1,
+			kelp: 2,
+			froglegs: 2,
+		})
+		expect(
+			craftChange(
+				index.get('smallmeat_dried')!.find(({ id }) => id === 'dry:froglegs')!,
+				2,
+				{ froglegs: 2 },
+				game.ingredientGroups
+			)
+		).toEqual({ froglegs: -2, smallmeat_dried: 2 })
+		const gathered = planCrafting(index, [{ item: 'kelp_dried', qty: 3 }], {
+			...options,
+			gather: ['kelp_dried'],
+			inventory: { kelp_dried: 1 },
+		})
+		expect(gathered.raw).toEqual([{ item: 'kelp_dried', qty: 2 }])
+		const meal = planCrafting(index, [{ item: 'meatballs', qty: 2 }], {
+			recipeChoice: {},
+			gather: [],
+			inventory: { meat_dried: 1, berries: 6 },
+			ingredientChoice: { 'group:dst-hearty-meat': 'meat_dried' },
+		})
+		expect(meal.raw).toEqual([{ item: 'meat', qty: 1 }])
+		expect(
+			meal.nodes.find(({ item }) => item === 'meat_dried')?.recipe?.id
+		).toBe('dry:meat')
 	})
 
 	it('records the actual raw, cooked and dried ingredients used for grouped dishes', () => {

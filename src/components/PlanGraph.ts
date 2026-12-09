@@ -694,7 +694,16 @@ function alternativeGraph(
 	for (const junction of selected.nodes) {
 		const choice = junction.choice
 		if (!choice || junction.needed <= junction.fromInventory) continue
-		const craftable = choice.options.filter((option) => index.has(option.item))
+		const craftable = choice.options.filter((option) =>
+			index
+				.get(option.item)
+				?.some(
+					(recipe) =>
+						!recipe.explicitOnly ||
+						recipe.id === saved.recipeChoice[option.item] ||
+						option.item === saved.ingredientChoice?.[choice.group]
+				)
+		)
 		const chosen =
 			craftable.find(
 				(option) => option.item === saved.ingredientChoice?.[choice.group]

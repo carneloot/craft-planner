@@ -114,7 +114,10 @@ const PlannerMessage = UiSchema.TaggedEnum({
 	ClickedHideDone: { hide: Schema.Boolean },
 	UpdatedOwned: { item: Schema.String, value: Schema.String },
 	ClickedGatherInstead: { item: Schema.String },
-	ClickedCraft: { item: Schema.String },
+	ClickedCraft: {
+		item: Schema.String,
+		recipeId: Schema.String,
+	},
 	PickedRecipe: { item: Schema.String, recipeId: Schema.String },
 	PickedIngredient: { group: Schema.String, item: Schema.String },
 	ClickedTab: { tab: Tab },
@@ -257,6 +260,10 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 			return {
 				...saved,
 				gather: saved.gather.filter((entry) => entry !== message.item),
+				recipeChoice: {
+					...saved.recipeChoice,
+					[message.item]: message.recipeId,
+				},
 			}
 		case 'PickedRecipe':
 			return {
@@ -879,12 +886,18 @@ export const Planner = Html.component({
 														.children(
 															ShowButton(stack.item),
 															index.has(stack.item) &&
-																saved.gather.includes(stack.item) &&
+																(saved.gather.includes(stack.item) ||
+																	index
+																		.get(stack.item)
+																		?.every((recipe) => recipe.explicitOnly)) &&
 																Button(
 																	h,
 																	'Craft',
 																	PlannerMessage.ClickedCraft({
 																		item: stack.item,
+																		recipeId:
+																			saved.recipeChoice[stack.item] ??
+																			index.get(stack.item)![0]!.id,
 																	}),
 																	'ghost'
 																)
@@ -1066,7 +1079,12 @@ export const Planner = Html.component({
 												RequestedGatherInstead: ({ item }) =>
 													PlannerMessage.ClickedGatherInstead({ item }),
 												RequestedCraft: ({ item }) =>
-													PlannerMessage.ClickedCraft({ item }),
+													PlannerMessage.ClickedCraft({
+														item,
+														recipeId:
+															saved.recipeChoice[item] ??
+															index.get(item)![0]!.id,
+													}),
 												RequestedRecipe: ({ item, recipeId }) =>
 													PlannerMessage.PickedRecipe({ item, recipeId }),
 												RequestedIngredient: ({ group, item }) =>

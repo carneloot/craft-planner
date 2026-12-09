@@ -58,6 +58,61 @@ const raw = (result: ReturnType<typeof plan>) =>
 	Object.fromEntries(result.raw.map((stack) => [stack.item, stack.qty]))
 
 describe('planCrafting', () => {
+	it('uses opt-in recipes only when selected, including group alternatives', () => {
+		const list = [
+			{ ...recipe('trade', ['Wood', 2], [['Coins', 3]]), explicitOnly: true },
+			recipe('boards', ['Boards', 1], [['Wood', 4]]),
+			recipe('fire', ['Fire', 1], [['Fuel', 2]]),
+		]
+		expect(raw(plan([['Boards', 1]], {}, list))).toEqual({ Wood: 4 })
+		expect(raw(plan([['Wood', 3]], {}, list))).toEqual({ Wood: 3 })
+		expect(
+			raw(
+				plan(
+					[['Boards', 1]],
+					{
+						recipeChoice: { Wood: 'trade' },
+						inventory: { Wood: 1 },
+					},
+					list
+				)
+			)
+		).toEqual({ Coins: 6 })
+		const ingredientGroups: IngredientGroups = {
+			Fuel: { mode: 'units', members: ['Wood', 'Coal'] },
+		}
+		expect(raw(plan([['Fire', 1]], { ingredientGroups }, list))).toEqual({
+			Fuel: 2,
+		})
+		expect(
+			raw(
+				plan(
+					[['Fire', 1]],
+					{
+						ingredientGroups,
+						recipeChoice: { Wood: 'trade' },
+					},
+					list
+				)
+			)
+		).toEqual({ Coins: 3 })
+		expect(
+			raw(
+				plan(
+					[['Fire', 1]],
+					{
+						ingredientGroups,
+						ingredientChoice: { Fuel: 'Wood' },
+					},
+					list
+				)
+			)
+		).toEqual({ Coins: 3 })
+		// A normal recipe remains the default even when an opt-in trade is first.
+		list.push(recipe('wood', ['Wood', 1], [['Logs', 1]]))
+		expect(raw(plan([['Boards', 1]], {}, list))).toEqual({ Logs: 4 })
+	})
+
 	it('credits active output without owning it or requiring its consumed ingredients again', () => {
 		const list = [
 			recipe('powder', ['Black Powder', 1], [['Nitrate', 7]]),
