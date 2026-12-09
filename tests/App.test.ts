@@ -116,7 +116,7 @@ layer(
 					...emptyPlan,
 					inventory: { Wood: 7 },
 				})
-				yield* p.fire(HtmlLocator.role('tab', { name: 'Plan 2' }), 'dblclick')
+				yield* p.click(HtmlLocator.role('button', { name: 'Rename Plan 2' }))
 				yield* p
 					.expect(HtmlLocator.role('textbox', { name: 'Plan name' }))
 					.toBeFocused()
@@ -124,7 +124,10 @@ layer(
 					HtmlLocator.role('textbox', { name: 'Plan name' }),
 					'Furniture'
 				)
-				yield* p.click(HtmlLocator.role('button', { name: 'Save name' }))
+				yield* p.submit(HtmlLocator.role('textbox', { name: 'Plan name' }))
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Rename Furniture' }))
+					.toBeFocused()
 				yield* p.type(
 					HtmlLocator.role('combobox', { name: 'Search an item to craft' }),
 					'barstool'
@@ -160,7 +163,7 @@ layer(
 					.expect(HtmlLocator.role('tab', { name: 'Furniture' }))
 					.toExist()
 				yield* p.click(HtmlLocator.role('button', { name: 'Close Furniture' }))
-				yield* p.click(HtmlLocator.role('button', { name: 'Close this plan' }))
+				yield* p.click(HtmlLocator.role('button', { name: 'Close plan' }))
 				yield* p
 					.expect(HtmlLocator.role('tab', { name: 'Furniture' }))
 					.toBeAbsent()
@@ -179,7 +182,7 @@ layer(
 				yield* p
 					.expect(HtmlLocator.role('tab', { name: 'Plan 2' }))
 					.toHaveAttributes({ 'aria-selected': 'true' })
-				yield* p.click(HtmlLocator.role('button', { name: 'Close this plan' }))
+				yield* p.click(HtmlLocator.role('button', { name: 'Close plan' }))
 				yield* p
 					.expect(HtmlLocator.role('tab', { name: 'Plan 1' }))
 					.toBeAbsent()
