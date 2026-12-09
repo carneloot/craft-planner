@@ -59,7 +59,7 @@ import {
 import { LiveStock, pauseReasonFor } from './Inventory.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { Focus, PlanGraph } from './PlanGraph.ts'
-import { catalogFor, kindsFor, planArgs, planFor } from './plans.ts'
+import { catalogFor, kindsFor, planArgs } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
 import {
 	Button,
@@ -501,11 +501,9 @@ export const Planner = Html.component({
 				return $.evolve({ graphCollapsed: message.items })
 			case 'ClickedShow': {
 				const tab = $.model.tab === 'uses' ? 'graph' : $.model.tab
-				const game = $.queries.game
-				const node = AsyncResult.isSuccess(game)
-					? planFor(catalogFor(game.value), $.reads.saved).nodes.find(
-							(node) => node.item === message.item
-						)
+				const planned = $.queries.plan
+				const node = AsyncResult.isSuccess(planned)
+					? planned.value.nodes.find((node) => node.item === message.item)
 					: undefined
 				// A finished item is folded away, so showing it unfolds the rest.
 				const finished =
