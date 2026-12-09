@@ -3,7 +3,7 @@ import { type GameData, type Recipe, itemName } from '#domain/Recipe'
 import { usesOf } from '#domain/uses'
 import type { Html } from 'effect/ui/html'
 
-import { indexFor, kindsFor, usesIndexFor } from './plans.ts'
+import { catalogFor, kindsFor, usesIndexFor } from './plans.ts'
 import { Button, formatQty, kindClass, SectionTitle } from './ui.ts'
 
 const stations = (recipe: Recipe) => recipe.stations.join(' + ') || 'By hand'
@@ -26,7 +26,7 @@ export function UsesView<M>(
 	const total =
 		new Set(direct.map((recipe) => recipe.output.item)).size +
 		further.reduce((sum, items) => sum + items.length, 0)
-	const kindOf = kindsFor(indexFor(options.game))
+	const kindOf = kindsFor(catalogFor(options.game))
 	const ItemLink = (item: string) =>
 		h.button
 			.attrs({ type: 'button', title: `Show what ${nameOf(item)} is used for` })

@@ -17,7 +17,8 @@ import {
 	replaceInventory,
 	workstationInProgress,
 } from '../../src/domain/inventory.ts'
-import { indexRecipes, planCrafting } from '../../src/domain/plan.ts'
+import { planCrafting } from '../../src/domain/plan.ts'
+import { catalogOf } from '../../src/domain/planning/catalog.ts'
 import { game, helmetPlan, uiLayer } from '../fixtures.ts'
 
 const snapshot: InventorySnapshot = {
@@ -281,7 +282,7 @@ it.each([
 			{},
 			game
 		)
-		const plan = planCrafting(indexRecipes(game.recipes), helmetPlan.targets, {
+		const plan = planCrafting(catalogOf(game.recipes), helmetPlan.targets, {
 			...helmetPlan,
 			inventory: preview.inventory,
 		})

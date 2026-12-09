@@ -1,10 +1,6 @@
 import { groupMembers, ingredientOptions } from '#domain/ingredients'
-import {
-	planCrafting,
-	type Plan,
-	type PlanNode,
-	type RecipeIndex,
-} from '#domain/plan'
+import { planCrafting, type Plan, type PlanNode } from '#domain/plan'
+import type { Catalog } from '#domain/planning/catalog'
 import { recipePolicy } from '#domain/planning/policy'
 import { groupUnits } from '#domain/planning/units'
 import {
@@ -45,7 +41,7 @@ import {
 	type LayoutInput,
 	LayoutGraph,
 } from './LayoutGraph.ts'
-import { indexFor, kindsFor, planFor } from './plans.ts'
+import { catalogFor, kindsFor, planFor } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
 import { TrackViewport } from './TrackViewport.ts'
 import {
@@ -363,13 +359,13 @@ function supplyChain(plan: GraphPlan, item: string): ReadonlySet<string> {
 const truncate = (text: string, max: number) =>
 	text.length > max ? `${text.slice(0, max - 1)}…` : text
 
-function subtitle(node: GraphNode, index: RecipeIndex): string {
+function subtitle(node: GraphNode, catalog: Catalog): string {
 	if (node.alternative)
-		return `Alternative · ${subtitle({ ...node, alternative: undefined }, index)}`
+		return `Alternative · ${subtitle({ ...node, alternative: undefined }, catalog)}`
 	if (node.spare)
 		return node.spare === 'owned'
 			? 'Owned, not used'
-			: index.has(node.item)
+			: catalog.recipes.has(node.item)
 				? 'Craftable alternative'
 				: 'Not owned'
 	const choice = node.choice
@@ -600,7 +596,7 @@ function fullGraphFor(
 ) {
 	const targets = new Set(saved.targets.map((target) => target.item))
 	const selected = choiceGraph(
-		planFor(indexFor(game), saved, inProgress),
+		planFor(catalogFor(game), saved, inProgress),
 		game.ingredientGroups ?? {},
 		saved.inventory,
 		targets
@@ -621,8 +617,8 @@ function alternativeGraph(
 ): GraphPlan {
 	const cached = alternativeGraphs.get(selected)
 	if (cached) return cached
-	const index = indexFor(game)
-	const policy = recipePolicy(index, game.ingredientGroups ?? {}, saved)
+	const catalog = catalogFor(game)
+	const policy = recipePolicy(catalog, saved)
 	const nodes = [...selected.nodes]
 	let edges = [...selected.edges]
 	for (const junction of selected.nodes) {
@@ -639,7 +635,7 @@ function alternativeGraph(
 		for (const option of craftable) {
 			if (option === chosen) continue
 			const switched = choiceGraph(
-				planCrafting(index, saved.targets, {
+				planCrafting(catalog, saved.targets, {
 					...saved,
 					inProgress,
 					ingredientChoice: {
@@ -1113,7 +1109,7 @@ export const PlanGraph = Html.component({
 				)
 		const nameOf = (item: string) =>
 			itemName(game.value, item.split('\u0000')[0]!)
-		const index = indexFor(game.value)
+		const catalog = catalogFor(game.value)
 		const showFinished = h.props.showFinished ?? false
 		const full = fullGraphFor(game.value, h.reads.saved, h.props.inProgress)
 		const shown = graphFor(
@@ -1143,8 +1139,8 @@ export const PlanGraph = Html.component({
 			])
 		)
 		const itemKind = kindsFor(
-			index,
-			planFor(index, h.reads.saved, h.props.inProgress),
+			catalog,
+			planFor(catalog, h.reads.saved, h.props.inProgress),
 			h.reads.saved.targets
 		)
 		const kindOf = (item: string) => itemKind(item.split('\u0000')[0]!)
@@ -1405,7 +1401,7 @@ export const PlanGraph = Html.component({
 														: {
 																role: 'button',
 																tabindex: '0',
-																'aria-label': `${nameOf(node.item)}${node.choice ? ` for ${node.choice.consumers.map(nameOf).join(', ')}` : ''}, ${node.spare ? `${formatQty(owned)} owned` : `${formatQty(node.needed)} needed`}. ${done ? 'Done. ' : ''}${subtitle(node, index)}${activity ? `. ${activity.label}` : ''}${collection ? `. ${collection.label}` : ''}`,
+																'aria-label': `${nameOf(node.item)}${node.choice ? ` for ${node.choice.consumers.map(nameOf).join(', ')}` : ''}, ${node.spare ? `${formatQty(owned)} owned` : `${formatQty(node.needed)} needed`}. ${done ? 'Done. ' : ''}${subtitle(node, catalog)}${activity ? `. ${activity.label}` : ''}${collection ? `. ${collection.label}` : ''}`,
 																'aria-pressed': isSelected ? 'true' : 'false',
 																'aria-description': `Press Enter to edit.${activity ? ` ${activity.detail}` : ''}${collection ? ` ${collection.detail}` : ''}`,
 															}
@@ -1559,7 +1555,7 @@ export const PlanGraph = Html.component({
 															})
 															.children(
 																truncate(
-																	`${done ? 'Done · ' : ''}${subtitle(node, index)}`,
+																	`${done ? 'Done · ' : ''}${subtitle(node, catalog)}`,
 																	(canCollapse ? 26 : 34) - (done ? 3 : 0)
 																)
 															),
@@ -1660,7 +1656,7 @@ export const PlanGraph = Html.component({
 						h,
 						selected,
 						full.plan,
-						index,
+						catalog,
 						h.reads.saved,
 						h.reads.settings.productionSpeed,
 						game.value,
@@ -1757,7 +1753,7 @@ function NodePanel<M extends PlanGraphMessage>(
 	h: Html.H<M>,
 	node: GraphNode,
 	plan: GraphPlan,
-	index: RecipeIndex,
+	catalog: Catalog,
 	saved: SavedPlan,
 	speed: number,
 	game: GameData,
@@ -1796,7 +1792,7 @@ function NodePanel<M extends PlanGraphMessage>(
 				h.p
 					.class('text-xs text-muted-foreground')
 					.children(
-						`${formatQty(node.needed)} if selected · ${subtitle(node, index)}`
+						`${formatQty(node.needed)} if selected · ${subtitle(node, catalog)}`
 					),
 				h.p
 					.class('text-xs text-muted-foreground')
@@ -1823,9 +1819,9 @@ function NodePanel<M extends PlanGraphMessage>(
 	const group = choice ? undefined : game.ingredientGroups?.[node.item]
 	const members = groupMembers(group)
 	const duration = stepDuration(node, speed)
-	const options = index.get(node.item) ?? []
+	const options = catalog.recipes.get(node.item) ?? []
 	const craftable = (choice?.options ?? []).filter((option) =>
-		index.has(option.item)
+		catalog.recipes.has(option.item)
 	)
 	const alternativeGroups = node.spare
 		? [
@@ -1857,7 +1853,7 @@ function NodePanel<M extends PlanGraphMessage>(
 					h.p
 						.class('text-xs text-muted-foreground')
 						.children(
-							`${formatQty(node.needed)} needed${choice ? ` for ${choice.consumers.map((item) => itemName(game, item)).join(', ')}` : ''} · ${subtitle(node, index)}`
+							`${formatQty(node.needed)} needed${choice ? ` for ${choice.consumers.map((item) => itemName(game, item)).join(', ')}` : ''} · ${subtitle(node, catalog)}`
 						)
 				),
 				h.button
@@ -2031,13 +2027,13 @@ function NodePanel<M extends PlanGraphMessage>(
 						message(PlanGraphMessage.ClickedGatherInstead({ item: node.item }))
 					)
 				: !node.spare &&
-						index.has(node.item) &&
+						catalog.recipes.has(node.item) &&
 						Button(
 							h,
 							'Craft instead',
 							message(PlanGraphMessage.ClickedCraft({ item: node.item }))
 						),
-			index.has(node.item) &&
+			catalog.recipes.has(node.item) &&
 				alternativeGroups.map((group) =>
 					Button(
 						h,

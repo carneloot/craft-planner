@@ -3,35 +3,16 @@ import {
 	groupMembers,
 	type IngredientNeed,
 } from './ingredients.ts'
+import type { Catalog } from './planning/catalog.ts'
 import { type PlanChoices, recipePolicy } from './planning/policy.ts'
 import { groupUnits } from './planning/units.ts'
-import type { IngredientGroups, Recipe, Stack } from './Recipe.ts'
-
-export type RecipeIndex = Map<string, ReadonlyArray<Recipe>>
-
-export function indexRecipes(
-	recipes: ReadonlyArray<Recipe>,
-	groups: IngredientGroups = {}
-): RecipeIndex {
-	const index: RecipeIndex = new Map()
-	indexGroups.set(index, groups)
-	for (const recipe of recipes) {
-		index.set(recipe.output.item, [
-			...(index.get(recipe.output.item) ?? []),
-			recipe,
-		])
-	}
-	return index
-}
-
-const indexGroups = new WeakMap<RecipeIndex, IngredientGroups>()
+import type { Recipe, Stack } from './Recipe.ts'
 
 export interface PlanOptions extends PlanChoices {
 	/** Items already owned, used before crafting or gathering more. */
 	readonly inventory: { readonly [item: string]: number }
 	/** Active batch output whose ingredients have already been consumed. Not owned. */
 	readonly inProgress?: Readonly<Record<string, number>>
-	readonly ingredientGroups?: IngredientGroups
 }
 
 export interface PlanNode {
@@ -82,31 +63,32 @@ export interface Plan {
  * need Copper Bars share one smelting run instead of rounding up twice.
  */
 export function planCrafting(
-	index: RecipeIndex,
+	catalog: Catalog,
 	targets: ReadonlyArray<Stack>,
 	options: PlanOptions
 ): Plan {
-	const stockPlan = expandPlan(index, targets, options)
-	const groups = options.ingredientGroups ?? indexGroups.get(index) ?? {}
+	const stockPlan = expandPlan(catalog, targets, options)
 	return stockPlan.nodes.some(
 		(node) =>
 			node.gather > 0 &&
 			!options.gather.includes(node.item) &&
-			groupMembers(groups[node.item]).some((item) => index.has(item))
+			groupMembers(catalog.groups[node.item]).some((item) =>
+				catalog.recipes.has(item)
+			)
 	)
-		? expandPlan(index, targets, options, stockPlan)
+		? expandPlan(catalog, targets, options, stockPlan)
 		: stockPlan
 }
 
 /** Reserve exact and shared stock before adding recipes for group shortfalls. */
 function expandPlan(
-	index: RecipeIndex,
+	catalog: Catalog,
 	targets: ReadonlyArray<Stack>,
 	options: PlanOptions,
 	stockPlan?: Plan
 ): Plan {
-	const groups = options.ingredientGroups ?? indexGroups.get(index) ?? {}
-	const { recipeFor, craftOption } = recipePolicy(index, groups, options)
+	const { groups } = catalog
+	const { recipeFor, craftOption } = recipePolicy(catalog, options)
 	const inputsFor = (item: string): ReadonlyArray<Stack> => {
 		const group = groups[item]
 		if (!stockPlan || !group) return recipeFor(item)?.inputs ?? []

@@ -1,6 +1,6 @@
 import { ingredientOptions } from '../ingredients.ts'
-import type { RecipeIndex } from '../plan.ts'
-import type { IngredientGroups, Recipe, Stack } from '../Recipe.ts'
+import type { Recipe, Stack } from '../Recipe.ts'
+import type { Catalog } from './catalog.ts'
 
 export interface PlanChoices {
 	/** Recipe ID to use per item; the first non-explicit recipe otherwise. */
@@ -22,8 +22,7 @@ export interface RecipePolicy {
 
 /** Every rule for which recipe or group option the plan uses. */
 export function recipePolicy(
-	index: RecipeIndex,
-	groups: IngredientGroups,
+	{ recipes, groups }: Catalog,
 	choices: PlanChoices
 ): RecipePolicy {
 	const gather = new Set(choices.gather)
@@ -32,7 +31,7 @@ export function recipePolicy(
 	)
 	const craftOptions = (input: Stack) =>
 		ingredientOptions(input, groups).filter((option) =>
-			index
+			recipes
 				.get(option.item)
 				?.some(
 					(recipe) =>
@@ -45,12 +44,12 @@ export function recipePolicy(
 		recipeFor: (item) => {
 			if (Object.hasOwn(groups, item)) return undefined
 			if (gather.has(item)) return undefined
-			const recipes = index.get(item)
+			const options = recipes.get(item)
 			const chosen = choices.recipeChoice[item]
 			return (
-				recipes?.find((recipe) => recipe.id === chosen) ??
-				recipes?.find((recipe) => !recipe.explicitOnly) ??
-				(selectedIngredients.has(item) ? recipes?.[0] : undefined)
+				options?.find((recipe) => recipe.id === chosen) ??
+				options?.find((recipe) => !recipe.explicitOnly) ??
+				(selectedIngredients.has(item) ? options?.[0] : undefined)
 			)
 		},
 		craftOptions,

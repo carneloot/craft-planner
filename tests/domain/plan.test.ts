@@ -1,4 +1,5 @@
-import { indexRecipes, planCrafting, type PlanOptions } from '#domain/plan'
+import { planCrafting, type PlanOptions } from '#domain/plan'
+import { catalogOf } from '#domain/planning/catalog'
 import type { IngredientGroups, Recipe } from '#domain/Recipe'
 import { describe, expect, it } from 'vitest'
 
@@ -44,11 +45,14 @@ const recipes = [
 const none: PlanOptions = { recipeChoice: {}, gather: [], inventory: {} }
 const plan = (
 	targets: [string, number][],
-	options: Partial<PlanOptions> = {},
+	{
+		ingredientGroups,
+		...options
+	}: Partial<PlanOptions> & { ingredientGroups?: IngredientGroups } = {},
 	list = recipes
 ) =>
 	planCrafting(
-		indexRecipes(list),
+		catalogOf(list, ingredientGroups),
 		targets.map(([item, qty]) => ({ item, qty })),
 		{ ...none, ...options }
 	)

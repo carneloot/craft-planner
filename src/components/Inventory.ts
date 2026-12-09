@@ -27,7 +27,7 @@ import { Button as FluidButton } from '../fluid/components/button'
 import { Input } from '../fluid/components/input'
 import { InventoryImport } from './InventoryImport.ts'
 import { ItemPicker } from './ItemPicker.ts'
-import { indexFor, planFor } from './plans.ts'
+import { catalogFor, planFor } from './plans.ts'
 import { parseQty, QtyInput } from './ui.ts'
 
 const PAGE_SIZE = 40
@@ -634,7 +634,7 @@ const InventoryContent = Html.component({
 			)
 		const planItems = new Set(
 			AsyncResult.isSuccess(h.queries.game)
-				? planFor(indexFor(h.queries.game.value), saved).nodes.map(
+				? planFor(catalogFor(h.queries.game.value), saved).nodes.map(
 						(node) => node.item
 					)
 				: []

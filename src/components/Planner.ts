@@ -4,7 +4,8 @@ import {
 	type InventorySync,
 	workstationInProgress,
 } from '#domain/inventory'
-import type { PlanNode, RecipeIndex } from '#domain/plan'
+import type { PlanNode } from '#domain/plan'
+import type { Catalog } from '#domain/planning/catalog'
 import { type GameData, type Recipe, itemName } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
@@ -47,7 +48,7 @@ import {
 import { LiveStock, pauseReasonFor } from './Inventory.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { Focus, PlanGraph } from './PlanGraph.ts'
-import { indexFor, kindsFor, planFor } from './plans.ts'
+import { catalogFor, kindsFor, planFor } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
 import {
 	Button,
@@ -458,7 +459,7 @@ export const Planner = Html.component({
 				const tab = $.model.tab === 'uses' ? 'graph' : $.model.tab
 				const game = $.queries.game
 				const node = AsyncResult.isSuccess(game)
-					? planFor(indexFor(game.value), $.reads.saved).nodes.find(
+					? planFor(catalogFor(game.value), $.reads.saved).nodes.find(
 							(node) => node.item === message.item
 						)
 					: undefined
@@ -568,7 +569,7 @@ export const Planner = Html.component({
 					h.reads.room.liveSync ||
 					(h.reads.room.id !== null && h.reads.room.status !== 'connected')
 				const nameOf = (item: string) => itemName(game, item)
-				const index = indexFor(game)
+				const catalog = catalogFor(game)
 				const room = h.reads.room
 				const shared = room.id !== null && !room.hosting
 				const sync = shared ? room.inventorySync : (live?.sync ?? null)
@@ -577,7 +578,7 @@ export const Planner = Html.component({
 				const inProgress = paused
 					? {}
 					: workstationInProgress(sync?.stations ?? [], game)
-				const plan = planFor(index, saved, inProgress)
+				const plan = planFor(catalog, saved, inProgress)
 				const collections = collectionNotices(
 					plan,
 					saved.inventory,
@@ -590,7 +591,7 @@ export const Planner = Html.component({
 					game,
 					paused
 				)
-				const kindOf = kindsFor(index, plan, saved.targets)
+				const kindOf = kindsFor(catalog, plan, saved.targets)
 				const where = model.tab === 'steps' ? 'steps' : 'graph'
 				const ShowButton = (item: string) =>
 					plan.nodes.some((node) => node.item === item) &&
@@ -871,9 +872,9 @@ export const Planner = Html.component({
 														)
 														.children(
 															ShowButton(stack.item),
-															index.has(stack.item) &&
+															catalog.recipes.has(stack.item) &&
 																(saved.gather.includes(stack.item) ||
-																	index
+																	catalog.recipes
 																		.get(stack.item)
 																		?.every((recipe) => recipe.explicitOnly)) &&
 																Button(
@@ -883,7 +884,7 @@ export const Planner = Html.component({
 																		item: stack.item,
 																		recipeId:
 																			saved.recipeChoice[stack.item] ??
-																			index.get(stack.item)![0]!.id,
+																			catalog.recipes.get(stack.item)![0]!.id,
 																	}),
 																	'ghost'
 																)
@@ -1069,7 +1070,7 @@ export const Planner = Html.component({
 														item,
 														recipeId:
 															saved.recipeChoice[item] ??
-															index.get(item)![0]!.id,
+															catalog.recipes.get(item)![0]!.id,
 													}),
 												RequestedRecipe: ({ item, recipeId }) =>
 													PlannerMessage.PickedRecipe({ item, recipeId }),
@@ -1091,7 +1092,7 @@ export const Planner = Html.component({
 											model.showFinished,
 											kindOf,
 											model.focus?.item ?? null,
-											index,
+											catalog,
 											saved,
 											h.reads.settings.productionSpeed,
 											model.open,
@@ -1115,7 +1116,7 @@ function StepItems<M extends PlannerMessage>(
 	showFinished: boolean,
 	kindOf: (item: string) => ItemKind,
 	focus: string | null,
-	index: RecipeIndex,
+	catalog: Catalog,
 	saved: SavedPlan,
 	speed: number,
 	open: typeof OpenStep.Type | null,
@@ -1170,7 +1171,7 @@ function StepItems<M extends PlannerMessage>(
 	function Step(step: PlanNode, position: number | null) {
 		const recipe = step.recipe
 		if (!recipe) return null
-		const options = index.get(step.item) ?? []
+		const options = catalog.recipes.get(step.item) ?? []
 		const duration = stepDuration(step, speed)
 		const owned = saved.inventory[step.item] ?? 0
 		const done = position === null

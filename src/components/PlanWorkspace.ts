@@ -11,7 +11,7 @@ import { Button as FluidButton } from '../fluid/components/button'
 import { Icon } from '../fluid/components/icons'
 import { LiveStock } from './Inventory.ts'
 import { Planner } from './Planner.ts'
-import { indexFor, planFor } from './plans.ts'
+import { catalogFor, planFor } from './plans.ts'
 
 const Message = UiSchema.TaggedEnum({
 	ChangedPlans: {},
@@ -167,7 +167,7 @@ export const PlanWorkspace = Html.component({
 				if (!AsyncResult.isSuccess($.queries.game)) return $.model
 				const inventory = $.reads.saved.inventory
 				const previous = $.model.inventory
-				const index = indexFor($.queries.game.value)
+				const catalog = catalogFor($.queries.game.value)
 				const inventoryChanged =
 					previous !== null &&
 					JSON.stringify(previous) !== JSON.stringify(inventory)
@@ -181,8 +181,8 @@ export const PlanWorkspace = Html.component({
 							const plan = tab.plan ?? $.reads.local
 							return (
 								JSON.stringify(
-									planFor(index, { ...plan, inventory: previous })
-								) !== JSON.stringify(planFor(index, { ...plan, inventory }))
+									planFor(catalog, { ...plan, inventory: previous })
+								) !== JSON.stringify(planFor(catalog, { ...plan, inventory }))
 							)
 						})
 						.map((tab) => tab.id),

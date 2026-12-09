@@ -15,7 +15,7 @@ import { Html } from 'effect/ui/html'
 
 import { Button as FluidButton } from '../fluid/components/button'
 import { Input } from '../fluid/components/input'
-import { indexFor, kindsFor, planFor } from './plans.ts'
+import { catalogFor, kindsFor, planFor } from './plans.ts'
 import { formatQty, ItemName } from './ui.ts'
 
 const Unit = Schema.Literals(['crafts', 'items'])
@@ -113,8 +113,8 @@ export const RecordCraft = Html.component({
 		const batched = recipe.output.qty > 1
 		const kindOf = AsyncResult.isSuccess(h.queries.game)
 			? kindsFor(
-					indexFor(h.queries.game.value),
-					planFor(indexFor(h.queries.game.value), h.reads.saved),
+					catalogFor(h.queries.game.value),
+					planFor(catalogFor(h.queries.game.value), h.reads.saved),
 					h.reads.saved.targets
 				)
 			: () => 'intermediate' as const
@@ -216,7 +216,7 @@ function formFor(
 	model: { readonly amount: string | null; readonly unit: 'crafts' | 'items' }
 ) {
 	if (!AsyncResult.isSuccess(game)) return undefined
-	const plan = planFor(indexFor(game.value), saved)
+	const plan = planFor(catalogFor(game.value), saved)
 	const node = plan.nodes.find((node) => node.item === item)
 	const recipe = node?.recipe
 	if (!node || !recipe) return undefined

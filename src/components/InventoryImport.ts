@@ -23,7 +23,7 @@ import { Button as FluidButton } from '../fluid/components/button'
 import { Input } from '../fluid/components/input'
 import { readInventoryInWorker } from '../workers/InventoryReader.ts'
 import { ItemPicker } from './ItemPicker.ts'
-import { indexFor, planFor } from './plans.ts'
+import { catalogFor, planFor } from './plans.ts'
 import { Button, formatQty } from './ui.ts'
 
 const Stage = Schema.Literals(['containers', 'matches', 'review'])
@@ -452,7 +452,7 @@ export const InventoryImport = Html.component({
 			: current
 		const planItems = new Set(
 			AsyncResult.isSuccess(game)
-				? planFor(indexFor(game.value), h.reads.saved).nodes.map(
+				? planFor(catalogFor(game.value), h.reads.saved).nodes.map(
 						(node) => node.item
 					)
 				: []

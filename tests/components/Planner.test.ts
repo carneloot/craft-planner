@@ -13,7 +13,7 @@ import { Locator } from 'effect/ui/testing'
 
 import { App } from '../../src/App.ts'
 import { Planner } from '../../src/components/Planner.ts'
-import { indexFor, planFor } from '../../src/components/plans.ts'
+import { catalogFor, planFor } from '../../src/components/plans.ts'
 import { TrackViewport } from '../../src/components/TrackViewport.ts'
 import { AppRoute } from '../../src/routes.ts'
 import { emptyPlan, follow, game, helmetPlan, uiLayer } from '../fixtures.ts'
@@ -140,7 +140,7 @@ layer(
 })
 
 it('gathers completed flame intermediates without expanding their recipes', () => {
-	const index = indexFor({
+	const index = catalogFor({
 		...game,
 		recipes: [
 			{
