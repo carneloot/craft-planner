@@ -12,13 +12,13 @@ ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "main.lua").read_text()
 manifest = json.loads((ROOT / "mod.json").read_text())
 assert manifest["id"] == "planner_inventory"
-assert manifest["version"] == "0.5.3"
-assert 'VERSION = "0.5.3"' in (ROOT / "companion.py").read_text()
+assert manifest["version"] == "0.5.4"
+assert 'VERSION = "0.5.4"' in (ROOT / "companion.py").read_text()
 assert (ROOT / "start-companion.cmd").is_file()
 assert manifest["emf"] >= 29 and manifest["depends"]["lua"] == ">=1.21"
 assert (ROOT / manifest["main"]).is_file()
 assert (ROOT / "export" / "README.txt").is_file()
-assert 'local GENERIC = 4' in source
+assert 'local GENERIC, VIRTUAL = 4, 5' in source
 assert 'emf.dir .. "\\\\export\\\\"' in source
 assert len(re.findall(r"io\.open\(", source)) == 3
 live_setting = next(s for s in manifest["settings"] if s["key"] == "live_export")
@@ -125,7 +125,11 @@ assert full["language"] == "de_de"
 containers = {c["id"]: c for c in full["containers"]}
 assert set(containers) == {"backpack:7", "chest:20", "chest:21"}
 bag = {item["id"]: item for item in containers["backpack:7"]["items"]}
-assert {key: value["qty"] for key, value in bag.items()} == {"101": 9, "202": 11, "4294967295": 3}
+# 505 sits in a Generic inventory behind the host's Virtual link (an equipped backpack's extra rows).
+assert {key: value["qty"] for key, value in bag.items()} == {"101": 9, "202": 11, "4294967295": 3, "505": 23}
+assert diagnostics["hostLinks"]["76"] == {"category": 5, "parent": "7"}
+assert diagnostics["hostLinks"]["77"] == {"category": 4, "parent": "76"}
+assert diagnostics["hostLinks"]["78"] == {"category": 2, "parent": "76"}
 assert bag["101"]["name"] == 'Holz "alt"\\neu\nö'
 assert bag["202"]["name"] == "debug_stone"
 assert bag["4294967295"]["name"] == "Item 4294967295"

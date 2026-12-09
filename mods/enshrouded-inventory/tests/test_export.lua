@@ -83,10 +83,13 @@ local function fixture()
   c.components[71] = {Inventory = inventory({{101, 2}, {202, 11}, {303, 0}})}
   c.components[72] = {Inventory = inventory({{101, 7}, {4294967295, 3, 999}})}
   -- Deliberately asymmetric poison counts, never read from equipment/currency/cosmetics.
-  for _, id in ipairs({7, 73, 74, 75, 76}) do
+  for _, id in ipairs({7, 73, 74, 75, 76, 78}) do
     c.components[id] = c.components[id] or {}
     c.components[id].Inventory = inventory({{909, 9000 + id}})
   end
+  -- The Virtual link expands to a Generic bag row, worn equipment, and a cycle back to itself.
+  c.components[76].InventorySetup = setup({77, 78, 76}, {4, 2, 5})
+  c.components[77] = {Inventory = inventory({{505, 23}})}
   local function chest(id, position)
     c.entities[#c.entities + 1] = id
     c.positions[id] = position or {10, 20, 30}
@@ -118,7 +121,7 @@ local function fixture()
   chest(48); table.remove(c.entities)
   c.entities[#c.entities + 1] = 20 -- duplicate world entity
   c.entities[#c.entities + 1] = 7
-  c.allowed = {[71] = true, [72] = true, [20] = true, [1020] = true, [21] = true, [1021] = true}
+  c.allowed = {[71] = true, [72] = true, [77] = true, [20] = true, [1020] = true, [21] = true, [1021] = true}
   return c
 end
 
@@ -257,7 +260,7 @@ assert(json and last_path == emf.dir .. "\\export\\inventory-20261231T235959Z-3.
 assert(files[first_path] == first_json, "earlier export changed")
 
 c = fixture(); c.language = nil; c.entities = {}
-c.components[71].Inventory = inventory({}); c.components[72].Inventory = inventory({})
+c.components[71].Inventory = inventory({}); c.components[72].Inventory = inventory({}); c.components[77].Inventory = inventory({})
 json, message = run(c)
 assert(json, message)
 assert(message:find("Game language unavailable", 1, true), "warn when localized names are unavailable")

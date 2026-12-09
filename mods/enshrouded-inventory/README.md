@@ -61,7 +61,9 @@ Version 0.5.2 splits both the altar lookup and inventory scan across server call
 
 Version 0.5.3 applies the same budget to the F8 picker and `planner_inventory.altars`. Only one picker, diagnostic scan, or manual export runs at a time; these operations take priority over live scans. Selection checks the chosen altar directly instead of rescanning every entity. A picker from an earlier world or source cannot change the current selection. Ordinary errors, including selection-save and error-reporting failures, no longer escape these callbacks. Losing the host or selected altar during a scan cancels publication. Correct the problem and retry the command; live export retries at its configured interval.
 
-To update a paused script without closing the game, disconnect live sync and replace the installed `main.lua` and `mod.json` with version 0.5.3. Keep the `export` folder and its generation file. EMF reloads changed Lua files automatically. Run `lua.status` to confirm that `planner_inventory` is running, then reconnect and review your containers. `lua.reload` checks for changed files; it does not force an unchanged paused script to restart.
+Version 0.5.4 fixes a backpack export that stopped after its first three rows. An equipped backpack's extra rows sit behind the game's Virtual inventory links, which earlier versions skipped. The exporter now follows those links, as the game does, and still reads only their Generic inventories. `diagnostics.hostLinks` lists the host's linked inventory entities with their category and parent, without item contents.
+
+To update a paused script without closing the game, disconnect live sync and replace the installed `main.lua` and `mod.json` with the current version. Keep the `export` folder and its generation file. EMF reloads changed Lua files automatically. Run `lua.status` to confirm that `planner_inventory` is running, then reconnect and review your containers. `lua.reload` checks for changed files; it does not force an unchanged paused script to restart.
 
 Scans now read containers over multiple callbacks, not at one instant. Avoid moving items during a manual scan. The UTC timestamp records when the scan started, so a long scan cannot make old readings look fresh. Live counts can expire while a slow scan finishes. Individual framework calls, JSON encoding, and file writes still run synchronously; the batch budget cannot interrupt a single slow native call.
 
@@ -190,7 +192,7 @@ Use only a disposable local character and local world for these checks.
 
 ## Limitations
 
-- Only the current host's backpack and action bar are included. Equipment, cosmetic slots, currency, virtual inventories, and every other player's backpack are excluded.
+- Only the current host's backpack and action bar are included, including the extra rows of an equipped backpack. Equipment, cosmetic slots, currency, and every other player's backpack are excluded.
 - Only readable entities in the selected altar's build box or the host-centred radius can appear. This is not a save-file scan. Selecting an altar does not force its entities to load. Remote readability and the build-box interpretation still need runtime validation.
 - Chest detection is intentionally narrower than EMF's Quick Stack mod. It requires an initialized inventory, a nonzero `UsedItem.itemId`, and either an `UpgradeStorage` template or an internal item name matching the storage family. It excludes players, NPCs, animals, stations, and temporary loot. See [the API evidence and detection rationale](API.md).
 - Coverage of every chest tier is not confirmed. Unknown storage types without `UpgradeStorage` are skipped. Do not broaden the predicate to all `InventorySetup` entities, since that includes stations and living inventories.

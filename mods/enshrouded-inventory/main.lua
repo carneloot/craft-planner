@@ -1,6 +1,6 @@
 -- EMF Lua >=1.21, API >=29. All ECS access stays inside world callbacks.
 -- Source evidence and the conservative chest predicate are documented in API.md.
-local GENERIC = 4
+local GENERIC, VIRTUAL = 4, 5
 local EXPORT_DIR = emf.dir .. "\\export\\"
 local LIVE_PATH = EXPORT_DIR .. "inventory-live.json"
 local API_PATH = EXPORT_DIR .. "inventory-api.json"
@@ -191,7 +191,8 @@ local function item_name(id)
   return info and info.name ~= "" and info.name or ("Item " .. tostring(id))
 end
 
-local function items_of(world, owner, setup, backpack)
+-- links, when given, records the host's link tree (entity -> category and parent) as diagnostics.
+local function items_of(world, owner, setup, backpack, links)
   local totals, seen = {}, {}
   local function add(id)
     if id == 0 or seen[id] then return end
@@ -206,10 +207,26 @@ local function items_of(world, owner, setup, backpack)
     end
   end
   -- A player's own Inventory is deliberately not read. Only Generic links are the bag/bar.
+  -- Virtual links group more inventories (expected: an equipped backpack's extra rows). Like the
+  -- game's own removeItems, expand their setups instead of reading the Virtual entity itself.
   if not backpack and world:get("Inventory", owner) then add(owner) end
-  for i = 1, #setup.linksEntities do
-    if not backpack or setup.linksCategories[i] == GENERIC then add(setup.linksEntities[i]) end
+  local expanded = {}
+  local function walk(parent, from)
+    for i = 1, #from.linksEntities do
+      local id, category = from.linksEntities[i], from.linksCategories[i]
+      if links and id ~= 0 and not links[tostring(id)] then
+        links[tostring(id)] = {category = category, parent = tostring(parent)}
+      end
+      if backpack and category == VIRTUAL then
+        if id ~= 0 and not expanded[id] then
+          expanded[id] = true
+          local inner = world:get("InventorySetup", id)
+          if inner then walk(id, inner) end
+        end
+      elseif not backpack or category == GENERIC then add(id) end
+    end
   end
+  walk(owner, setup)
   local items = {}
   for id, qty in pairs(totals) do
     items[#items + 1] = {id = tostring(id), name = item_name(id), qty = qty}
@@ -326,15 +343,16 @@ local function snapshot_of(world)
     base.size = {x = shape.rangeX * 2, y = shape.rangeY * 2, z = shape.rangeZ * 2}
     x, y, z = base.x, base.y, base.z
   end
-  local containers = {}
+  local containers, host_links = {}, {}
   do
     local setup = world:get("InventorySetup", host)
     if not setup or not setup.isInitialized then error("Host inventory is not initialized") end
     containers[1] = {id = "backpack:" .. tostring(host), name = "Host backpack and action bar",
-      kind = "backpack", craftingAccessible = true, items = items_of(world, host, setup, true)}
+      kind = "backpack", craftingAccessible = true, items = items_of(world, host, setup, true, host_links)}
   end
-  local diagnostics = {exporterVersion = "0.5.3", scanned = 0, no_position = 0,
-    outside_radius = 0, nearby = 0, accepted = 0, rejected = {}, candidates = {}, serverProgress = {}}
+  local diagnostics = {exporterVersion = "0.5.4", scanned = 0, no_position = 0,
+    outside_radius = 0, nearby = 0, accepted = 0, rejected = {}, candidates = {}, serverProgress = {},
+    hostLinks = host_links}
   local seen = {[host] = true}
   for _, id in ipairs(entities) do
     world = nil
