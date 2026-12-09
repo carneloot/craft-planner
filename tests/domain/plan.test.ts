@@ -79,7 +79,7 @@ describe('planCrafting', () => {
 			)
 		).toEqual({ Coins: 6 })
 		const ingredientGroups: IngredientGroups = {
-			Fuel: { mode: 'units', members: ['Wood', 'Coal'] },
+			Fuel: { mode: 'oneKind', members: ['Wood', 'Coal'] },
 		}
 		expect(raw(plan([['Fire', 1]], { ingredientGroups }, list))).toEqual({
 			Fuel: 2,
@@ -511,6 +511,29 @@ describe('planCrafting', () => {
 		// Mixing would cover 75; one kind covers one craft from Fine Sand.
 		expect(node(result, 'Sand')?.fromInventory).toBe(40)
 		expect(node(result, 'Sand')?.gather).toBe(80)
+	})
+
+	it('mixes partial stacks only when the group data allows it', () => {
+		const list = [recipe('product', ['Product', 1], [['Material', 3]])]
+		for (const [mode, covered, missing] of [
+			['units', 6, 0],
+			['oneKind', 3, 3],
+		] as const) {
+			const result = plan(
+				[['Product', 2]],
+				{
+					inventory: { First: 4, Second: 2 },
+					ingredientGroups: {
+						Material: { mode, members: ['First', 'Second'] },
+					},
+				},
+				list
+			)
+			expect(node(result, 'Material')).toMatchObject({
+				fromInventory: covered,
+				gather: missing,
+			})
+		}
 	})
 
 	it('prefers the largest stack for weighted alternatives, not the cheapest payment', () => {

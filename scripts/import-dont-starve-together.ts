@@ -216,14 +216,14 @@ local function extract_processing(names, json, tuning_source, num_trinkets)
         print(json({method .. ':' .. input, output, qty or 1,
             technology or (method == 'cook' and 'FIRE' or 'DRYING'), '', '', {{input, 1}}, {}, explicit or 0}))
     end
-    local function group(id, label, members)
+    local function group(id, label, members, mode)
         if #members == 1 then return members[1] end
         names[string.upper(id)] = label
         print(json({'name', id, label}))
         for _, item in ipairs(members) do
             print(json({'name', item, assert(names[string.upper(item)], 'Missing group member: ' .. item)}))
         end
-        print(json({'group', id, members}))
+        print(json({'group', id, members, mode or 'oneKind'}))
         return id
     end
 
@@ -398,7 +398,7 @@ local function extract_processing(names, json, tuning_source, num_trinkets)
     for _, item in ipairs(vegetables) do
         if not seedless[item] then compostables[#compostables + 1] = item .. '_seeds' end
     end
-    local compost_group = group('group:dst-compostables', 'Compostable plant or food', compostables)
+    local compost_group = group('group:dst-compostables', 'Compostable plant or food', compostables, 'units')
     print(json({'name', 'compost', assert(names.COMPOST)}))
     print(json({'compost', 'compost', 1, 'COMPOSTING', '', '', {{compost_group, 2}}, {}}))
 end
@@ -585,7 +585,7 @@ for (const line of process.stdout.toString().trim().split('\n')) {
 	const row = JSON.parse(line)
 	if (row[0] === 'name') items[row[1]] = { name: row[2] }
 	else if (row[0] === 'group')
-		ingredientGroups[row[1]] = { mode: 'units', members: row[2] }
+		ingredientGroups[row[1]] = { mode: row[3], members: row[2] }
 	else rows.push(row)
 }
 // Preserve gathered resources and prefer ordinary crafts over special options.

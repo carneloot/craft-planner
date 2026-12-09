@@ -66,7 +66,7 @@ export function recipeIngredients(
 
 /**
  * Reserve exact requirements first, then allocate shared native stock to groups.
- * Every group pays each complete batch with a single option, never a mix.
+ * Unit groups mix individual items; other groups pay whole crafts with one option.
  * Solving all groups together avoids false shortages when groups overlap or
  * the same group has different costs in different recipes.
  * Among equally covered plans, prefer the largest remaining native stacks.
@@ -105,7 +105,8 @@ export function allocateIngredients(
 		const choices = inputs.flatMap((input) => {
 			const group = groups[input.item]
 			if (!group || input.qty <= 0) return []
-			const batches = input.batches ?? 1
+			const wholeBatches = group.mode !== 'units'
+			const batches = wholeBatches ? (input.batches ?? 1) : input.qty
 			const units = input.qty / batches
 			const limit = model.smallerThan(batches)
 			// Legacy manually entered group stock stays usable without duplicating it.
@@ -124,12 +125,12 @@ export function allocateIngredients(
 				const variable = model.addVariable(
 					covered === undefined ? units : available * units,
 					`choice${model.variables.length}`,
-					true
+					wholeBatches
 				)
 				limit.addTerm(1, variable)
 				stockLimit.addTerm(stock.qty, variable)
 				coverage?.addTerm(units, variable)
-				return [{ input, stock, units, variable }]
+				return [{ input, stock, units, variable, wholeBatches }]
 			})
 		})
 		if (choices.length > 0) model.solve()
@@ -142,8 +143,10 @@ export function allocateIngredients(
 	if (covered <= 0) return result
 	// Fix maximum coverage before preferring abundant stock. Separate solves
 	// also honor the preference across integer batch-allocation branches.
-	for (const { input, stock, units, variable } of solve(covered)) {
-		const batches = Math.round(variable.value)
+	for (const { input, stock, units, variable, wholeBatches } of solve(
+		covered
+	)) {
+		const batches = wholeBatches ? Math.round(variable.value) : variable.value
 		if (batches <= 0) continue
 		const allocation = result.get(input.item)!
 		const used = { item: stock.item, qty: batches * stock.qty }

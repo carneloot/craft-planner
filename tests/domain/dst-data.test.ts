@@ -22,9 +22,22 @@ describe("bundled Don't Starve Together recipes", () => {
 				expect(Number.isSafeInteger(stack.qty) && stack.qty > 0).toBe(true)
 			}
 		}
+		expect(
+			Object.entries(game.ingredientGroups ?? {})
+				.filter(([, group]) => group.mode === 'units')
+				.map(([id]) => id)
+				.sort()
+		).toEqual([
+			'group:dst-berries',
+			'group:dst-berries-or-ice',
+			'group:dst-birchnut',
+			'group:dst-compostables',
+			'group:dst-egg',
+			'group:dst-large-meat',
+		])
 		for (const [id, group] of Object.entries(game.ingredientGroups ?? {})) {
-			expect(group.mode).toBe('units')
-			if (group.mode !== 'units') continue
+			expect(group.mode).not.toBe('batches')
+			if (group.mode === 'batches') continue
 			expect(new Set(group.members).size).toBe(group.members.length)
 			expect(group.members.length).toBeGreaterThan(1)
 			for (const member of group.members) {
@@ -237,14 +250,16 @@ describe("bundled Don't Starve Together recipes", () => {
 			})
 			if (qty !== 9) {
 				expect(game.ingredientGroups?.[group]).toMatchObject({
-					mode: 'units',
+					mode: 'oneKind',
 					members: expect.arrayContaining([member]),
 				})
 			}
 		}
 		const members = trades.flatMap((recipe) => {
 			const group = game.ingredientGroups?.[recipe.inputs[0]!.item]
-			return group?.mode === 'units' ? group.members : [recipe.inputs[0]!.item]
+			return group && group.mode !== 'batches'
+				? group.members
+				: [recipe.inputs[0]!.item]
 		})
 		for (const rejected of [
 			'monstermeat',
@@ -303,7 +318,7 @@ describe("bundled Don't Starve Together recipes", () => {
 		}
 		const offerings = game.ingredientGroups?.['group:dst-antlion-offerings']
 		expect(offerings).toMatchObject({
-			mode: 'units',
+			mode: 'oneKind',
 			members: expect.arrayContaining([
 				'bird_egg',
 				'trinket_1',
@@ -311,7 +326,8 @@ describe("bundled Don't Starve Together recipes", () => {
 				'vault_pillar_guard_piece_3',
 			]),
 		})
-		if (offerings?.mode !== 'units') throw new Error('Expected unit offerings')
+		if (offerings?.mode !== 'oneKind')
+			throw new Error('Expected one-kind offerings')
 		for (const rejected of [
 			'antliontrinket',
 			'cotl_trinket',

@@ -9,6 +9,11 @@ export const Stack = Schema.Struct({ item: Schema.String, qty: Schema.Number })
 export type Stack = Schema.Schema.Type<typeof Stack>
 
 export const IngredientGroup = Schema.Union([
+	/** Members can mix freely, one item per required group unit. */
+	Schema.Struct({
+		mode: Schema.Literal('units'),
+		members: Schema.Array(Schema.String),
+	}),
 	/** Each batch pays the full amount with a single member, never a mix. */
 	Schema.Struct({
 		mode: Schema.Literal('oneKind'),

@@ -55,14 +55,17 @@ local examples = {
 local groups = {
 	["group:dst-berries"] = {
 		name = "Berries (raw or cooked)",
+		mode = "units",
 		members = { "berries", "berries_cooked", "berries_juicy", "berries_juicy_cooked" },
 	},
 	["group:dst-berries-or-ice"] = {
 		name = "Berries or Ice",
+		mode = "units",
 		members = { "berries", "berries_cooked", "berries_juicy", "berries_juicy_cooked", "ice" },
 	},
 	["group:dst-large-meat"] = {
 		name = "Regular Meat (raw, cooked or dried)",
+		mode = "units",
 		members = { "meat", "cookedmeat", "meat_dried" },
 	},
 	["group:dst-hearty-meat"] = {
@@ -83,7 +86,7 @@ local groups = {
 			"smallmeat_dried",
 		},
 	},
-	["group:dst-egg"] = { name = "Bird Egg (raw or cooked)", members = { "bird_egg", "bird_egg_cooked" } },
+	["group:dst-egg"] = { name = "Bird Egg (raw or cooked)", mode = "units", members = { "bird_egg", "bird_egg_cooked" } },
 	["group:dst-pierogi-vegetable"] = {
 		name = "Pierogi Vegetable",
 		members = {
@@ -110,7 +113,7 @@ local groups = {
 	},
 	["group:dst-corn"] = { name = "Corn (raw or cooked)", members = { "corn", "corn_cooked" } },
 	["group:dst-pumpkin"] = { name = "Pumpkin (raw or cooked)", members = { "pumpkin", "pumpkin_cooked" } },
-	["group:dst-birchnut"] = { name = "Birchnut (raw or roasted)", members = { "acorn", "acorn_cooked" } },
+	["group:dst-birchnut"] = { name = "Birchnut (raw or roasted)", mode = "units", members = { "acorn", "acorn_cooked" } },
 	["group:dst-dairy"] = { name = "Milk, Milky Whites or Butter", members = { "goatmilk", "milkywhites", "butter" } },
 }
 
@@ -179,7 +182,7 @@ function extract_crock_pot(names, json, foods_source, warly_source, nonfoods_sou
 	}
 	for id, group in pairs(groups) do
 		print(json({ "name", id, group.name }))
-		print(json({ "group", id, group.members }))
+		print(json({ "group", id, group.members, group.mode or "oneKind" }))
 		for _, item in ipairs(group.members) do
 			assert(cooking.ingredients[aliases[item] or item], "Unknown cooking ingredient: " .. item)
 			print(json({ "name", item, assert(names[string.upper(item)], "Missing name: " .. item) }))

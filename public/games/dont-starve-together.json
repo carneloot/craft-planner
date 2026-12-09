@@ -6,7 +6,7 @@
 		"url": "https://github.com/LetsStarveTogether/dst-scripts/tree/7694d4153717dcda97d4eb8ce59726c1f8fff0a0",
 		"license": "Game data © Klei Entertainment. Unofficial fan project."
 	},
-	"importedAt": "2026-12-09T13:37:45.929Z",
+	"importedAt": "2026-12-09T14:12:06.047Z",
 	"items": {
 		"stat:health": {
 			"name": "Health"
@@ -3623,6 +3623,33 @@
 		"vault_pillar_guard_dormant": {
 			"name": "Ancient Guard Tower (dormant)"
 		},
+		"group:dst-corn": {
+			"name": "Corn (raw or cooked)"
+		},
+		"corn": {
+			"name": "Corn"
+		},
+		"group:dst-berries": {
+			"name": "Berries (raw or cooked)"
+		},
+		"berries_cooked": {
+			"name": "Roasted Berries"
+		},
+		"berries_juicy_cooked": {
+			"name": "Roasted Juicy Berries"
+		},
+		"group:dst-dragonfruit": {
+			"name": "Dragon Fruit (raw or cooked)"
+		},
+		"dragonfruit_cooked": {
+			"name": "Prepared Dragon Fruit"
+		},
+		"group:dst-egg": {
+			"name": "Bird Egg (raw or cooked)"
+		},
+		"bird_egg_cooked": {
+			"name": "Cooked Egg"
+		},
 		"group:dst-meat": {
 			"name": "Meat, Monster Meat or Morsels"
 		},
@@ -3641,6 +3668,18 @@
 		"smallmeat_dried": {
 			"name": "Small Jerky"
 		},
+		"group:dst-large-meat": {
+			"name": "Regular Meat (raw, cooked or dried)"
+		},
+		"group:dst-pumpkin": {
+			"name": "Pumpkin (raw or cooked)"
+		},
+		"pumpkin_cooked": {
+			"name": "Hot Pumpkin"
+		},
+		"group:dst-hearty-meat": {
+			"name": "Meat or Monster Meat"
+		},
 		"group:dst-dairy": {
 			"name": "Milk, Milky Whites or Butter"
 		},
@@ -3652,48 +3691,6 @@
 		},
 		"acorn_cooked": {
 			"name": "Roasted Birchnut"
-		},
-		"group:dst-pumpkin": {
-			"name": "Pumpkin (raw or cooked)"
-		},
-		"pumpkin_cooked": {
-			"name": "Hot Pumpkin"
-		},
-		"group:dst-berries-or-ice": {
-			"name": "Berries or Ice"
-		},
-		"berries_cooked": {
-			"name": "Roasted Berries"
-		},
-		"berries_juicy_cooked": {
-			"name": "Roasted Juicy Berries"
-		},
-		"group:dst-corn": {
-			"name": "Corn (raw or cooked)"
-		},
-		"corn": {
-			"name": "Corn"
-		},
-		"group:dst-pierogi-vegetable": {
-			"name": "Pierogi Vegetable"
-		},
-		"carrot_cooked": {
-			"name": "Roasted Carrot"
-		},
-		"red_cap_cooked": {
-			"name": "Cooked Red Cap"
-		},
-		"green_cap_cooked": {
-			"name": "Cooked Green Cap"
-		},
-		"blue_cap_cooked": {
-			"name": "Cooked Blue Cap"
-		},
-		"kelp_cooked": {
-			"name": "Cooked Kelp Fronds"
-		},
-		"kelp_dried": {
-			"name": "Dried Kelp Fronds"
 		},
 		"group:dst-fish": {
 			"name": "Fish Meat or Eel (raw or cooked)"
@@ -3716,26 +3713,29 @@
 		"eel_cooked": {
 			"name": "Cooked Eel"
 		},
-		"group:dst-large-meat": {
-			"name": "Regular Meat (raw, cooked or dried)"
+		"group:dst-pierogi-vegetable": {
+			"name": "Pierogi Vegetable"
 		},
-		"group:dst-dragonfruit": {
-			"name": "Dragon Fruit (raw or cooked)"
+		"carrot_cooked": {
+			"name": "Roasted Carrot"
 		},
-		"dragonfruit_cooked": {
-			"name": "Prepared Dragon Fruit"
+		"red_cap_cooked": {
+			"name": "Cooked Red Cap"
 		},
-		"group:dst-berries": {
-			"name": "Berries (raw or cooked)"
+		"green_cap_cooked": {
+			"name": "Cooked Green Cap"
 		},
-		"group:dst-egg": {
-			"name": "Bird Egg (raw or cooked)"
+		"blue_cap_cooked": {
+			"name": "Cooked Blue Cap"
 		},
-		"bird_egg_cooked": {
-			"name": "Cooked Egg"
+		"kelp_cooked": {
+			"name": "Cooked Kelp Fronds"
 		},
-		"group:dst-hearty-meat": {
-			"name": "Meat or Monster Meat"
+		"kelp_dried": {
+			"name": "Dried Kelp Fronds"
+		},
+		"group:dst-berries-or-ice": {
+			"name": "Berries or Ice"
 		},
 		"asparagus": {
 			"name": "Asparagus"
@@ -5401,8 +5401,29 @@
 		}
 	},
 	"ingredientGroups": {
-		"group:dst-meat": {
+		"group:dst-corn": {
+			"mode": "oneKind",
+			"members": ["corn", "corn_cooked"]
+		},
+		"group:dst-berries": {
 			"mode": "units",
+			"members": [
+				"berries",
+				"berries_cooked",
+				"berries_juicy",
+				"berries_juicy_cooked"
+			]
+		},
+		"group:dst-dragonfruit": {
+			"mode": "oneKind",
+			"members": ["dragonfruit", "dragonfruit_cooked"]
+		},
+		"group:dst-egg": {
+			"mode": "units",
+			"members": ["bird_egg", "bird_egg_cooked"]
+		},
+		"group:dst-meat": {
+			"mode": "oneKind",
 			"members": [
 				"meat",
 				"cookedmeat",
@@ -5415,34 +5436,46 @@
 				"smallmeat_dried"
 			]
 		},
-		"group:dst-dairy": {
+		"group:dst-large-meat": {
 			"mode": "units",
+			"members": ["meat", "cookedmeat", "meat_dried"]
+		},
+		"group:dst-pumpkin": {
+			"mode": "oneKind",
+			"members": ["pumpkin", "pumpkin_cooked"]
+		},
+		"group:dst-hearty-meat": {
+			"mode": "oneKind",
+			"members": [
+				"meat",
+				"cookedmeat",
+				"meat_dried",
+				"monstermeat",
+				"cookedmonstermeat",
+				"monstermeat_dried"
+			]
+		},
+		"group:dst-dairy": {
+			"mode": "oneKind",
 			"members": ["goatmilk", "milkywhites", "butter"]
 		},
 		"group:dst-birchnut": {
 			"mode": "units",
 			"members": ["acorn", "acorn_cooked"]
 		},
-		"group:dst-pumpkin": {
-			"mode": "units",
-			"members": ["pumpkin", "pumpkin_cooked"]
-		},
-		"group:dst-berries-or-ice": {
-			"mode": "units",
+		"group:dst-fish": {
+			"mode": "oneKind",
 			"members": [
-				"berries",
-				"berries_cooked",
-				"berries_juicy",
-				"berries_juicy_cooked",
-				"ice"
+				"fishmeat",
+				"fishmeat_cooked",
+				"fishmeat_small",
+				"fishmeat_small_cooked",
+				"eel",
+				"eel_cooked"
 			]
 		},
-		"group:dst-corn": {
-			"mode": "units",
-			"members": ["corn", "corn_cooked"]
-		},
 		"group:dst-pierogi-vegetable": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"carrot",
 				"carrot_cooked",
@@ -5457,51 +5490,18 @@
 				"kelp_dried"
 			]
 		},
-		"group:dst-fish": {
-			"mode": "units",
-			"members": [
-				"fishmeat",
-				"fishmeat_cooked",
-				"fishmeat_small",
-				"fishmeat_small_cooked",
-				"eel",
-				"eel_cooked"
-			]
-		},
-		"group:dst-large-meat": {
-			"mode": "units",
-			"members": ["meat", "cookedmeat", "meat_dried"]
-		},
-		"group:dst-dragonfruit": {
-			"mode": "units",
-			"members": ["dragonfruit", "dragonfruit_cooked"]
-		},
-		"group:dst-berries": {
+		"group:dst-berries-or-ice": {
 			"mode": "units",
 			"members": [
 				"berries",
 				"berries_cooked",
 				"berries_juicy",
-				"berries_juicy_cooked"
-			]
-		},
-		"group:dst-egg": {
-			"mode": "units",
-			"members": ["bird_egg", "bird_egg_cooked"]
-		},
-		"group:dst-hearty-meat": {
-			"mode": "units",
-			"members": [
-				"meat",
-				"cookedmeat",
-				"meat_dried",
-				"monstermeat",
-				"cookedmonstermeat",
-				"monstermeat_dried"
+				"berries_juicy_cooked",
+				"ice"
 			]
 		},
 		"group:dst-pig-king-gold-1": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"trinket_32",
 				"trinket_33",
@@ -5566,11 +5566,11 @@
 			]
 		},
 		"group:dst-pig-king-gold-2": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["trinket_10", "trinket_17", "trinket_25", "manrabbit_tail"]
 		},
 		"group:dst-pig-king-gold-3": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"trinket_14",
 				"trinket_23",
@@ -5596,7 +5596,7 @@
 			]
 		},
 		"group:dst-pig-king-gold-4": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"trinket_1",
 				"trinket_3",
@@ -5613,7 +5613,7 @@
 			]
 		},
 		"group:dst-pig-king-gold-5": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"trinket_4",
 				"trinket_6",
@@ -5625,19 +5625,19 @@
 			]
 		},
 		"group:dst-pig-king-gold-6": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["trinket_2", "trinket_18", "trinket_19"]
 		},
 		"group:dst-pig-king-gold-7": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["trinket_9", "trinket_20"]
 		},
 		"group:dst-pig-king-gold-8": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["trinket_8", "trinket_12", "trinket_24", "cotl_trinket"]
 		},
 		"group:dst-pig-king-gold-15": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"vault_pillar_guard_piece_1",
 				"vault_pillar_guard_piece_2",
@@ -5645,7 +5645,7 @@
 			]
 		},
 		"group:dst-antlion-offerings": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"bird_egg",
 				"trinket_1",
@@ -5700,7 +5700,7 @@
 			]
 		},
 		"group:dst-pig-food": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"petals",
 				"petals_evil",

@@ -787,6 +787,49 @@ layer(
 	uiLayer(
 		{
 			...emptyPlan,
+			targets: [{ item: 'Wax', qty: 1 }],
+			inventory: { Fiber: 1 },
+		},
+		'/',
+		{
+			...fiberGame,
+			ingredientGroups: {
+				'Any Fiber': { mode: 'units', members: ['Fiber', 'Reed'] },
+			},
+		}
+	),
+	{ buildPerTest: true }
+)('PlanGraph mixable fiber', (it) => {
+	it.effect(
+		'shows partial coverage and mixing instructions from group data',
+		() =>
+			Effect.gen(function* () {
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: ['Wax'],
+				})
+				const wax = HtmlLocator.role('button', { name: /^Any Fiber for Wax/ })
+				yield* p.expect(wax).toHaveAccessibleName(/1 short$/)
+				yield* p.keydown(wax, 'Enter')
+				yield* p
+					.expect(Locator.text('Any mix of these items, one per unit.'))
+					.toExist()
+				yield* p
+					.expect(Locator.text('1 missing: any mix of the items above.'))
+					.toExist()
+				yield* p
+					.expect(
+						Locator.text('2 per craft, 1 craft. Each craft uses one option.')
+					)
+					.toBeAbsent()
+			})
+	)
+})
+
+layer(
+	uiLayer(
+		{
+			...emptyPlan,
 			targets: [
 				{ item: 'Wax', qty: 1 },
 				{ item: 'String', qty: 1 },

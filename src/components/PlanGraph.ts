@@ -7,6 +7,7 @@ import {
 } from '#domain/plan'
 import {
 	type GameData,
+	type IngredientGroup,
 	type IngredientGroups,
 	type Recipe,
 	type Stack,
@@ -59,10 +60,11 @@ const MAX_SCALE = 3
 /** Movement in pixels under which a press counts as a click, not a drag. */
 const CLICK_SLOP = 4
 
-/** One recipe's group requirement, paid one option per craft. */
+/** One recipe's group requirement and its ingredient substitution rule. */
 interface Choice {
 	readonly group: string
 	readonly consumers: ReadonlyArray<string>
+	readonly mode: IngredientGroup['mode']
 	/** Recipe batches, and the group amount each one needs. */
 	readonly batches: number
 	readonly perBatch: number
@@ -114,7 +116,7 @@ const graphs = new WeakMap<Plan, GraphPlan>()
 
 /**
  * Shows each recipe's group requirement as its own junction, fed by allocated
- * native stock, because each recipe pays whole crafts and batch costs differ.
+ * native stock, so per-craft costs and mixing rules stay visible.
  * A junction with unmet demand and no allocation shows every native option.
  * Groups that are targets keep their node.
  */
@@ -187,7 +189,7 @@ function choiceGraph(
 					from: item,
 					to: id,
 					qty: used + planned,
-					...(used + planned === 0 && option
+					...(used + planned === 0 && option && group.mode !== 'units'
 						? { note: `${formatQty(option.qty)}/batch` }
 						: {}),
 				})
@@ -234,6 +236,7 @@ function choiceGraph(
 			choice: {
 				group: edge.from,
 				consumers: [...(previous?.choice?.consumers ?? []), edge.to],
+				mode: group.mode,
 				batches: consumer.crafts,
 				perBatch: input.qty,
 				options,
@@ -444,7 +447,9 @@ function subtitle(node: GraphNode, index: RecipeIndex): string {
 				: 'Not owned'
 	const choice = node.choice
 	if (choice && node.needed > 0 && node.gather > 0)
-		return `${formatQty(choice.batches - choice.coveredBatches)} of ${formatQty(choice.batches)} batches short`
+		return choice.mode === 'units'
+			? `${formatQty(node.gather)} short`
+			: `${formatQty(choice.batches - choice.coveredBatches)} of ${formatQty(choice.batches)} batches short`
 	if (node.needed === 0) return 'No more needed'
 	if (node.needed > 0 && node.fromInventory >= node.needed)
 		return 'Covered by inventory'
@@ -2125,7 +2130,9 @@ function NodePanel<M extends PlanGraphMessage>(
 					plan.nodes.flatMap(
 						(consumer) =>
 							consumer.recipe?.inputs
-								.filter((input) => input.item === node.item)
+								.filter(
+									(input) => input.item === node.item && group.mode !== 'units'
+								)
 								.map((input) =>
 									h.p.class('text-xs text-muted-foreground').children(
 										`${itemName(game, consumer.item)}: ${ingredientOptions(
@@ -2261,7 +2268,9 @@ function ChoiceDetails<M extends PlanGraphMessage>(
 		.class('flex flex-col gap-2 text-xs text-muted-foreground')
 		.children(
 			h.p.children(
-				`${formatQty(choice.perBatch)} per craft, ${formatQty(choice.batches)} ${choice.batches === 1 ? 'craft' : 'crafts'}. Each craft uses one option.`
+				choice.mode === 'units'
+					? 'Any mix of these items, one per unit.'
+					: `${formatQty(choice.perBatch)} per craft, ${formatQty(choice.batches)} ${choice.batches === 1 ? 'craft' : 'crafts'}. Each craft uses one option.`
 			),
 			h.p.children(
 				'Covered by: ',
@@ -2278,7 +2287,8 @@ function ChoiceDetails<M extends PlanGraphMessage>(
 							.children(
 								h.span.class('text-foreground').children(name(option.item)),
 								[
-									`${formatQty(option.qty)} per craft`,
+									choice.mode !== 'units' &&
+										`${formatQty(option.qty)} per craft`,
 									used(option.item) > 0 &&
 										`${formatQty(used(option.item))} used`,
 								]
@@ -2302,7 +2312,9 @@ function ChoiceDetails<M extends PlanGraphMessage>(
 				h.p
 					.class('text-ember')
 					.children(
-						`Each missing craft needs ${choice.options.map((option) => `${formatQty(option.qty)} ${name(option.item)}`).join(' or ')}.`
+						choice.mode === 'units'
+							? `${formatQty(node.gather)} missing: any mix of the items above.`
+							: `Each missing craft needs ${choice.options.map((option) => `${formatQty(option.qty)} ${name(option.item)}`).join(' or ')}.`
 					)
 		)
 }
