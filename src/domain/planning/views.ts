@@ -1,10 +1,12 @@
+import { Schema } from 'effect'
+
 import {
 	type IngredientNeed,
 	ingredientOptions,
 	recipeIngredients,
 } from '../ingredients.ts'
 import type { CraftNode, Plan, PlanNode } from '../plan.ts'
-import type { IngredientGroup, IngredientGroups, Stack } from '../Recipe.ts'
+import { type IngredientGroups, Stack } from '../Recipe.ts'
 
 /** The plan's crafting steps, each ingredient's step after its consumers. */
 export const craftSteps = (plan: Plan): ReadonlyArray<CraftNode> =>
@@ -92,25 +94,26 @@ export function stockForCraft(
 }
 
 /** One recipe's requirement for a group, where its stock and crafts meet. */
-export interface GroupJunction {
-	readonly group: string
-	readonly consumer: string
-	readonly mode: IngredientGroup['mode']
+export const GroupJunction = Schema.Struct({
+	group: Schema.String,
+	consumer: Schema.String,
+	mode: Schema.Literals(['units', 'oneKind', 'batches']),
 	/** Recipe batches, and the group amount each one needs. */
-	readonly batches: number
-	readonly perBatch: number
+	batches: Schema.Number,
+	perBatch: Schema.Number,
 	/** Native costs per batch. */
-	readonly options: ReadonlyArray<Stack>
+	options: Schema.Array(Stack),
 	/** Requirement units: asked for, covered by stock, crafted, still to gather. */
-	readonly needed: number
-	readonly fromInventory: number
-	readonly fromCrafting: number
-	readonly gather: number
-	readonly coveredBatches: number
+	needed: Schema.Number,
+	fromInventory: Schema.Number,
+	fromCrafting: Schema.Number,
+	gather: Schema.Number,
+	coveredBatches: Schema.Number,
 	/** Reserved stock and planned crafts, one stack per native item. */
-	readonly stock: ReadonlyArray<Stack>
-	readonly crafted: ReadonlyArray<Stack>
-}
+	stock: Schema.Array(Stack),
+	crafted: Schema.Array(Stack),
+})
+export type GroupJunction = typeof GroupJunction.Type
 
 const byItem = (stacks: ReadonlyArray<Stack>): ReadonlyArray<Stack> => {
 	const totals = new Map<string, number>()

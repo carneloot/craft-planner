@@ -1,6 +1,6 @@
 import { groupMembers } from '#domain/ingredients'
-import { type Plan, planCrafting, type PlanOptions } from '#domain/plan'
-import { catalogOf } from '#domain/planning/catalog'
+import { Plan, planCrafting, type PlanOptions } from '#domain/plan'
+import { Catalog, catalogOf } from '#domain/planning/catalog'
 import { GameData, type Stack } from '#domain/Recipe'
 import { Schema } from 'effect'
 import { expect, it } from 'vitest'
@@ -97,6 +97,7 @@ it.each([
 	const game = Schema.decodeUnknownSync(GameData)(bundled)
 	const groups = game.ingredientGroups ?? {}
 	const catalog = catalogOf(game.recipes, groups)
+	expect(Schema.is(Catalog)(catalog)).toBe(true)
 	const next = random(game.recipes.length)
 	const found: string[] = []
 	for (const item of catalog.recipes.keys()) {
@@ -113,11 +114,13 @@ it.each([
 		for (const [plan, options] of [
 			[first, empty],
 			[planCrafting(catalog, targets, stocked), stocked],
-		] as const)
+		] as const) {
+			if (!Schema.is(Plan)(plan)) found.push(`${item}: not a Plan`)
 			for (const problem of violations(plan, targets, options, groups))
 				found.push(
 					`${item} with ${JSON.stringify(options.inventory)}: ${problem}`
 				)
+		}
 	}
 	expect(found.slice(0, 5)).toEqual([])
 })

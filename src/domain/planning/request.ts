@@ -1,12 +1,16 @@
+import { Schema } from 'effect'
+
 import type { PlanOptions } from '../plan.ts'
-import type { Stack } from '../Recipe.ts'
-import type { PlanChoices } from './policy.ts'
+import { Stack } from '../Recipe.ts'
+import { PlanChoices } from './policy.ts'
 
 /** What a saved plan asks the planner for. */
-export interface PlanRequest extends PlanChoices {
-	readonly targets: ReadonlyArray<Stack>
-	readonly inventory: { readonly [item: string]: number }
-}
+export const PlanRequest = Schema.Struct({
+	...PlanChoices.fields,
+	targets: Schema.Array(Stack),
+	inventory: Schema.Record(Schema.String, Schema.Number),
+})
+export type PlanRequest = typeof PlanRequest.Type
 
 /**
  * Planner options for a saved plan. Flame levels already reached are gathered

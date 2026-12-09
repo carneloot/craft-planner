@@ -1,44 +1,53 @@
+import { Schema } from 'effect'
+
 import {
 	allocateIngredients,
 	groupMembers,
 	type IngredientNeed,
 } from '../ingredients.ts'
 import type { GroupUse, Plan, PlanOptions } from '../plan.ts'
-import type { IngredientGroup, IngredientGroups, Stack } from '../Recipe.ts'
+import {
+	type IngredientGroup,
+	type IngredientGroups,
+	Stack,
+} from '../Recipe.ts'
 import type { Catalog } from './catalog.ts'
 import type { RecipePolicy } from './policy.ts'
 import { groupUnits } from './units.ts'
 
 /** Owned stock reserved for one ingredient group. */
-export interface GroupStock {
+export const GroupStock = Schema.Struct({
 	/** Group requirement units the stock covers, not the native item count. */
-	readonly fromInventory: number
+	fromInventory: Schema.Number,
 	/** Native stacks, in the order they were reserved. */
-	readonly stock: ReadonlyArray<Stack>
+	stock: Schema.Array(Stack),
 	/** The same stacks by the recipe they pay for; '' is a group target. */
-	readonly byConsumer: { readonly [consumer: string]: ReadonlyArray<Stack> }
-}
+	byConsumer: Schema.Record(Schema.String, Schema.Array(Stack)),
+})
+export type GroupStock = typeof GroupStock.Type
 
 /**
  * What the stock round reserved. The craft round keeps all of it, so crafts
  * for group shortfalls only claim stock that nothing else needed.
  */
-export interface StockReservations {
+export const StockReservations = Schema.Struct({
 	/** Owned stock each exact requirement took, by item. */
-	readonly exact: ReadonlyMap<string, number>
-	readonly groups: ReadonlyMap<string, GroupStock>
-}
+	exact: Schema.ReadonlyMap(Schema.String, Schema.Number),
+	groups: Schema.ReadonlyMap(Schema.String, GroupStock),
+})
+export type StockReservations = typeof StockReservations.Type
 
 /** One craft added for a group shortfall. */
-export interface GroupCraft {
+export const GroupCraft = Schema.Struct({
 	/** The native option crafted, and how many. */
-	readonly item: string
-	readonly qty: number
+	item: Schema.String,
+	qty: Schema.Number,
 	/** The recipe whose requirement it supplies; '' for a group target. */
-	readonly consumer: string
+	consumer: Schema.String,
 	/** Group requirement units the craft supplies. */
-	readonly units: number
-}
+	units: Schema.Number,
+})
+export type GroupCraft = typeof GroupCraft.Type
 
 /** A craft round is needed when a short group has a member that can be crafted. */
 export function hasCraftableShortfall(

@@ -1,15 +1,20 @@
+import { Schema } from 'effect'
+
 import { ingredientOptions } from '../ingredients.ts'
 import type { Recipe, Stack } from '../Recipe.ts'
 import type { Catalog } from './catalog.ts'
 
-export interface PlanChoices {
+export const PlanChoices = Schema.Struct({
 	/** Recipe ID to use per item; the first non-explicit recipe otherwise. */
-	readonly recipeChoice: { readonly [item: string]: string }
+	recipeChoice: Schema.Record(Schema.String, Schema.String),
 	/** Native item to craft for a group shortfall, opting into its recipe if needed. */
-	readonly ingredientChoice?: { readonly [group: string]: string }
+	ingredientChoice: Schema.optionalKey(
+		Schema.Record(Schema.String, Schema.String)
+	),
 	/** Items to gather even though they have a recipe. */
-	readonly gather: ReadonlyArray<string>
-}
+	gather: Schema.Array(Schema.String),
+})
+export type PlanChoices = typeof PlanChoices.Type
 
 export interface RecipePolicy {
 	/** The recipe the plan crafts the item with, or undefined to gather it. */

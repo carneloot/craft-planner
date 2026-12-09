@@ -1,18 +1,22 @@
+import { Schema } from 'effect'
 import solver from 'javascript-lp-solver'
 
-import type {
-	IngredientGroup,
-	IngredientGroups,
-	Recipe,
+import {
+	type IngredientGroup,
+	type IngredientGroups,
+	type Recipe,
 	Stack,
 } from './Recipe.ts'
 
-export interface IngredientNeed extends Stack {
+export const IngredientNeed = Schema.Struct({
+	...Stack.fields,
 	/** Number of recipe batches, before summing demand across consumers. */
-	readonly batches?: number
-	readonly consumer?: string
-}
+	batches: Schema.optionalKey(Schema.Number),
+	consumer: Schema.optionalKey(Schema.String),
+})
+export type IngredientNeed = typeof IngredientNeed.Type
 
+/** The allocator's working record, filled in place as it solves. */
 export interface IngredientAllocation {
 	/** Covered requirement units, which need not equal the native item count. */
 	qty: number

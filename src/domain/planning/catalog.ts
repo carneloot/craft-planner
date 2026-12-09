@@ -1,11 +1,14 @@
-import type { IngredientGroups, Recipe } from '../Recipe.ts'
+import { Schema } from 'effect'
+
+import { IngredientGroups, Recipe } from '../Recipe.ts'
 
 /** A game's recipes and ingredient groups, as the planner reads them. */
-export interface Catalog {
+export const Catalog = Schema.Struct({
 	/** Recipes by output item, in the order the game data lists them. */
-	readonly recipes: ReadonlyMap<string, ReadonlyArray<Recipe>>
-	readonly groups: IngredientGroups
-}
+	recipes: Schema.ReadonlyMap(Schema.String, Schema.Array(Recipe)),
+	groups: IngredientGroups,
+})
+export type Catalog = typeof Catalog.Type
 
 export function catalogOf(
 	recipes: ReadonlyArray<Recipe>,

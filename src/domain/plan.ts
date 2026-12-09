@@ -1,93 +1,107 @@
+import { Schema } from 'effect'
+
 import type { Catalog } from './planning/catalog.ts'
 import { expandPlan } from './planning/expand.ts'
 import { hasCraftableShortfall, reservationsOf } from './planning/groups.ts'
-import type { PlanChoices } from './planning/policy.ts'
-import type { Recipe, Stack } from './Recipe.ts'
+import { PlanChoices } from './planning/policy.ts'
+import { Recipe, Stack } from './Recipe.ts'
 
-export interface PlanOptions extends PlanChoices {
+export const PlanOptions = Schema.Struct({
+	...PlanChoices.fields,
 	/** Items already owned, used before crafting or gathering more. */
-	readonly inventory: { readonly [item: string]: number }
+	inventory: Schema.Record(Schema.String, Schema.Number),
 	/** Active batch output whose ingredients have already been consumed. Not owned. */
-	readonly inProgress?: Readonly<Record<string, number>>
-}
+	inProgress: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+})
+export type PlanOptions = typeof PlanOptions.Type
 
-interface Supply {
-	readonly item: string
+const Supply = Schema.Struct({
+	item: Schema.String,
 	/** Total amount every consumer and target asks for. */
-	readonly needed: number
+	needed: Schema.Number,
 	/** Owned stock used; for a group, requirement units its reserved stock covers. */
-	readonly fromInventory: number
+	fromInventory: Schema.Number,
 	/** Demand covered by active batches, kept separate from owned stock. */
-	readonly fromInProgress?: number
-}
+	fromInProgress: Schema.optionalKey(Schema.Number),
+})
 
 /** An item the plan crafts with a recipe. Its crafts may be 0 when stock covers it. */
-export interface CraftNode extends Supply {
-	readonly kind: 'craft'
-	readonly recipe: Recipe
-	readonly crafts: number
+export const CraftNode = Schema.Struct({
+	kind: Schema.Literal('craft'),
+	...Supply.fields,
+	recipe: Recipe,
+	crafts: Schema.Number,
 	/** Crafted beyond what is needed, because recipes make fixed batches. */
-	readonly surplus: number
+	surplus: Schema.Number,
 	/** Native group members reserved for this recipe's batches. */
-	readonly groupInventory: ReadonlyArray<Stack>
-}
+	groupInventory: Schema.Array(Stack),
+})
+export type CraftNode = typeof CraftNode.Type
 
 /** An item the plan gathers: a base resource, an override, or a cycle. */
-export interface GatherNode extends Supply {
-	readonly kind: 'gather'
+export const GatherNode = Schema.Struct({
+	kind: Schema.Literal('gather'),
+	...Supply.fields,
 	/** Amount still to go and gather. */
-	readonly gather: number
-}
-
-/** An ingredient group, paid with native member stock or planned crafts. */
-export interface GroupNode extends Supply {
-	readonly kind: 'group'
-	/** Requirement units still to gather in any member. */
-	readonly gather: number
-	/** Requirement units supplied by planned native-item crafts. */
-	readonly fromCrafting: number
-	/** Actual stock reserved for the group, in the order it was reserved. */
-	readonly inventoryUsed: ReadonlyArray<Stack>
-	/** The group's requirement split by the recipe that asks for it. */
-	readonly uses: ReadonlyArray<GroupUse>
-}
+	gather: Schema.Number,
+})
+export type GatherNode = typeof GatherNode.Type
 
 /** One recipe's share of a group requirement; consumer '' is a group target. */
-export interface GroupUse {
-	readonly consumer: string
+export const GroupUse = Schema.Struct({
+	consumer: Schema.String,
 	/** Requirement units the consumer asks for. */
-	readonly needed: number
+	needed: Schema.Number,
 	/** Owned native stock reserved for it. */
-	readonly stock: ReadonlyArray<Stack>
+	stock: Schema.Array(Stack),
 	/** Native options crafted for its shortfall. */
-	readonly crafted: ReadonlyArray<Stack>
+	crafted: Schema.Array(Stack),
 	/** Requirement units the stock covers, not the native item count. */
-	readonly fromInventory: number
+	fromInventory: Schema.Number,
 	/** Requirement units the crafted options supply. */
-	readonly fromCrafting: number
+	fromCrafting: Schema.Number,
 	/** Requirement units still to gather in any member. */
-	readonly gather: number
-}
+	gather: Schema.Number,
+})
+export type GroupUse = typeof GroupUse.Type
 
-export type PlanNode = CraftNode | GatherNode | GroupNode
+/** An ingredient group, paid with native member stock or planned crafts. */
+export const GroupNode = Schema.Struct({
+	kind: Schema.Literal('group'),
+	...Supply.fields,
+	/** Requirement units still to gather in any member. */
+	gather: Schema.Number,
+	/** Requirement units supplied by planned native-item crafts. */
+	fromCrafting: Schema.Number,
+	/** Actual stock reserved for the group, in the order it was reserved. */
+	inventoryUsed: Schema.Array(Stack),
+	/** The group's requirement split by the recipe that asks for it. */
+	uses: Schema.Array(GroupUse),
+})
+export type GroupNode = typeof GroupNode.Type
 
-export interface PlanEdge {
+export const PlanNode = Schema.Union([CraftNode, GatherNode, GroupNode])
+export type PlanNode = typeof PlanNode.Type
+
+export const PlanEdge = Schema.Struct({
 	/** The ingredient. */
-	from: string
+	from: Schema.String,
 	/** The item it is crafted into. */
-	to: string
-	qty: number
+	to: Schema.String,
+	qty: Schema.Number,
 	/** For a crafted group option, the recipe whose requirement it supplies. */
-	consumer?: string
-}
+	consumer: Schema.optionalKey(Schema.String),
+})
+export type PlanEdge = typeof PlanEdge.Type
 
-export interface Plan {
+export const Plan = Schema.Struct({
 	/** Consumers before their ingredients: targets first, raw items last. */
-	readonly nodes: ReadonlyArray<PlanNode>
-	readonly edges: ReadonlyArray<PlanEdge>
+	nodes: Schema.Array(PlanNode),
+	edges: Schema.Array(PlanEdge),
 	/** Gathered items with the amount still to collect, largest first. */
-	readonly raw: ReadonlyArray<Stack>
-}
+	raw: Schema.Array(Stack),
+})
+export type Plan = typeof Plan.Type
 
 /**
  * Expands targets into a crafting plan. Demand for an item is summed over
