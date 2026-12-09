@@ -21,7 +21,13 @@ import {
 import { planCrafting } from '../../src/domain/plan.ts'
 import { catalogOf } from '../../src/domain/planning/catalog.ts'
 import { game, helmetPlan, uiLayer } from '../fixtures.ts'
-import { itemId, recipeId } from '../ids.ts'
+import {
+	containerId,
+	engineRecipeId,
+	exportItemId,
+	itemId,
+	recipeId,
+} from '../ids.ts'
 
 const snapshot: InventorySnapshot = {
 	version: 1,
@@ -31,26 +37,26 @@ const snapshot: InventorySnapshot = {
 	radius: 50,
 	containers: [
 		{
-			id: 'player',
+			id: containerId('player'),
 			name: 'Your backpack',
 			kind: 'backpack',
-			items: [{ id: 'Ore', name: 'Minerai', qty: 7 }],
+			items: [{ id: exportItemId('Ore'), name: 'Minerai', qty: 7 }],
 		},
 		{
-			id: 'chest-1',
+			id: containerId('chest-1'),
 			name: 'Chest 1',
 			kind: 'chest',
 			items: [
-				{ id: 'Ore', name: 'Material_T1_Ore', qty: 11 },
-				{ id: 'Bars', name: 'Bars', qty: 3 },
-				{ id: 'localized', name: 'Carvão', qty: 5 },
+				{ id: exportItemId('Ore'), name: 'Material_T1_Ore', qty: 11 },
+				{ id: exportItemId('Bars'), name: 'Bars', qty: 3 },
+				{ id: exportItemId('localized'), name: 'Carvão', qty: 5 },
 			],
 		},
 		{
-			id: 'chest-2',
+			id: containerId('chest-2'),
 			name: 'Chest 2',
 			kind: 'chest',
-			items: [{ id: 'Ore', name: 'Ore', qty: 100 }],
+			items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 100 }],
 		},
 	],
 }
@@ -130,18 +136,28 @@ it('estimates whole output batches per workstation without pooling ingredients o
 					},
 				] as const
 			).map(({ id, state, stock }) => ({
-				id,
+				id: containerId(id),
 				name: id,
 				kind: 'workstation' as const,
-				workstation: { state, recipeId: '12345' },
-				items: stock.map(([id, qty]) => ({ id, name: id, qty })),
+				workstation: { state, recipeId: engineRecipeId('12345') },
+				items: stock.map(([id, qty]) => ({
+					id: exportItemId(id),
+					name: id,
+					qty,
+				})),
 			})),
 		],
 	}
 	const preview = inventoryPreview(
 		exported,
-		['player', 'first', 'second', 'third', 'paused'],
-		{ 'native-ore': itemId('Ore') },
+		[
+			containerId('player'),
+			containerId('first'),
+			containerId('second'),
+			containerId('third'),
+			containerId('paused'),
+		],
+		{ [itemId('native-ore')]: itemId('Ore') },
 		data
 	)
 	expect(preview.stations.map((station) => station.craftable)).toEqual([
@@ -155,14 +171,18 @@ it('estimates whole output batches per workstation without pooling ingredients o
 		)
 	).toEqual({})
 	expect(preview.inventory[itemId('Bars')]).toBe(9)
-	expect(craftingActivities(preview.stations, data, false).Bars).toMatchObject({
+	expect(
+		craftingActivities(preview.stations, data, false)[itemId('Bars')]
+	).toMatchObject({
 		label: 'Crafting ≈15',
 		running: true,
 	})
 	expect(
-		craftingActivities(preview.stations, data, false).Bars?.detail
+		craftingActivities(preview.stations, data, false)[itemId('Bars')]?.detail
 	).toContain('Paused at paused · ≈20 output from loaded ingredients')
-	expect(craftingActivities(preview.stations, data, true).Bars).toMatchObject({
+	expect(
+		craftingActivities(preview.stations, data, true)[itemId('Bars')]
+	).toMatchObject({
 		label: 'Sync paused · Last known craft',
 		running: false,
 	})
@@ -171,25 +191,25 @@ it('estimates whole output batches per workstation without pooling ingredients o
 			preview.stations.map((station) => ({ ...station, state: 'paused' })),
 			data,
 			false
-		).Bars?.label
+		)[itemId('Bars')]?.label
 	).toBe('Paused ≈35')
 	const ambiguous = inventoryPreview(
 		exported,
-		['first'],
-		{ 'native-ore': itemId('Ore') },
+		[containerId('first')],
+		{ [itemId('native-ore')]: itemId('Ore') },
 		game
 	)
 	expect(ambiguous.stations[0]?.craftable).toBeUndefined()
 	expect(workstationInProgress(ambiguous.stations, game)).toEqual({})
-	expect(craftingActivities(ambiguous.stations, game, false).Bars?.label).toBe(
-		'Crafting'
-	)
+	expect(
+		craftingActivities(ambiguous.stations, game, false)[itemId('Bars')]?.label
+	).toBe('Crafting')
 	expect(
 		craftingActivities(
 			[...preview.stations, ...ambiguous.stations],
 			data,
 			false
-		).Bars?.label
+		)[itemId('Bars')]?.label
 	).toBe('Crafting')
 })
 
@@ -223,21 +243,21 @@ it('does not double spend shared stock between weighted alternatives and exact i
 		...snapshot,
 		containers: [
 			{
-				id: 'station',
+				id: containerId('station'),
 				name: 'Smelter',
 				kind: 'workstation',
-				workstation: { state: 'running', recipeId: '12345' },
+				workstation: { state: 'running', recipeId: engineRecipeId('12345') },
 				items: [
-					{ id: 'Coal', name: 'Coal', qty: 10 },
-					{ id: 'Ore', name: 'Ore', qty: 4 },
+					{ id: exportItemId('Coal'), name: 'Coal', qty: 10 },
+					{ id: exportItemId('Ore'), name: 'Ore', qty: 4 },
 				],
 			},
 		],
 	}
-	const preview = inventoryPreview(exported, ['station'], {}, data)
-	expect(craftingActivities(preview.stations, data, false).Bars?.label).toBe(
-		'Crafting ≈15'
-	)
+	const preview = inventoryPreview(exported, [containerId('station')], {}, data)
+	expect(
+		craftingActivities(preview.stations, data, false)[itemId('Bars')]?.label
+	).toBe('Crafting ≈15')
 })
 
 it.each([
@@ -255,32 +275,32 @@ it.each([
 			...snapshot,
 			containers: [
 				{
-					id: 'bag',
+					id: containerId('bag'),
 					name: 'Bag',
 					kind: 'backpack',
-					items: [{ id: 'Ore', name: 'Ore', qty: 2 }],
+					items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 2 }],
 				},
 				{
-					id: 'chest',
+					id: containerId('chest'),
 					name: 'Chest',
 					kind: 'chest',
-					items: [{ id: 'Ore', name: 'Ore', qty: 1 }],
+					items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 1 }],
 				},
 				{
-					id: 'station',
+					id: containerId('station'),
 					name: 'Smelter',
 					kind: 'workstation',
-					workstation: { state, recipeId },
+					workstation: { state, recipeId: engineRecipeId(recipeId) },
 					items: [
-						{ id: 'Ore', name: 'Ore', qty },
-						{ id: 'Bars', name: 'Bars', qty: 1 },
+						{ id: exportItemId('Ore'), name: 'Ore', qty },
+						{ id: exportItemId('Bars'), name: 'Bars', qty: 1 },
 					],
 				},
 			],
 		}
 		const preview = inventoryPreview(
 			exported,
-			['bag', 'chest', 'station'],
+			[containerId('bag'), containerId('chest'), containerId('station')],
 			{},
 			game
 		)
@@ -310,14 +330,14 @@ it('matches native IDs independently of names, with explicit manual overrides', 
 		...snapshot,
 		containers: [
 			{
-				id: 'player',
+				id: containerId('player'),
 				name: 'Your backpack',
 				kind: 'backpack',
 				items: [
-					{ id: '123', name: 'Minerai', qty: 7 },
-					{ id: '123', name: 'Material_T1_Ore', qty: 11 },
-					{ id: '456', name: 'Ore', qty: 3 },
-					{ id: '789', name: 'Ore', qty: 5 },
+					{ id: exportItemId('123'), name: 'Minerai', qty: 7 },
+					{ id: exportItemId('123'), name: 'Material_T1_Ore', qty: 11 },
+					{ id: exportItemId('456'), name: 'Ore', qty: 3 },
+					{ id: exportItemId('789'), name: 'Ore', qty: 5 },
 				],
 			},
 		],
@@ -341,13 +361,13 @@ it('matches native IDs independently of names, with explicit manual overrides', 
 	const preview = inventoryPreview(exported, selected, {}, data)
 	expect(preview.inventory).toEqual({ '123': 18, '456': 3 })
 	expect(preview.unknown).toEqual([
-		{ id: '789', name: 'Ore', qty: 5, item: null },
+		{ id: exportItemId('789'), name: 'Ore', qty: 5, item: null },
 	])
 	expect(
 		inventoryPreview(
 			exported,
 			selected,
-			{ '123': itemId('456'), '789': itemId('123') },
+			{ [itemId('123')]: itemId('456'), [itemId('789')]: itemId('123') },
 			data
 		).inventory
 	).toEqual({ '123': 5, '456': 21 })
@@ -372,7 +392,12 @@ it('imports group-only members under their own IDs, without a duplicate group co
 			},
 		],
 	}
-	const preview = inventoryPreview(snapshot, ['player', 'chest-1'], {}, data)
+	const preview = inventoryPreview(
+		snapshot,
+		[containerId('player'), containerId('chest-1')],
+		{},
+		data
+	)
 	expect(preview.inventory).toEqual({ Ore: 18, Bars: 3 })
 	expect(preview.access[itemId('Ore')]).toEqual({
 		accessible: 7,
@@ -453,7 +478,12 @@ it.effect(
 					JSON.stringify({ ...snapshot, diagnostics: { serverProgress } }),
 					game.id
 				)
-				const preview = inventoryPreview(decoded, ['player'], {}, data)
+				const preview = inventoryPreview(
+					decoded,
+					[containerId('player')],
+					{},
+					data
+				)
 				expect(
 					replaceInventory(current, preview.inventory, game.id, preview.flame)
 				).toEqual(expected)
@@ -662,10 +692,16 @@ layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
 							...snapshot,
 							containers: [
 								{
-									id: 'unknown',
+									id: containerId('unknown'),
 									name: 'Unknown chest',
 									kind: 'chest',
-									items: [{ id: 'toString', name: 'Unknown resource', qty: 4 }],
+									items: [
+										{
+											id: exportItemId('toString'),
+											name: 'Unknown resource',
+											qty: 4,
+										},
+									],
 								},
 							],
 						}),
@@ -800,7 +836,7 @@ layer(uiLayer(saved), { buildPerTest: true })('Inventory import', (it) => {
 							{
 								...snapshot.containers[0],
 								items: Array.from({ length: 499 }, (_, i) => ({
-									id: `id-${i}`,
+									id: exportItemId(`id-${i}`),
 									name: `Unknown ${i}`,
 									qty: 1,
 								})),
@@ -900,7 +936,7 @@ it.effect(
 					...snapshot,
 					containers: [
 						{
-							id: 'station',
+							id: containerId('station'),
 							name: 'Kiln',
 							kind: 'workstation',
 							items: [],
@@ -912,7 +948,7 @@ it.effect(
 					...snapshot,
 					containers: [
 						{
-							id: 'chest',
+							id: containerId('chest'),
 							name: 'Chest',
 							kind: 'chest',
 							items: [],
@@ -928,10 +964,10 @@ it.effect(
 					...snapshot,
 					containers: [
 						{
-							id: '1',
+							id: containerId('1'),
 							name: 'Chest',
 							kind: 'chest',
-							items: [{ id: 'ore', name: 'Ore', qty }],
+							items: [{ id: exportItemId('ore'), name: 'Ore', qty }],
 						},
 					],
 				})),
@@ -939,12 +975,16 @@ it.effect(
 					...snapshot,
 					containers: [
 						{
-							id: '1',
+							id: containerId('1'),
 							name: 'Chest',
 							kind: 'chest',
 							items: [
-								{ id: 'ore', name: 'Ore', qty: Number.MAX_SAFE_INTEGER },
-								{ id: 'ore', name: 'Ore', qty: 1 },
+								{
+									id: exportItemId('ore'),
+									name: 'Ore',
+									qty: Number.MAX_SAFE_INTEGER,
+								},
+								{ id: exportItemId('ore'), name: 'Ore', qty: 1 },
 							],
 						},
 					],

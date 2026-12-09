@@ -16,6 +16,10 @@ export type RecipeId = typeof RecipeId.Type
 export const GameId = Schema.String.pipe(Schema.brand('GameId'))
 export type GameId = typeof GameId.Type
 
+/** A numeric engine recipe ID, as live workstation exports report it. */
+export const EngineRecipeId = Schema.String.pipe(Schema.brand('EngineRecipeId'))
+export type EngineRecipeId = typeof EngineRecipeId.Type
+
 export const Stack = Schema.Struct({ item: ItemId, qty: Schema.Number })
 export type Stack = Schema.Schema.Type<typeof Stack>
 
@@ -69,7 +73,7 @@ export const GameData = Schema.Struct({
 	recipes: Schema.Array(Recipe),
 	ingredientGroups: Schema.optionalKey(IngredientGroups),
 	/** Numeric engine recipe IDs mapped to output item IDs for live workstation status. */
-	recipeOutputs: Schema.optionalKey(Schema.Record(Schema.String, ItemId)),
+	recipeOutputs: Schema.optionalKey(Schema.Record(EngineRecipeId, ItemId)),
 })
 export type GameData = Schema.Schema.Type<typeof GameData>
 

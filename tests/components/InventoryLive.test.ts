@@ -14,7 +14,14 @@ import { Locator } from 'effect/ui/testing'
 import { App } from '../../src/App.ts'
 import { AppRoute } from '../../src/routes.ts'
 import { follow, game, helmetPlan, uiLayer } from '../fixtures.ts'
-import { itemId, recipeId } from '../ids.ts'
+import {
+	baseId,
+	containerId,
+	engineRecipeId,
+	exportItemId,
+	itemId,
+	recipeId,
+} from '../ids.ts'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -41,22 +48,22 @@ const snapshot: InventorySnapshot = {
 	live: { session: 'world-a:load-1', sequence: 1 },
 	containers: [
 		{
-			id: 'bag',
+			id: containerId('bag'),
 			name: 'Host bag',
 			kind: 'backpack',
-			items: [{ id: 'Ore', name: 'Minerai', qty: 2 }],
+			items: [{ id: exportItemId('Ore'), name: 'Minerai', qty: 2 }],
 		},
 		{
-			id: 'chest',
+			id: containerId('chest'),
 			name: 'Base chest',
 			kind: 'chest',
-			items: [{ id: 'Ore', name: 'Ore', qty: 7 }],
+			items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 7 }],
 		},
 		{
-			id: 'excluded',
+			id: containerId('excluded'),
 			name: 'Other chest',
 			kind: 'chest',
-			items: [{ id: 'Ore', name: 'Ore', qty: 100 }],
+			items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 100 }],
 		},
 	],
 }
@@ -109,7 +116,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					const registry = yield* AtomRegistry.AtomRegistry
 					let current: InventorySnapshot = {
 						...snapshot,
-						base: { id: 'main-altar', name: 'Main altar' },
+						base: { id: baseId('main-altar'), name: 'Main altar' },
 						live: {
 							session: '2a6987588ee01d23-1:1:10:folder:1:source:3',
 							sequence: 204,
@@ -164,10 +171,10 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 							containers: [
 								snapshot.containers[0]!,
 								{
-									id: 'replacement',
+									id: containerId('replacement'),
 									name: 'Replacement chest',
 									kind: 'chest',
-									items: [{ id: 'Ore', name: 'Ore', qty }],
+									items: [{ id: exportItemId('Ore'), name: 'Ore', qty }],
 								},
 							],
 						}
@@ -230,7 +237,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 				const registry = yield* AtomRegistry.AtomRegistry
 				let current: InventorySnapshot = {
 					...snapshot,
-					base: { id: 'main-altar', name: 'Main altar' },
+					base: { id: baseId('main-altar'), name: 'Main altar' },
 					live: {
 						session: '2a6987588ee01d23-1:1:10:folder:1:source:3',
 						sequence: 1,
@@ -253,7 +260,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 				yield* p.click(button('OK'))
 				current = {
 					...current,
-					base: { id: base, name: 'Altar' },
+					base: { id: baseId(base), name: 'Altar' },
 					live: { session, sequence: 0 },
 					containers: [],
 				}
@@ -273,7 +280,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					let current: InventorySnapshot = {
 						...snapshot,
 						...(mode === 'base'
-							? { base: { id: 'main-altar', name: 'Main altar base' } }
+							? { base: { id: baseId('main-altar'), name: 'Main altar base' } }
 							: {}),
 						containers: snapshot.containers.slice(0, 2),
 					}
@@ -310,10 +317,10 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						registry.get(SavedPlans.family(game.id)).inventory[itemId('Ore')]
 					).toBe(7)
 					const station: InventorySnapshot['containers'][number] = {
-						id: 'new-smelter',
+						id: containerId('new-smelter'),
 						name: 'New smelter',
 						kind: 'workstation',
-						items: [{ id: 'Ore', name: 'Ore', qty: 13 }],
+						items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 13 }],
 						workstation: { state: 'running' },
 					}
 					current = {
@@ -347,8 +354,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 								c.id === 'chest'
 									? {
 											...c,
-											id: 'replacement-chest',
-											items: [{ id: 'Ore', name: 'Ore', qty: 3 }],
+											id: containerId('replacement-chest'),
+											items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 3 }],
 										}
 									: c
 							),
@@ -363,7 +370,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					// Even a malformed producer retaining its session cannot silently switch bases.
 					current = {
 						...current,
-						base: { id: 'other-altar', name: 'Other base' },
+						base: { id: baseId('other-altar'), name: 'Other base' },
 						live: { session: 'world-a:load-1', sequence: 5 },
 						containers: [],
 					}
@@ -387,11 +394,15 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 								? []
 								: [
 										{
-											id: 'unknown-chest',
+											id: containerId('unknown-chest'),
 											name: 'Unknown chest',
 											kind: 'chest',
 											items: [
-												{ id: 'unknown-item', name: 'Unknown item', qty: 17 },
+												{
+													id: exportItemId('unknown-item'),
+													name: 'Unknown item',
+													qty: 17,
+												},
 											],
 										},
 									],
@@ -509,7 +520,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						live: { session: 'world-a:load-1', sequence: 2 },
 						containers: current.containers.map((c) => ({
 							...c,
-							items: [{ id: 'Ore', name: 'Ore', qty: 4 }],
+							items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 4 }],
 						})),
 					}
 					yield* TestClock.adjust('2 seconds')
@@ -529,7 +540,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						live: { session: 'world-a:load-1', sequence: 3 },
 						containers: current.containers.map((c) => ({
 							...c,
-							items: [{ id: 'Ore', name: 'Ore', qty: 1 }],
+							items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 1 }],
 						})),
 					}
 					yield* TestClock.adjust('2 seconds')
@@ -679,31 +690,34 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						...snapshot,
 						containers: [
 							{
-								id: 'bag',
+								id: containerId('bag'),
 								name: 'Host bag',
 								kind: 'backpack',
-								items: [{ id: 'Bars', name: 'Bars', qty: 2 }],
+								items: [{ id: exportItemId('Bars'), name: 'Bars', qty: 2 }],
 							},
 							{
-								id: 'normal',
+								id: containerId('normal'),
 								name: 'Normal chest',
 								kind: 'chest',
 								craftingAccessible: false,
-								items: [{ id: 'Bars', name: 'Bars', qty: 3 }],
+								items: [{ id: exportItemId('Bars'), name: 'Bars', qty: 3 }],
 							},
 							{
-								id: 'magic',
+								id: containerId('magic'),
 								name: 'Magic chest',
 								kind: 'chest',
 								craftingAccessible: true,
 								items: [],
 							},
 							{
-								id: 'station',
+								id: containerId('station'),
 								name: 'Base smelter',
 								kind: 'workstation',
-								workstation: { state: 'running', recipeId: '12345' },
-								items: [{ id: 'Bars', name: 'Bars', qty: 3 }],
+								workstation: {
+									state: 'running',
+									recipeId: engineRecipeId('12345'),
+								},
+								items: [{ id: exportItemId('Bars'), name: 'Bars', qty: 3 }],
 							},
 						],
 					}
@@ -767,30 +781,33 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						live: { session: 'world-a:load-1', sequence: 3 },
 						containers: [
 							{
-								id: 'bag',
+								id: containerId('bag'),
 								name: 'Host bag',
 								kind: 'backpack',
-								items: [{ id: 'Bars', name: 'Bars', qty: 3 }],
+								items: [{ id: exportItemId('Bars'), name: 'Bars', qty: 3 }],
 							},
 							{
-								id: 'normal',
+								id: containerId('normal'),
 								name: 'Normal chest',
 								kind: 'chest',
 								craftingAccessible: false,
 								items: [],
 							},
 							{
-								id: 'magic',
+								id: containerId('magic'),
 								name: 'Magic chest',
 								kind: 'chest',
 								craftingAccessible: true,
-								items: [{ id: 'Bars', name: 'Bars', qty: 5 }],
+								items: [{ id: exportItemId('Bars'), name: 'Bars', qty: 5 }],
 							},
 							{
-								id: 'station',
+								id: containerId('station'),
 								name: 'Base smelter',
 								kind: 'workstation',
-								workstation: { state: 'running', recipeId: '12345' },
+								workstation: {
+									state: 'running',
+									recipeId: engineRecipeId('12345'),
+								},
 								items: [],
 							},
 						],
@@ -814,7 +831,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 								? {
 										...c,
 										craftingAccessible: false,
-										items: [{ id: 'Bars', name: 'Bars', qty: 4 }],
+										items: [{ id: exportItemId('Bars'), name: 'Bars', qty: 4 }],
 									}
 								: c
 						),
@@ -844,32 +861,44 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						containers: [
 							...snapshot.containers.slice(0, 1),
 							{
-								id: 'station',
+								id: containerId('station'),
 								name: 'Base smelter',
 								kind: 'workstation',
-								items: [{ id: 'Bars', name: 'Bars', qty: 3 }],
-								workstation: { state: 'running', recipeId: '12345' },
+								items: [{ id: exportItemId('Bars'), name: 'Bars', qty: 3 }],
+								workstation: {
+									state: 'running',
+									recipeId: engineRecipeId('12345'),
+								},
 							},
 							{
-								id: 'unrelated',
+								id: containerId('unrelated'),
 								name: 'Carpentry station',
 								kind: 'workstation',
-								items: [{ id: 'Wood', name: 'Wood', qty: 7 }],
-								workstation: { state: 'running', recipeId: '98765' },
+								items: [{ id: exportItemId('Wood'), name: 'Wood', qty: 7 }],
+								workstation: {
+									state: 'running',
+									recipeId: engineRecipeId('98765'),
+								},
 							},
 							{
-								id: 'unknown',
+								id: containerId('unknown'),
 								name: 'Unknown station',
 								kind: 'workstation',
 								items: [],
-								workstation: { state: 'running', recipeId: '45678' },
+								workstation: {
+									state: 'running',
+									recipeId: engineRecipeId('45678'),
+								},
 							},
 							{
-								id: 'backup',
+								id: containerId('backup'),
 								name: 'Backup smelter',
 								kind: 'workstation',
 								items: [],
-								workstation: { state: 'paused', recipeId: '12345' },
+								workstation: {
+									state: 'paused',
+									recipeId: engineRecipeId('12345'),
+								},
 							},
 						],
 					}
@@ -968,7 +997,13 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						live: { session: 'world-a:load-1', sequence: 2 },
 						containers: current.containers.map((c) =>
 							c.id === 'station'
-								? { ...c, workstation: { state: 'paused', recipeId: '12345' } }
+								? {
+										...c,
+										workstation: {
+											state: 'paused',
+											recipeId: engineRecipeId('12345'),
+										},
+									}
 								: c
 						),
 					}
@@ -995,7 +1030,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 								? {
 										...c,
 										workstation: { state: 'output-full' },
-										items: [{ id: 'Bars', name: 'Bars', qty: 8 }],
+										items: [{ id: exportItemId('Bars'), name: 'Bars', qty: 8 }],
 									}
 								: c.id === 'backup'
 									? { ...c, workstation: { state: 'idle' } }
@@ -1085,11 +1120,14 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						containers: [
 							...snapshot.containers.slice(0, 2),
 							{
-								id: 'station',
+								id: containerId('station'),
 								name: 'Base smelter',
 								kind: 'workstation',
-								items: [{ id: 'Ore', name: 'Ore', qty: 4 }],
-								workstation: { state: 'running', recipeId: '12345' },
+								items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 4 }],
+								workstation: {
+									state: 'running',
+									recipeId: engineRecipeId('12345'),
+								},
 							},
 						],
 					}
@@ -1129,7 +1167,13 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						live: { session: 'world-a:load-1', sequence: 2 },
 						containers: current.containers.map((c) =>
 							c.kind === 'workstation'
-								? { ...c, workstation: { state: 'paused', recipeId: '12345' } }
+								? {
+										...c,
+										workstation: {
+											state: 'paused',
+											recipeId: engineRecipeId('12345'),
+										},
+									}
 								: c
 						),
 					}
@@ -1152,7 +1196,10 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						live: { session: 'world-a:load-1', sequence: 3 },
 						containers: current.containers.map((c) =>
 							c.kind === 'backpack'
-								? { ...c, items: [{ id: 'Ore', name: 'Ore', qty: 5 }] }
+								? {
+										...c,
+										items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 5 }],
+									}
 								: c
 						),
 					}
@@ -1248,10 +1295,10 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 							...emptyInventorySync,
 							stations: [
 								{
-									id: 'smelter',
+									id: containerId('smelter'),
 									name: 'Shared smelter',
 									state: 'running',
-									recipeId: '12345',
+									recipeId: engineRecipeId('12345'),
 								},
 							],
 							paused: false,
@@ -1354,7 +1401,11 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						inventorySync: {
 							...emptyInventorySync,
 							stations: [
-								{ id: 'smelter', name: 'Shared smelter', state: 'output-full' },
+								{
+									id: containerId('smelter'),
+									name: 'Shared smelter',
+									state: 'output-full',
+								},
 							],
 							paused: false,
 						},
@@ -1424,7 +1475,10 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						},
 						containers: current.containers.map((c) =>
 							c.kind === 'backpack'
-								? { ...c, items: [{ id: 'Ore', name: 'Ore', qty: 3 }] }
+								? {
+										...c,
+										items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 3 }],
+									}
 								: c
 						),
 					}
@@ -1448,7 +1502,10 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						},
 						containers: current.containers.map((c) =>
 							c.kind === 'backpack'
-								? { ...c, items: [{ id: 'Ore', name: 'Ore', qty: 4 }] }
+								? {
+										...c,
+										items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 4 }],
+									}
 								: c
 						),
 					}
@@ -1466,7 +1523,10 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						},
 						containers: current.containers.map((c) =>
 							c.kind === 'backpack'
-								? { ...c, items: [{ id: 'Ore', name: 'Ore', qty: 5 }] }
+								? {
+										...c,
+										items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 5 }],
+									}
 								: c
 						),
 					}
@@ -1580,7 +1640,10 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						live: { session: 'world-a:load-1', sequence: 2, transport: 'api' },
 						containers: current.containers.map((c) =>
 							c.id === 'chest'
-								? { ...c, items: [{ id: 'Ore', name: 'Ore', qty: 3 }] }
+								? {
+										...c,
+										items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 3 }],
+									}
 								: c
 						),
 					}
@@ -1696,7 +1759,10 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						live: { session: 'world-a:load-1', sequence: 2 },
 						containers: current.containers.map((c) =>
 							c.id === 'chest'
-								? { ...c, items: [{ id: 'Ore', name: 'Ore', qty: 3 }] }
+								? {
+										...c,
+										items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 3 }],
+									}
 								: c
 						),
 					}
@@ -2079,7 +2145,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						live: { session: 'world-a:load-1', sequence: 2 },
 						containers: snapshot.containers.map((c) => ({
 							...c,
-							items: [{ id: 'Ore', name: 'Ore', qty: 1 }],
+							items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 1 }],
 						})),
 					}
 					yield* TestClock.adjust('2 seconds')

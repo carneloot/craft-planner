@@ -20,7 +20,7 @@ import { TestClock } from 'effect/testing'
 import { afterEach, vi } from 'vitest'
 
 import { emptyPlan } from '../fixtures.ts'
-import { asGameId, itemId } from '../ids.ts'
+import { asGameId, containerId, engineRecipeId, itemId } from '../ids.ts'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -169,10 +169,10 @@ it.effect(
 				...emptyInventorySync,
 				stations: [
 					{
-						id: 'station',
+						id: containerId('station'),
 						name: 'Shared station',
 						state: 'running',
-						recipeId: '12345',
+						recipeId: engineRecipeId('12345'),
 						craftable: 35,
 					},
 				],

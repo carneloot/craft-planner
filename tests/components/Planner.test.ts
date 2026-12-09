@@ -17,7 +17,13 @@ import { catalogFor, planFor } from '../../src/components/plans.ts'
 import { TrackViewport } from '../../src/components/TrackViewport.ts'
 import { AppRoute } from '../../src/routes.ts'
 import { emptyPlan, follow, game, helmetPlan, uiLayer } from '../fixtures.ts'
-import { itemId, recipeId } from '../ids.ts'
+import {
+	containerId,
+	engineRecipeId,
+	exportItemId,
+	itemId,
+	recipeId,
+} from '../ids.ts'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -59,15 +65,15 @@ layer(
 					id: 'active-batches',
 					status: 'connected' as const,
 					liveSync: true,
-					inventory: { Bars: 1, Ore: 340 },
+					inventory: { [itemId('Bars')]: 1, [itemId('Ore')]: 340 },
 					inventorySync: {
 						...emptyInventorySync,
 						stations: [
 							{
-								id: 'station',
+								id: containerId('station'),
 								name: 'Smelter',
 								state: 'running' as const,
-								recipeId: '12345',
+								recipeId: engineRecipeId('12345'),
 								craftable: 48,
 							},
 						],
@@ -113,7 +119,7 @@ layer(
 				yield* p.expect(coveredOre).toExist()
 				registry.set(roomState(game.id), {
 					...room,
-					inventory: { Bars: 2, Ore: 340 },
+					inventory: { [itemId('Bars')]: 2, [itemId('Ore')]: 340 },
 					inventorySync: { ...room.inventorySync, stations: [] },
 				})
 				yield* p.expect(coveredOre).toExist()
@@ -1164,10 +1170,12 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 								radius: 50,
 								containers: [
 									{
-										id: 'player',
+										id: containerId('player'),
 										name: 'Backpack',
 										kind: 'backpack',
-										items: [{ id: 'Ore', name: 'Minerai', qty: 17 }],
+										items: [
+											{ id: exportItemId('Ore'), name: 'Minerai', qty: 17 },
+										],
 									},
 								],
 							}),

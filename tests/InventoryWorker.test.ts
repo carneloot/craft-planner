@@ -3,7 +3,7 @@ import { Effect, Schema } from 'effect'
 
 import { readInventoryFile } from '../src/domain/inventory.ts'
 import { InventoryRpc } from '../src/workers/inventory-rpc.ts'
-import { asGameId } from './ids.ts'
+import { asGameId, containerId, exportItemId } from './ids.ts'
 
 const snapshot = {
 	version: 1,
@@ -13,10 +13,10 @@ const snapshot = {
 	radius: 100,
 	containers: [
 		{
-			id: 'chest',
+			id: containerId('chest'),
 			name: 'Chest',
 			kind: 'chest',
-			items: [{ id: 'ore', name: 'Ore', qty: 17 }],
+			items: [{ id: exportItemId('ore'), name: 'Ore', qty: 17 }],
 		},
 	],
 }

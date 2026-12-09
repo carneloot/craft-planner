@@ -3,8 +3,8 @@ import {
 	workstationLabels,
 	workstationOutput,
 } from '#domain/inventory'
-import type { GameData } from '#domain/Recipe'
-import { Schema } from 'effect'
+import type { GameData, ItemId } from '#domain/Recipe'
+import { Record as Rec, Schema } from 'effect'
 import type { Html } from 'effect/ui/html'
 
 /** Display-only activity. It never contributes a quantity to the plan. */
@@ -19,13 +19,13 @@ export function craftingActivities(
 	stations: ReadonlyArray<typeof LiveWorkstation.Type>,
 	game: GameData,
 	stale: boolean
-): Record<string, CraftingActivity> {
-	const byItem = new Map<string, Array<typeof LiveWorkstation.Type>>()
+): Record<ItemId, CraftingActivity> {
+	const byItem = new Map<ItemId, Array<typeof LiveWorkstation.Type>>()
 	for (const station of stations) {
 		const output = workstationOutput(station, game)
 		if (output) byItem.set(output, [...(byItem.get(output) ?? []), station])
 	}
-	return Object.fromEntries(
+	return Rec.fromEntries(
 		[...byItem].map(([item, matches]) => {
 			const running = matches.some((station) => station.state === 'running')
 			const active = matches.filter((station) =>

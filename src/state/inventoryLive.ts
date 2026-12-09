@@ -1,4 +1,9 @@
-import { InventoryBase, InventorySnapshot } from '#domain/inventory'
+import {
+	ContainerId,
+	ExportItemId,
+	InventoryBase,
+	InventorySnapshot,
+} from '#domain/inventory'
 import { GameId, ItemId } from '#domain/Recipe'
 import { DateTime, Effect, Predicate, Schema } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
@@ -66,9 +71,9 @@ export const InventoryLiveSelection = Schema.Struct({
 	source: InventorySource,
 	session: Schema.String,
 	base: Schema.optionalKey(InventoryBase),
-	selected: Schema.Array(Schema.String),
+	selected: Schema.Array(ContainerId),
 	includeBackpack: Schema.Boolean,
-	aliases: Schema.Record(Schema.String, ItemId),
+	aliases: Schema.Record(ExportItemId, ItemId),
 })
 
 /** Only the exporter's known session format can establish continuity across reloads. */

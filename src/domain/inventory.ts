@@ -6,7 +6,25 @@ import {
 	ingredientOptions,
 	recipeIngredients,
 } from './ingredients.ts'
-import { type GameData, type GameId, ItemId, itemName } from './Recipe.ts'
+import {
+	EngineRecipeId,
+	type GameData,
+	type GameId,
+	ItemId,
+	itemName,
+} from './Recipe.ts'
+
+/** A container in an inventory export; a workstation is a container too. */
+export const ContainerId = Schema.String.pipe(Schema.brand('ContainerId'))
+export type ContainerId = typeof ContainerId.Type
+
+/** The base an inventory export reads. */
+export const BaseId = Schema.String.pipe(Schema.brand('BaseId'))
+export type BaseId = typeof BaseId.Type
+
+/** An item as the export names it, before aliases map it to an item ID. */
+export const ExportItemId = Schema.String.pipe(Schema.brand('ExportItemId'))
+export type ExportItemId = typeof ExportItemId.Type
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const isAltarProgress = (gameId: GameId, item: ItemId) =>
@@ -21,11 +39,11 @@ export const Workstation = Schema.Struct({
 		'running',
 		'output-full',
 	]),
-	recipeId: Schema.optionalKey(Schema.NonEmptyString),
+	recipeId: Schema.optionalKey(EngineRecipeId.check(Schema.isNonEmpty())),
 })
 
 export const LiveWorkstation = Schema.Struct({
-	id: Schema.String,
+	id: ContainerId,
 	name: Schema.String,
 	...Workstation.fields,
 	/** Estimated output from complete batches of ingredients still in the station. */
@@ -116,7 +134,7 @@ export const workstationLabels: Record<typeof Workstation.Type.state, string> =
 	}
 
 export const InventoryBase = Schema.Struct({
-	id: Schema.NonEmptyString,
+	id: BaseId.check(Schema.isNonEmpty()),
 	name: Schema.NonEmptyString,
 })
 
@@ -147,14 +165,14 @@ export const InventorySnapshot = Schema.Struct({
 	radius: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
 	containers: Schema.Array(
 		Schema.Struct({
-			id: Schema.NonEmptyString,
+			id: ContainerId.check(Schema.isNonEmpty()),
 			name: Schema.NonEmptyString,
 			kind: Schema.Literals(['backpack', 'chest', 'workstation']),
 			craftingAccessible: Schema.optionalKey(Schema.Boolean),
 			workstation: Schema.optionalKey(Workstation),
 			items: Schema.Array(
 				Schema.Struct({
-					id: Schema.NonEmptyString,
+					id: ExportItemId.check(Schema.isNonEmpty()),
 					name: Schema.NonEmptyString,
 					qty: Count,
 				})
@@ -261,8 +279,8 @@ export const readInventorySnapshot = (text: string, gameId: GameId) =>
 /** Native IDs match independently of the export's language or display labels. */
 export function inventoryPreview(
 	snapshot: InventorySnapshot,
-	selected: ReadonlyArray<string>,
-	aliases: Readonly<Record<string, ItemId>>,
+	selected: ReadonlyArray<ContainerId>,
+	aliases: Readonly<Record<ExportItemId, ItemId>>,
 	game: GameData
 ) {
 	const items = new Set<ItemId>()
@@ -284,7 +302,7 @@ export function inventoryPreview(
 	> = {}
 	const sources = new Map<
 		string,
-		{ id: string; name: string; qty: number; item: ItemId | null }
+		{ id: ExportItemId; name: string; qty: number; item: ItemId | null }
 	>()
 	for (const container of snapshot.containers) {
 		if (

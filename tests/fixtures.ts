@@ -23,7 +23,10 @@ export const game: GameData = {
 		license: 'CC BY-SA',
 	},
 	importedAt: '2026-12-01',
-	recipeOutputs: { '12345': itemId('Bars'), '98765': itemId('Barstool') },
+	recipeOutputs: {
+		[itemId('12345')]: itemId('Bars'),
+		[itemId('98765')]: itemId('Barstool'),
+	},
 	items: Object.fromEntries(
 		['Bars', 'Ore', 'Coal', 'Helmet', 'Barstool', 'Wood', 'A Bar'].map(
 			(name) => [name, { name }]

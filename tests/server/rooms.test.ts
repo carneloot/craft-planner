@@ -13,7 +13,7 @@ import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { createRoomRuntime } from '../../src/server/local'
-import { asGameId, itemId } from '../ids.ts'
+import { asGameId, containerId, engineRecipeId, itemId } from '../ids.ts'
 
 let runtime: Miniflare
 let persist: string
@@ -28,10 +28,10 @@ const inventorySync: InventorySync = {
 	},
 	stations: [
 		{
-			id: 'smelter',
+			id: containerId('smelter'),
 			name: 'Base smelter',
 			state: 'running',
-			recipeId: '12345',
+			recipeId: engineRecipeId('12345'),
 		},
 	],
 	paused: false,
@@ -147,7 +147,11 @@ describe('Effect HttpApi and RPC with real SQLite Durable Objects', () => {
 					const stopped: InventorySync = {
 						...inventorySync,
 						stations: [
-							{ id: 'smelter', name: 'Base smelter', state: 'stopped' },
+							{
+								id: containerId('smelter'),
+								name: 'Base smelter',
+								state: 'stopped',
+							},
 						],
 						paused: false,
 					}

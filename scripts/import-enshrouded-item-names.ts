@@ -3,7 +3,12 @@ import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
 
-import { GameData, type IngredientGroup, ItemId } from '../src/domain/Recipe.ts'
+import {
+	EngineRecipeId,
+	GameData,
+	type IngredientGroup,
+	ItemId,
+} from '../src/domain/Recipe.ts'
 import {
 	wikiIngredientGroups,
 	wikiIngredientGroupsUnresolved,
@@ -297,12 +302,15 @@ for (const group of new Set(
 		)
 	console.warn(`Unresolved ingredient group: ${group}: ${reason}`)
 }
-const recipeOutputs: Record<string, ItemId> = {}
+const recipeOutputs: Record<EngineRecipeId, ItemId> = {}
 for (const recipe of catalog.sections.recipes) {
 	// Upgrades and multi-output recipes cannot identify a single output item.
 	if (recipe.outputs.length !== 1) continue
 	const output = recipe.outputs[0]
-	if (output) recipeOutputs[String(Number(recipe.id))] = nativeId(output.item)
+	if (output)
+		recipeOutputs[EngineRecipeId.make(String(Number(recipe.id)))] = nativeId(
+			output.item
+		)
 }
 const resolved = { ...game, recipes, items, recipeOutputs, ingredientGroups }
 const encoded = Schema.encodeSync(GameData)(resolved)
