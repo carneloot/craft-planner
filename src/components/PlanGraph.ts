@@ -23,7 +23,16 @@ import { Duration, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { Check, type IconNode, Maximize, Minus, Plus, Timer, X } from 'lucide'
+import {
+	Check,
+	ChevronRight,
+	type IconNode,
+	Maximize,
+	Minus,
+	Plus,
+	Timer,
+	X,
+} from 'lucide'
 
 import { Icon } from '../fluid/components/icons'
 import { Select } from '../fluid/components/select'
@@ -1442,17 +1451,21 @@ export const PlanGraph = Html.component({
 							h.marker
 								.attrs({
 									id: 'arrow',
-									viewBox: '0 0 10 10',
-									refX: '10',
-									refY: '5',
-									markerWidth: '6',
-									markerHeight: '6',
+									// Lucide's 24px grid; the chevron's tip sits at (15, 12).
+									viewBox: '0 0 24 24',
+									refX: '15',
+									refY: '12',
+									markerUnits: 'userSpaceOnUse',
+									markerWidth: '18',
+									markerHeight: '18',
 									orient: 'auto',
 								})
 								.children(
-									h.path.attrs({
-										d: 'M0 0L10 5L0 10z',
-										fill: 'var(--muted-foreground)',
+									Icon(ChevronRight).attrs({
+										width: '24',
+										height: '24',
+										stroke: 'context-stroke',
+										'stroke-width': '2',
 									})
 								)
 						),
