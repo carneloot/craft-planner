@@ -9,6 +9,7 @@ import { Router } from 'effect/ui'
 import { type Locator, TestHost } from 'effect/ui/testing'
 import ELK from 'elkjs/lib/elk.bundled.js'
 
+import { GetPlanGraph } from '../src/components/graphPlan.ts'
 import { ReadInventory } from '../src/components/InventoryImport.ts'
 import { layoutGraph, LayoutGraph } from '../src/components/LayoutGraph.ts'
 import { ComparePlans } from '../src/components/PlanWorkspace.ts'
@@ -84,7 +85,7 @@ export const helmetPlan: SavedPlan = {
 
 export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/', data = game) =>
 	Layer.mergeAll(
-		ComparePlans.layer.pipe(
+		Layer.mergeAll(ComparePlans.layer, GetPlanGraph.layer).pipe(
 			Layer.provideMerge(GetPlan.layer),
 			Layer.provideMerge(GetGame.toLayer(() => Effect.succeed(data)))
 		),

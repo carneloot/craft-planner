@@ -1,0 +1,346 @@
+import { MissingGroupCost } from '#domain/ingredients'
+import type { Plan, PlanNode } from '#domain/plan'
+import { gameCatalog } from '#domain/planning/catalog'
+import { recipePolicy } from '#domain/planning/policy'
+import { PlanRequest } from '#domain/planning/request'
+import { GroupJunction, groupJunction } from '#domain/planning/views'
+import {
+	GameData,
+	GameNotFound,
+	type IngredientGroups,
+	ItemId,
+	Recipe,
+	Stack,
+} from '#domain/Recipe'
+import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
+import { Effect, Schema } from 'effect'
+import { Query } from 'effect/ui'
+
+import { formatQty } from './ui.ts'
+
+/** One recipe's group requirement and its ingredient substitution rule. */
+export const Choice = Schema.Struct({
+	group: ItemId,
+	consumers: Schema.Array(ItemId),
+	mode: GroupJunction.fields.mode,
+	/** Recipe batches, and the group amount each one needs. */
+	batches: Schema.Number,
+	perBatch: Schema.Number,
+	/** Native costs per batch. */
+	options: Schema.Array(Stack),
+	coveredBatches: Schema.Number,
+})
+export type Choice = typeof Choice.Type
+
+/**
+ * A box in the graph: a plan node, a group's per-recipe junction, or an
+ * option the plan does not use. Every box has every count; kinds without one
+ * read 0. `item` is the box's graph key: an item ID, or a synthetic key for a
+ * junction or an alternative preview.
+ */
+export const GraphNode = Schema.Struct({
+	item: Schema.String,
+	needed: Schema.Number,
+	fromInventory: Schema.Number,
+	fromInProgress: Schema.optionalKey(Schema.Number),
+	fromCrafting: Schema.optionalKey(Schema.Number),
+	/** Set only for groups and junctions: the native stock reserved. */
+	inventoryUsed: Schema.optionalKey(Schema.Array(Stack)),
+	recipe: Schema.optionalKey(Recipe),
+	crafts: Schema.Number,
+	surplus: Schema.Number,
+	gather: Schema.Number,
+	choice: Schema.optionalKey(Choice),
+	/** A separate recipe preview, excluded from the selected plan's totals. */
+	alternative: Schema.optionalKey(
+		Schema.Struct({
+			group: ItemId,
+			option: ItemId,
+			/** The previewed box's graph key in the switched plan. */
+			item: Schema.String,
+		})
+	),
+	/** A group option this plan does not use, owned or still to gather. */
+	spare: Schema.optionalKey(Schema.Literals(['owned', 'missing'])),
+})
+export type GraphNode = typeof GraphNode.Type
+
+export const GraphEdge = Schema.Struct({
+	from: Schema.String,
+	to: Schema.String,
+	qty: Schema.Number,
+	/** Shown instead of a quantity on an unused alternative. */
+	note: Schema.optionalKey(Schema.String),
+})
+export type GraphEdge = typeof GraphEdge.Type
+
+export const GraphPlan = Schema.Struct({
+	nodes: Schema.Array(GraphNode),
+	edges: Schema.Array(GraphEdge),
+})
+export type GraphPlan = typeof GraphPlan.Type
+
+export const choiceId = (group: string, consumer: string) =>
+	`${group}\u0000${consumer}`
+
+const graphs = new WeakMap<Plan, GraphPlan>()
+
+function graphNode(node: PlanNode): GraphNode {
+	switch (node.kind) {
+		case 'craft': {
+			const { kind: _, groupInventory: __, ...craft } = node
+			return { ...craft, gather: 0 }
+		}
+		case 'gather': {
+			const { kind: _, ...gather } = node
+			return { ...gather, crafts: 0, surplus: 0 }
+		}
+		case 'group': {
+			const { kind: _, uses: __, ...group } = node
+			return { ...group, crafts: 0, surplus: 0 }
+		}
+	}
+}
+
+/**
+ * Shows each recipe's group requirement as its own junction, fed by allocated
+ * native stock, so per-craft costs and mixing rules stay visible.
+ * A junction with unmet demand and no allocation shows every native option.
+ * Groups that are targets keep their node.
+ */
+export function choiceGraph(
+	plan: Plan,
+	groups: IngredientGroups,
+	inventory: Readonly<Record<ItemId, number>>,
+	targets: ReadonlySet<string>
+): GraphPlan {
+	const cached = graphs.get(plan)
+	if (cached) return cached
+	const planNodes = plan.nodes.map(graphNode)
+	const byItem = new Map<string, GraphNode>(
+		planNodes.map((node) => [node.item, node])
+	)
+	const extra = new Map<string, GraphNode>()
+	const edges: GraphEdge[] = []
+	const replaced = new Set<string>()
+	for (const edge of plan.edges) {
+		// Native craft inputs are connected to the consumer-specific junction below.
+		if (groups[edge.to] && !targets.has(edge.to)) continue
+		const junction = targets.has(edge.from)
+			? undefined
+			: groupJunction(plan, groups, edge.from, edge.to)
+		if (!junction) {
+			edges.push(edge)
+			continue
+		}
+		replaced.add(edge.from)
+		const id = choiceId(edge.from, edge.to)
+		const qtyOf = (stacks: ReadonlyArray<Stack>, item: string) =>
+			stacks.find((stack) => stack.item === item)?.qty ?? 0
+		const showOptions = junction.fromInventory === 0 && junction.needed > 0
+		for (const item of [
+			edge.from,
+			...junction.options.map((option) => option.item),
+		]) {
+			const used = qtyOf(junction.stock, item)
+			const planned = qtyOf(junction.crafted, item)
+			const owned = (inventory[item] ?? 0) > 0
+			if (used + planned === 0 && (!showOptions || item === edge.from)) continue
+			const option = junction.options.find((option) => option.item === item)
+			const connection = edges.findIndex(
+				(edge) => edge.from === item && edge.to === id
+			)
+			if (connection >= 0)
+				edges[connection] = {
+					...edges[connection]!,
+					qty: edges[connection]!.qty + used + planned,
+				}
+			else
+				edges.push({
+					from: item,
+					to: id,
+					qty: used + planned,
+					...(used + planned === 0 && option && junction.mode !== 'units'
+						? { note: `${formatQty(option.qty)}/batch` }
+						: {}),
+				})
+			// Stock entered for the group itself becomes its own native node.
+			const known =
+				extra.get(item) ?? (item === edge.from ? undefined : byItem.get(item))
+			extra.set(
+				item,
+				known
+					? {
+							...known,
+							needed: known.needed + used,
+							fromInventory: known.fromInventory + used,
+							...(used + planned > 0 ? { spare: undefined } : {}),
+						}
+					: {
+							item,
+							needed: used,
+							fromInventory: used,
+							crafts: 0,
+							surplus: 0,
+							gather: 0,
+							...(used === 0 ? { spare: owned ? 'owned' : 'missing' } : {}),
+						}
+			)
+		}
+		extra.set(id, {
+			item: id,
+			needed: junction.needed,
+			fromInventory: junction.fromInventory,
+			fromCrafting: junction.fromCrafting,
+			inventoryUsed: junction.stock,
+			crafts: 0,
+			surplus: 0,
+			gather: junction.gather,
+			choice: {
+				group: edge.from,
+				consumers: [edge.to],
+				mode: junction.mode,
+				batches: junction.batches,
+				perBatch: junction.perBatch,
+				options: junction.options,
+				coveredBatches: junction.coveredBatches,
+			},
+		})
+		edges.push({ from: id, to: edge.to, qty: edge.qty })
+	}
+	const nodes = [
+		...planNodes
+			.filter((node) => !replaced.has(node.item))
+			.map((node) => extra.get(node.item) ?? node),
+		...[...extra.values()].filter(
+			(node) => !byItem.has(node.item) || replaced.has(node.item)
+		),
+	]
+	const graph = { nodes, edges }
+	graphs.set(plan, graph)
+	return graph
+}
+
+/** Walk from targets, stopping at collapsed nodes without hiding shared inputs. */
+export function ingredientNodes(
+	plan: GraphPlan,
+	roots: ReadonlyArray<string>,
+	collapsed: ReadonlySet<string>
+) {
+	const inputs = new Map<string, string[]>()
+	for (const edge of plan.edges) {
+		const items = inputs.get(edge.to) ?? []
+		items.push(edge.from)
+		inputs.set(edge.to, items)
+	}
+	const visible = new Set<string>()
+	const pending = [...roots]
+	for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
+		if (visible.has(item)) continue
+		visible.add(item)
+		if (!collapsed.has(item)) pending.push(...(inputs.get(item) ?? []))
+	}
+	return visible
+}
+
+/**
+ * A saved plan's crafting graph: the selected plan with a junction per group
+ * requirement, plus each unselected recipe as a separate branch, never as
+ * required demand. Alternatives that cannot be planned are left out.
+ */
+export class GetPlanGraph extends Query.Service<GetPlanGraph>()(
+	'plans/GetPlanGraph',
+	{
+		args: {
+			gameId: GameData.fields.id,
+			request: PlanRequest,
+			inProgress: Schema.optionalKey(Schema.Record(ItemId, Schema.Number)),
+		},
+		success: GraphPlan,
+		error: Schema.Union([GameNotFound, MissingGroupCost]),
+		staleTime: 'Infinity',
+	}
+) {
+	static readonly layer = this.toLayer((args) =>
+		Effect.gen(function* () {
+			const { request } = args
+			const game = yield* GetGame.get({ id: args.gameId })
+			const groups = game.ingredientGroups ?? {}
+			const targets = new Set(request.targets.map((target) => target.item))
+			const selected = choiceGraph(
+				yield* GetPlan.get(args),
+				groups,
+				request.inventory,
+				targets
+			)
+			const policy = recipePolicy(gameCatalog(game), request)
+			const nodes = [...selected.nodes]
+			let edges = [...selected.edges]
+			for (const junction of selected.nodes) {
+				const choice = junction.choice
+				if (!choice || junction.needed <= junction.fromInventory) continue
+				const craftable = policy.craftOptions({
+					item: choice.group,
+					qty: choice.perBatch,
+				})
+				const chosen =
+					craftable.find(
+						(option) => option.item === request.ingredientChoice?.[choice.group]
+					) ?? craftable[0]
+				for (const option of craftable) {
+					if (option === chosen) continue
+					const plan = yield* GetPlan.get({
+						...args,
+						request: {
+							...request,
+							ingredientChoice: {
+								...request.ingredientChoice,
+								[choice.group]: option.item,
+							},
+						},
+					}).pipe(
+						Effect.catchTag('MissingGroupCost', () => Effect.succeed(undefined))
+					)
+					if (!plan) continue
+					const switched = choiceGraph(plan, groups, request.inventory, targets)
+					const branch = ingredientNodes(switched, [option.item], new Set())
+					const root = switched.nodes.find((node) => node.item === option.item)
+					if (!root || root.needed === 0) continue
+					const id = (item: string) =>
+						`${item}\u0000alternative\u0000${junction.item}\u0000${option.item}`
+					for (const node of switched.nodes) {
+						if (!branch.has(node.item)) continue
+						nodes.push({
+							...node,
+							item: id(node.item),
+							alternative: {
+								group: choice.group,
+								option: option.item,
+								item: node.item,
+							},
+						})
+					}
+					for (const edge of switched.edges)
+						if (branch.has(edge.from) && branch.has(edge.to))
+							edges.push({ ...edge, from: id(edge.from), to: id(edge.to) })
+					edges = edges.filter(
+						(edge) => edge.from !== option.item || edge.to !== junction.item
+					)
+					edges.push({
+						from: id(option.item),
+						to: junction.item,
+						qty: 0,
+						note: 'or',
+					})
+				}
+			}
+			return {
+				nodes: nodes.filter(
+					(node) => !node.spare || edges.some((edge) => edge.from === node.item)
+				),
+				edges,
+			}
+		})
+	)
+}

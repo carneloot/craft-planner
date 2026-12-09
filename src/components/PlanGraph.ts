@@ -1,17 +1,13 @@
 import { groupMembers, ingredientOptions } from '#domain/ingredients'
-import { planCrafting, type Plan, type PlanNode } from '#domain/plan'
 import type { Catalog } from '#domain/planning/catalog'
-import { IngredientChoice, recipePolicy } from '#domain/planning/policy'
-import { GroupJunction, groupJunction } from '#domain/planning/views'
+import { IngredientChoice } from '#domain/planning/policy'
 import {
 	type GameData,
 	GameId,
-	type IngredientGroups,
 	ItemId,
 	itemName,
 	Recipe,
 	RecipeId,
-	Stack,
 } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
@@ -19,7 +15,7 @@ import { GetPlan } from '#queries/GetPlan'
 import { Rooms } from '#state/Rooms'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
-import { Duration, Result, Schema } from 'effect'
+import { Duration, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -39,6 +35,14 @@ import { Select } from '../fluid/components/select'
 import { CollectionNotice, CollectionWarning } from './CollectionNotice.ts'
 import { ActivityBar, CraftingActivity } from './CraftingActivity.ts'
 import { NODE_HEIGHT, NODE_WIDTH, Point, roundedPath } from './graphGeometry.ts'
+import {
+	type Choice,
+	GetPlanGraph,
+	GraphEdge,
+	GraphNode,
+	GraphPlan,
+	ingredientNodes,
+} from './graphPlan.ts'
 import {
 	type GraphLayout,
 	type LayoutInput,
@@ -67,68 +71,6 @@ const MAX_SCALE = 3
 /** Movement in pixels under which a press counts as a click, not a drag. */
 const CLICK_SLOP = 4
 
-/** One recipe's group requirement and its ingredient substitution rule. */
-const Choice = Schema.Struct({
-	group: ItemId,
-	consumers: Schema.Array(ItemId),
-	mode: GroupJunction.fields.mode,
-	/** Recipe batches, and the group amount each one needs. */
-	batches: Schema.Number,
-	perBatch: Schema.Number,
-	/** Native costs per batch. */
-	options: Schema.Array(Stack),
-	coveredBatches: Schema.Number,
-})
-type Choice = typeof Choice.Type
-
-/**
- * A box in the graph: a plan node, a group's per-recipe junction, or an
- * option the plan does not use. Every box has every count; kinds without one
- * read 0. `item` is the box's graph key: an item ID, or a synthetic key for a
- * junction or an alternative preview.
- */
-const GraphNode = Schema.Struct({
-	item: Schema.String,
-	needed: Schema.Number,
-	fromInventory: Schema.Number,
-	fromInProgress: Schema.optionalKey(Schema.Number),
-	fromCrafting: Schema.optionalKey(Schema.Number),
-	/** Set only for groups and junctions: the native stock reserved. */
-	inventoryUsed: Schema.optionalKey(Schema.Array(Stack)),
-	recipe: Schema.optionalKey(Recipe),
-	crafts: Schema.Number,
-	surplus: Schema.Number,
-	gather: Schema.Number,
-	choice: Schema.optionalKey(Choice),
-	/** A separate recipe preview, excluded from the selected plan's totals. */
-	alternative: Schema.optionalKey(
-		Schema.Struct({
-			group: ItemId,
-			option: ItemId,
-			/** The previewed box's graph key in the switched plan. */
-			item: Schema.String,
-		})
-	),
-	/** A group option this plan does not use, owned or still to gather. */
-	spare: Schema.optionalKey(Schema.Literals(['owned', 'missing'])),
-})
-type GraphNode = typeof GraphNode.Type
-
-const GraphEdge = Schema.Struct({
-	from: Schema.String,
-	to: Schema.String,
-	qty: Schema.Number,
-	/** Shown instead of a quantity on an unused alternative. */
-	note: Schema.optionalKey(Schema.String),
-})
-type GraphEdge = typeof GraphEdge.Type
-
-const GraphPlan = Schema.Struct({
-	nodes: Schema.Array(GraphNode),
-	edges: Schema.Array(GraphEdge),
-})
-type GraphPlan = typeof GraphPlan.Type
-
 const Laid = Schema.Struct({
 	nodes: Schema.Array(Schema.Struct({ node: GraphNode, ...Point.fields })),
 	edges: Schema.Array(
@@ -141,9 +83,6 @@ const Laid = Schema.Struct({
 })
 type Laid = typeof Laid.Type
 
-const choiceId = (group: string, consumer: string) =>
-	`${group}\u0000${consumer}`
-
 /**
  * A graph key as an item ID, for item lookups and plan edits. Plan and option
  * boxes are keyed by their item ID; a junction's or alternative's synthetic
@@ -153,144 +92,6 @@ const keyItem = (key: string) => ItemId.make(key)
 
 /** The item a graph key starts with: the box's own item, or a junction's group. */
 const rootItem = (key: string) => ItemId.make(key.split('\u0000')[0]!)
-
-const graphs = new WeakMap<Plan, GraphPlan>()
-
-function graphNode(node: PlanNode): GraphNode {
-	switch (node.kind) {
-		case 'craft': {
-			const { kind: _, groupInventory: __, ...craft } = node
-			return { ...craft, gather: 0 }
-		}
-		case 'gather': {
-			const { kind: _, ...gather } = node
-			return { ...gather, crafts: 0, surplus: 0 }
-		}
-		case 'group': {
-			const { kind: _, uses: __, ...group } = node
-			return { ...group, crafts: 0, surplus: 0 }
-		}
-	}
-}
-
-/**
- * Shows each recipe's group requirement as its own junction, fed by allocated
- * native stock, so per-craft costs and mixing rules stay visible.
- * A junction with unmet demand and no allocation shows every native option.
- * Groups that are targets keep their node.
- */
-function choiceGraph(
-	plan: Plan,
-	groups: IngredientGroups,
-	inventory: Readonly<Record<ItemId, number>>,
-	targets: ReadonlySet<string>
-): GraphPlan {
-	const cached = graphs.get(plan)
-	if (cached) return cached
-	const planNodes = plan.nodes.map(graphNode)
-	const byItem = new Map<string, GraphNode>(
-		planNodes.map((node) => [node.item, node])
-	)
-	const extra = new Map<string, GraphNode>()
-	const edges: GraphEdge[] = []
-	const replaced = new Set<string>()
-	for (const edge of plan.edges) {
-		// Native craft inputs are connected to the consumer-specific junction below.
-		if (groups[edge.to] && !targets.has(edge.to)) continue
-		const junction = targets.has(edge.from)
-			? undefined
-			: groupJunction(plan, groups, edge.from, edge.to)
-		if (!junction) {
-			edges.push(edge)
-			continue
-		}
-		replaced.add(edge.from)
-		const id = choiceId(edge.from, edge.to)
-		const qtyOf = (stacks: ReadonlyArray<Stack>, item: string) =>
-			stacks.find((stack) => stack.item === item)?.qty ?? 0
-		const showOptions = junction.fromInventory === 0 && junction.needed > 0
-		for (const item of [
-			edge.from,
-			...junction.options.map((option) => option.item),
-		]) {
-			const used = qtyOf(junction.stock, item)
-			const planned = qtyOf(junction.crafted, item)
-			const owned = (inventory[item] ?? 0) > 0
-			if (used + planned === 0 && (!showOptions || item === edge.from)) continue
-			const option = junction.options.find((option) => option.item === item)
-			const connection = edges.findIndex(
-				(edge) => edge.from === item && edge.to === id
-			)
-			if (connection >= 0)
-				edges[connection] = {
-					...edges[connection]!,
-					qty: edges[connection]!.qty + used + planned,
-				}
-			else
-				edges.push({
-					from: item,
-					to: id,
-					qty: used + planned,
-					...(used + planned === 0 && option && junction.mode !== 'units'
-						? { note: `${formatQty(option.qty)}/batch` }
-						: {}),
-				})
-			// Stock entered for the group itself becomes its own native node.
-			const known =
-				extra.get(item) ?? (item === edge.from ? undefined : byItem.get(item))
-			extra.set(
-				item,
-				known
-					? {
-							...known,
-							needed: known.needed + used,
-							fromInventory: known.fromInventory + used,
-							...(used + planned > 0 ? { spare: undefined } : {}),
-						}
-					: {
-							item,
-							needed: used,
-							fromInventory: used,
-							crafts: 0,
-							surplus: 0,
-							gather: 0,
-							...(used === 0 ? { spare: owned ? 'owned' : 'missing' } : {}),
-						}
-			)
-		}
-		extra.set(id, {
-			item: id,
-			needed: junction.needed,
-			fromInventory: junction.fromInventory,
-			fromCrafting: junction.fromCrafting,
-			inventoryUsed: junction.stock,
-			crafts: 0,
-			surplus: 0,
-			gather: junction.gather,
-			choice: {
-				group: edge.from,
-				consumers: [edge.to],
-				mode: junction.mode,
-				batches: junction.batches,
-				perBatch: junction.perBatch,
-				options: junction.options,
-				coveredBatches: junction.coveredBatches,
-			},
-		})
-		edges.push({ from: id, to: edge.to, qty: edge.qty })
-	}
-	const nodes = [
-		...planNodes
-			.filter((node) => !replaced.has(node.item))
-			.map((node) => extra.get(node.item) ?? node),
-		...[...extra.values()].filter(
-			(node) => !byItem.has(node.item) || replaced.has(node.item)
-		),
-	]
-	const graph = { nodes, edges }
-	graphs.set(plan, graph)
-	return graph
-}
 
 const Finished = Schema.Struct({
 	/** Items with nothing more needed that are not targets. */
@@ -602,129 +403,10 @@ const collapsedGraphs = new WeakMap<
 	{ collapsed: ReadonlyArray<string>; graph: GraphPlan }
 >()
 
-/** Walk from targets, stopping at collapsed nodes without hiding shared inputs. */
-function ingredientNodes(
-	plan: GraphPlan,
-	roots: ReadonlyArray<string>,
-	collapsed: ReadonlySet<string>
-) {
-	const inputs = new Map<string, string[]>()
-	for (const edge of plan.edges) {
-		const items = inputs.get(edge.to) ?? []
-		items.push(edge.from)
-		inputs.set(edge.to, items)
-	}
-	const visible = new Set<string>()
-	const pending = [...roots]
-	for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
-		if (visible.has(item)) continue
-		visible.add(item)
-		if (!collapsed.has(item)) pending.push(...(inputs.get(item) ?? []))
-	}
-	return visible
-}
-
 /** The whole graph, and what of it is finished. */
-function fullGraphFor(
-	game: GameData,
-	planned: Plan,
-	saved: SavedPlan,
-	inProgress?: Readonly<Record<string, number>>
-) {
+function fullGraphFor(plan: GraphPlan, saved: SavedPlan) {
 	const targets = new Set(saved.targets.map((target) => target.item))
-	const selected = choiceGraph(
-		planned,
-		game.ingredientGroups ?? {},
-		saved.inventory,
-		targets
-	)
-	const plan = alternativeGraph(selected, game, saved, targets, inProgress)
 	return { plan, finished: finishedOf(plan, targets) }
-}
-
-const alternativeGraphs = new WeakMap<GraphPlan, GraphPlan>()
-
-/** Show each unselected recipe as a separate branch, never as required demand. */
-function alternativeGraph(
-	selected: GraphPlan,
-	game: GameData,
-	saved: SavedPlan,
-	targets: ReadonlySet<string>,
-	inProgress?: Readonly<Record<string, number>>
-): GraphPlan {
-	const cached = alternativeGraphs.get(selected)
-	if (cached) return cached
-	const catalog = catalogFor(game)
-	const policy = recipePolicy(catalog, saved)
-	const nodes = [...selected.nodes]
-	let edges = [...selected.edges]
-	for (const junction of selected.nodes) {
-		const choice = junction.choice
-		if (!choice || junction.needed <= junction.fromInventory) continue
-		const craftable = policy.craftOptions({
-			item: choice.group,
-			qty: choice.perBatch,
-		})
-		const chosen =
-			craftable.find(
-				(option) => option.item === saved.ingredientChoice?.[choice.group]
-			) ?? craftable[0]
-		for (const option of craftable) {
-			if (option === chosen) continue
-			const switched = choiceGraph(
-				Result.getOrThrow(
-					planCrafting(catalog, saved.targets, {
-						...saved,
-						inProgress,
-						ingredientChoice: {
-							...saved.ingredientChoice,
-							[choice.group]: option.item,
-						},
-					})
-				),
-				game.ingredientGroups ?? {},
-				saved.inventory,
-				targets
-			)
-			const branch = ingredientNodes(switched, [option.item], new Set())
-			const root = switched.nodes.find((node) => node.item === option.item)
-			if (!root || root.needed === 0) continue
-			const id = (item: string) =>
-				`${item}\u0000alternative\u0000${junction.item}\u0000${option.item}`
-			for (const node of switched.nodes) {
-				if (!branch.has(node.item)) continue
-				nodes.push({
-					...node,
-					item: id(node.item),
-					alternative: {
-						group: choice.group,
-						option: option.item,
-						item: node.item,
-					},
-				})
-			}
-			for (const edge of switched.edges)
-				if (branch.has(edge.from) && branch.has(edge.to))
-					edges.push({ ...edge, from: id(edge.from), to: id(edge.to) })
-			edges = edges.filter(
-				(edge) => edge.from !== option.item || edge.to !== junction.item
-			)
-			edges.push({
-				from: id(option.item),
-				to: junction.item,
-				qty: 0,
-				note: 'or',
-			})
-		}
-	}
-	const graph = {
-		nodes: nodes.filter(
-			(node) => !node.spare || edges.some((edge) => edge.from === node.item)
-		),
-		edges,
-	}
-	alternativeGraphs.set(selected, graph)
-	return graph
 }
 
 /**
@@ -732,19 +414,12 @@ function alternativeGraph(
  * collapsed branches are then hidden from what remains.
  */
 function graphFor(
-	game: GameData,
-	planned: Plan,
+	whole: GraphPlan,
 	saved: SavedPlan,
 	showFinished: boolean,
-	collapsed: ReadonlyArray<string> = [],
-	inProgress?: Readonly<Record<string, number>>
+	collapsed: ReadonlyArray<string> = []
 ) {
-	const { plan: full, finished } = fullGraphFor(
-		game,
-		planned,
-		saved,
-		inProgress
-	)
+	const { plan: full, finished } = fullGraphFor(whole, saved)
 	const plan = showFinished ? full : finished.open
 	if (collapsed.length === 0) return plan
 	const cached = collapsedGraphs.get(plan)
@@ -775,29 +450,16 @@ function graphItem(laid: Laid, item: string) {
 }
 
 function layoutOf(
-	game: AsyncResult.AsyncResult<GameData, unknown>,
-	planned: AsyncResult.AsyncResult<Plan, unknown>,
+	graph: AsyncResult.AsyncResult<GraphPlan, unknown>,
 	layout: AsyncResult.AsyncResult<GraphLayout, unknown>,
 	saved: SavedPlan,
 	showFinished: boolean,
-	collapsed: ReadonlyArray<string> = [],
-	inProgress?: Readonly<Record<string, number>>
+	collapsed: ReadonlyArray<string> = []
 ) {
-	if (
-		!AsyncResult.isSuccess(game) ||
-		!AsyncResult.isSuccess(planned) ||
-		!AsyncResult.isSuccess(layout)
-	)
+	if (!AsyncResult.isSuccess(graph) || !AsyncResult.isSuccess(layout))
 		return undefined
 	return layoutPlan(
-		graphFor(
-			game.value,
-			planned.value,
-			saved,
-			showFinished,
-			collapsed,
-			inProgress
-		),
+		graphFor(graph.value, saved, showFinished, collapsed),
 		layout.value
 	)
 }
@@ -855,20 +517,22 @@ export const PlanGraph = Html.component({
 			args: ({ props, reads }) =>
 				planArgs(props.gameId, reads.saved, props.inProgress),
 		},
+		graph: {
+			query: GetPlanGraph,
+			args: ({ props, reads }) =>
+				planArgs(props.gameId, reads.saved, props.inProgress),
+		},
 		layout: {
 			query: LayoutGraph,
 			args: ({ queries, reads, props, model }) =>
-				AsyncResult.isSuccess(queries.game) &&
-				AsyncResult.isSuccess(queries.plan)
+				AsyncResult.isSuccess(queries.graph)
 					? {
 							graph: layoutInput(
 								graphFor(
-									queries.game.value,
-									queries.plan.value,
+									queries.graph.value,
 									reads.saved,
 									props.showFinished ?? false,
-									model.collapsed,
-									props.inProgress
+									model.collapsed
 								)
 							),
 						}
@@ -897,17 +561,14 @@ export const PlanGraph = Html.component({
 		const { camera, box } = $.model
 		const showFinished = $.props.showFinished ?? false
 		const layoutKey = () => {
-			return AsyncResult.isSuccess($.queries.game) &&
-				AsyncResult.isSuccess($.queries.plan)
+			return AsyncResult.isSuccess($.queries.graph)
 				? JSON.stringify(
 						layoutInput(
 							graphFor(
-								$.queries.game.value,
-								$.queries.plan.value,
+								$.queries.graph.value,
 								$.reads.saved,
 								showFinished,
-								$.model.collapsed,
-								$.props.inProgress
+								$.model.collapsed
 							)
 						)
 					)
@@ -918,23 +579,19 @@ export const PlanGraph = Html.component({
 			$.queries.layout.value.key === layoutKey()
 		const laid = () =>
 			layoutOf(
-				$.queries.game,
-				$.queries.plan,
+				$.queries.graph,
 				$.queries.layout,
 				$.reads.saved,
 				showFinished,
-				$.model.collapsed,
-				$.props.inProgress
+				$.model.collapsed
 			)
 		const setCollapsed = (collapsed: ReadonlyArray<string>) => {
 			const current = layoutOf(
-				$.queries.game,
-				$.queries.plan,
+				$.queries.graph,
 				$.queries.layout,
 				$.reads.saved,
 				showFinished,
-				collapsed,
-				$.props.inProgress
+				collapsed
 			)
 			return $.evolve({
 				collapsed,
@@ -1004,13 +661,11 @@ export const PlanGraph = Html.component({
 				const collapsed =
 					visible && !graphItem(visible, requested) ? [] : $.model.collapsed
 				const current = layoutOf(
-					$.queries.game,
-					$.queries.plan,
+					$.queries.graph,
 					$.queries.layout,
 					$.reads.saved,
 					showFinished,
-					collapsed,
-					$.props.inProgress
+					collapsed
 				)
 				// A group is shown as junctions; focus the first one.
 				const item = current
@@ -1163,7 +818,12 @@ export const PlanGraph = Html.component({
 	view: (h, model) => {
 		const game = h.queries.game
 		const planned = h.queries.plan
-		if (!AsyncResult.isSuccess(game) || !AsyncResult.isSuccess(planned))
+		const graphed = h.queries.graph
+		if (
+			!AsyncResult.isSuccess(game) ||
+			!AsyncResult.isSuccess(planned) ||
+			!AsyncResult.isSuccess(graphed)
+		)
 			return h.div.class('flex-1')
 		if (!AsyncResult.isSuccess(h.queries.layout))
 			return h.div
@@ -1177,27 +837,13 @@ export const PlanGraph = Html.component({
 		const nameOf = (item: string) => itemName(game.value, rootItem(item))
 		const catalog = catalogFor(game.value)
 		const showFinished = h.props.showFinished ?? false
-		const full = fullGraphFor(
-			game.value,
-			planned.value,
-			h.reads.saved,
-			h.props.inProgress
-		)
-		const shown = graphFor(
-			game.value,
-			planned.value,
-			h.reads.saved,
-			showFinished,
-			[],
-			h.props.inProgress
-		)
+		const full = fullGraphFor(graphed.value, h.reads.saved)
+		const shown = graphFor(graphed.value, h.reads.saved, showFinished)
 		const plan = graphFor(
-			game.value,
-			planned.value,
+			graphed.value,
 			h.reads.saved,
 			showFinished,
-			model.collapsed,
-			h.props.inProgress
+			model.collapsed
 		)
 		const visible = new Set(plan.nodes.map((node) => node.item))
 		// Count and offer only what expanding would show: finished items
@@ -1214,13 +860,11 @@ export const PlanGraph = Html.component({
 		const itemKind = kindsFor(catalog, planned.value, h.reads.saved.targets)
 		const kindOf = (item: string) => itemKind(rootItem(item))
 		const laid = layoutOf(
-			game,
-			planned,
+			graphed,
 			h.queries.layout,
 			h.reads.saved,
 			showFinished,
-			model.collapsed,
-			h.props.inProgress
+			model.collapsed
 		)!
 		// Hidden cards stay drawn, invisible, on the nearest shown card they
 		// feed: finishing an item or collapsing a branch shrinks the cards into
