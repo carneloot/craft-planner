@@ -4,9 +4,11 @@ import {
 	ingredientOptions,
 	recipeIngredients,
 } from '#domain/ingredients'
+import type { Plan } from '#domain/plan'
 import { stockForCraft } from '#domain/planning/views'
 import { type GameData, GameId, ItemId, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
 import { Rooms } from '#state/Rooms'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Record as Rec, Schema } from 'effect'
@@ -16,7 +18,7 @@ import { Html } from 'effect/ui/html'
 
 import { Button as FluidButton } from '../fluid/components/button'
 import { Input } from '../fluid/components/input'
-import { catalogFor, kindsFor, planFor } from './plans.ts'
+import { catalogFor, kindsFor, planArgs } from './plans.ts'
 import { formatQty, ItemName } from './ui.ts'
 
 const Unit = Schema.Literals(['crafts', 'items'])
@@ -64,6 +66,10 @@ export const RecordCraft = Html.component({
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
+		plan: {
+			query: GetPlan,
+			args: ({ props, reads }) => planArgs(props.gameId, reads.saved),
+		},
 	},
 }).make({
 	init: () => ({ amount: null, unit: 'crafts' as const }),
@@ -83,6 +89,7 @@ export const RecordCraft = Html.component({
 					return $.model
 				const form = formFor(
 					$.queries.game,
+					$.queries.plan,
 					$.reads.saved,
 					$.props.item,
 					$.model
@@ -105,20 +112,28 @@ export const RecordCraft = Html.component({
 				.children(
 					'Live inventory controls these counts. Disconnect it in Inventory to record crafts manually.'
 				)
-		const form = formFor(h.queries.game, h.reads.saved, h.props.item, model)
+		const form = formFor(
+			h.queries.game,
+			h.queries.plan,
+			h.reads.saved,
+			h.props.item,
+			model
+		)
 		if (!form) return h.div
 		const game = AsyncResult.isSuccess(h.queries.game)
 			? h.queries.game.value
 			: undefined
 		const { recipe, qty } = form
 		const batched = recipe.output.qty > 1
-		const kindOf = AsyncResult.isSuccess(h.queries.game)
-			? kindsFor(
-					catalogFor(h.queries.game.value),
-					planFor(catalogFor(h.queries.game.value), h.reads.saved),
-					h.reads.saved.targets
-				)
-			: () => 'intermediate' as const
+		const kindOf =
+			AsyncResult.isSuccess(h.queries.game) &&
+			AsyncResult.isSuccess(h.queries.plan)
+				? kindsFor(
+						catalogFor(h.queries.game.value),
+						h.queries.plan.value,
+						h.reads.saved.targets
+					)
+				: () => 'intermediate' as const
 		return h.div.class('flex flex-col gap-2').children(
 			h.div.class('flex flex-wrap items-center gap-2').children(
 				h.span.class('w-24 shrink-0').children(
@@ -212,12 +227,14 @@ export const RecordCraft = Html.component({
 /** The recipe, the amount shown, and what recording it would change. */
 function formFor(
 	game: AsyncResult.AsyncResult<GameData, unknown>,
+	planned: AsyncResult.AsyncResult<Plan, unknown>,
 	saved: SavedPlan,
 	item: ItemId,
 	model: { readonly amount: string | null; readonly unit: 'crafts' | 'items' }
 ) {
-	if (!AsyncResult.isSuccess(game)) return undefined
-	const plan = planFor(catalogFor(game.value), saved)
+	if (!AsyncResult.isSuccess(game) || !AsyncResult.isSuccess(planned))
+		return undefined
+	const plan = planned.value
 	const node = plan.nodes.find((node) => node.item === item)
 	if (node?.kind !== 'craft') return undefined
 	const recipe = node.recipe
