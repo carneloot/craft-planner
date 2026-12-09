@@ -11,6 +11,7 @@ import ELK from 'elkjs/lib/elk.bundled.js'
 
 import { ReadInventory } from '../src/components/InventoryImport.ts'
 import { layoutGraph, LayoutGraph } from '../src/components/LayoutGraph.ts'
+import { ComparePlans } from '../src/components/PlanWorkspace.ts'
 import { readInventoryFile } from '../src/domain/inventory.ts'
 import { AppRoute } from '../src/routes.ts'
 import { asGameId, itemId, recipeId } from './ids.ts'
@@ -83,7 +84,8 @@ export const helmetPlan: SavedPlan = {
 
 export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/', data = game) =>
 	Layer.mergeAll(
-		GetPlan.layer.pipe(
+		ComparePlans.layer.pipe(
+			Layer.provideMerge(GetPlan.layer),
 			Layer.provideMerge(GetGame.toLayer(() => Effect.succeed(data)))
 		),
 		LayoutGraph.toLayer(({ graph }) =>

@@ -1,6 +1,7 @@
 import { GameId } from '#domain/Recipe'
 import { RoomId } from '#domain/room'
 import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
 import {
 	localPlans,
 	PlanTabId,
@@ -19,10 +20,12 @@ import { Button as FluidButton } from '../fluid/components/button'
 import { Icon } from '../fluid/components/icons'
 import { LiveStock } from './Inventory.ts'
 import { Planner } from './Planner.ts'
-import { catalogFor, planFor } from './plans.ts'
+import { planArgs } from './plans.ts'
 
 const Message = UiSchema.TaggedEnum({
 	ChangedPlans: {},
+	/** Tabs whose plan the last inventory change altered. */
+	ComparedPlans: { changed: Schema.Array(PlanTabId) },
 	Selected: { id: PlanTabId },
 	Reordered: { from: Schema.Number, to: Schema.Number },
 	RequestedAdd: {},
@@ -44,6 +47,45 @@ const RenamePlan = Html.ref('RenamePlan', 'button')
 const NewPlanId = Command.make('NewPlanId', {}, () =>
 	Effect.sync(() => Message.Added({ id: PlanTabId.make(crypto.randomUUID()) }))
 )
+
+/** Plans each tab under the old and new inventory and reports the tabs whose plan differs. */
+export class ComparePlans extends Command.Service<ComparePlans>()(
+	'plans/ComparePlans',
+	{
+		args: {
+			gameId: GameId,
+			tabs: Schema.Array(Schema.Struct({ id: PlanTabId, plan: SavedPlan })),
+			previous: SavedPlan.fields.inventory,
+			inventory: SavedPlan.fields.inventory,
+		},
+		success: Message.cases.ComparedPlans,
+		mode: 'queue',
+	}
+) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const context = yield* Effect.context<GetPlan>()
+			const planned = (gameId: GameId, plan: SavedPlan) =>
+				GetPlan.get(planArgs(gameId, plan)).pipe(
+					Effect.result,
+					Effect.map((result) => JSON.stringify(result))
+				)
+			return ({ gameId, tabs, previous, inventory }) =>
+				Effect.filter(tabs, ({ plan }) =>
+					Effect.zipWith(
+						planned(gameId, { ...plan, inventory: previous }),
+						planned(gameId, { ...plan, inventory }),
+						(before, after) => before !== after
+					)
+				).pipe(
+					Effect.map((tabs) =>
+						Message.ComparedPlans({ changed: tabs.map((tab) => tab.id) })
+					),
+					Effect.provideContext(context)
+				)
+		})
+	)
+}
 
 /** Reveal the selected tab on restore, creation, and keyboard navigation. */
 const RevealActivePlan = Mount.make(
@@ -175,27 +217,46 @@ export const PlanWorkspace = Html.component({
 				if (!AsyncResult.isSuccess($.queries.game)) return $.model
 				const inventory = $.reads.saved.inventory
 				const previous = $.model.inventory
-				const catalog = catalogFor($.queries.game.value)
 				const inventoryChanged =
 					previous !== null &&
 					JSON.stringify(previous) !== JSON.stringify(inventory)
-				return $.evolve({
+				const next = $.evolve({
 					inventory,
-					changed: plans.tabs
-						.filter((tab) => {
-							if (tab.id === plans.activeId) return false
-							if ($.model.changed.includes(tab.id)) return true
-							if (!inventoryChanged) return false
-							const plan = tab.plan ?? $.reads.local
-							return (
-								JSON.stringify(
-									planFor(catalog, { ...plan, inventory: previous })
-								) !== JSON.stringify(planFor(catalog, { ...plan, inventory }))
-							)
-						})
-						.map((tab) => tab.id),
+					changed: $.model.changed.filter(
+						(id) =>
+							id !== plans.activeId && plans.tabs.some((tab) => tab.id === id)
+					),
 				})
+				const compared = plans.tabs.filter(
+					(tab) =>
+						tab.id !== plans.activeId && !$.model.changed.includes(tab.id)
+				)
+				return inventoryChanged && compared.length > 0
+					? next.run(
+							ComparePlans.make({
+								gameId: $.props.gameId,
+								tabs: compared.map((tab) => ({
+									id: tab.id,
+									plan: tab.plan ?? $.reads.local,
+								})),
+								previous,
+								inventory,
+							})
+						)
+					: next
 			}
+			case 'ComparedPlans':
+				return $.evolve({
+					changed: [
+						...$.model.changed,
+						...message.changed.filter(
+							(id) =>
+								id !== plans.activeId &&
+								!$.model.changed.includes(id) &&
+								plans.tabs.some((tab) => tab.id === id)
+						),
+					],
+				})
 			case 'Selected':
 				return closed.run(
 					PlanTabs.set($.props.gameId, { ...plans, activeId: message.id })
