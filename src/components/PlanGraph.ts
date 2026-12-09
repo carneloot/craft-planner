@@ -45,7 +45,7 @@ import {
 	type VisibleGraph,
 	visibleItems,
 } from './graphPlan.ts'
-import { type GraphLayout, LayoutGraph } from './LayoutGraph.ts'
+import { EdgeLabel, type GraphLayout, LayoutGraph } from './LayoutGraph.ts'
 import { catalogFor, kindsFor, planArgs } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
 import { TrackViewport } from './TrackViewport.ts'
@@ -70,12 +70,14 @@ const MAX_SCALE = 3
 const CLICK_SLOP = 4
 
 const Laid = Schema.Struct({
+	width: Schema.Number,
+	height: Schema.Number,
 	nodes: Schema.Array(Schema.Struct({ node: GraphNode, ...Point.fields })),
 	edges: Schema.Array(
 		Schema.Struct({
 			...GraphEdge.fields,
 			points: Schema.Array(Point),
-			label: Schema.optionalKey(Schema.NullOr(Point)),
+			label: Schema.optionalKey(Schema.NullOr(EdgeLabel)),
 		})
 	),
 })
@@ -102,6 +104,8 @@ function layoutPlan(
 		graph.edges.map((edge) => [[edge.from, edge.to], edge] as const)
 	)
 	return {
+		width: result.width,
+		height: result.height,
 		nodes: layout.nodes.map((item, i) => ({
 			node: byItem.get(item)!,
 			...(result.positions[item] ?? { x: PAD, y: PAD + i * (HEIGHT + 14) }),
@@ -192,43 +196,13 @@ const clampScale = (scale: number) =>
 function fitCamera(box: Box, laid: Laid): Camera {
 	if (laid.nodes.length === 0)
 		return { x: box.width / 2, y: box.height / 2, scale: 1 }
-	const points = laid.edges.flatMap((edge) => {
-		const width = (edge.note ?? formatQty(edge.qty)).length * 6.5 + 10
-		return edge.label
-			? [
-					...edge.points,
-					{ x: edge.label.x - width / 2, y: edge.label.y - 8 },
-					{ x: edge.label.x + width / 2, y: edge.label.y + 8 },
-				]
-			: edge.points
-	})
-	const left =
-		Math.min(
-			...laid.nodes.map((node) => node.x),
-			...points.map((point) => point.x)
-		) - PAD
-	const top =
-		Math.min(
-			...laid.nodes.map((node) => node.y),
-			...points.map((point) => point.y)
-		) - PAD
-	const right =
-		Math.max(
-			...laid.nodes.map((node) => node.x + WIDTH),
-			...points.map((point) => point.x)
-		) + PAD
-	const bottom =
-		Math.max(
-			...laid.nodes.map((node) => node.y + HEIGHT),
-			...points.map((point) => point.y)
-		) + PAD
 	const scale = clampScale(
-		Math.min(box.width / (right - left), box.height / (bottom - top), 1)
+		Math.min(box.width / laid.width, box.height / laid.height, 1)
 	)
 	return {
 		scale,
-		x: (box.width - (right - left) * scale) / 2 - left * scale,
-		y: (box.height - (bottom - top) * scale) / 2 - top * scale,
+		x: (box.width - laid.width * scale) / 2,
+		y: (box.height - laid.height * scale) / 2,
 	}
 }
 
@@ -940,8 +914,6 @@ export const PlanGraph = Html.component({
 										laid.edges.map((edge) => {
 											const mid = edge.label
 											const label = edge.note ?? formatQty(edge.qty)
-											// SVG text can't be measured before render; ~6.5px per 11px glyph.
-											const labelWidth = label.length * 6.5 + 10
 											const lit =
 												chain !== undefined &&
 												chain.has(edge.from) &&
@@ -966,9 +938,9 @@ export const PlanGraph = Html.component({
 														(edge.qty > 0 || edge.note) &&
 														h.g.children(
 															h.rect.attrs({
-																x: String(mid.x - labelWidth / 2),
+																x: String(mid.x - mid.width / 2),
 																y: String(mid.y - 8),
-																width: String(labelWidth),
+																width: String(mid.width),
 																height: '16',
 																rx: '5',
 																fill: 'var(--surface-3)',

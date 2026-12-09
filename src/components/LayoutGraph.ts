@@ -17,14 +17,23 @@ export const LayoutInput = Schema.Struct({
 })
 export type LayoutInput = typeof LayoutInput.Type
 
+/** An edge label's centre and width. */
+export const EdgeLabel = Schema.Struct({
+	...Point.fields,
+	width: Schema.Number,
+})
+
 export const GraphLayout = Schema.Struct({
 	/** The input this layout was computed for. */
 	graph: LayoutInput,
+	/** The whole drawing, from the origin, with padding and labels. */
+	width: Schema.Number,
+	height: Schema.Number,
 	positions: Schema.Record(Schema.String, Point),
 	edges: Schema.Array(
 		Schema.Struct({
 			points: Schema.Array(Point),
-			label: Schema.NullOr(Point),
+			label: Schema.NullOr(EdgeLabel),
 		})
 	),
 })
@@ -76,6 +85,8 @@ export async function layoutGraph(
 	const edges = new Map(result.edges!.map((edge) => [edge.id, edge]))
 	return {
 		graph,
+		width: result.width!,
+		height: result.height!,
 		positions: Object.fromEntries(
 			result.children!.map(({ id, x, y }) => [id, { x: x!, y: y! }])
 		),
@@ -90,7 +101,11 @@ export async function layoutGraph(
 					section.endPoint,
 				],
 				label: label
-					? { x: label.x! + label.width! / 2, y: label.y! + label.height! / 2 }
+					? {
+							x: label.x! + label.width! / 2,
+							y: label.y! + label.height! / 2,
+							width: label.width!,
+						}
 					: null,
 			}
 		}),
