@@ -2,6 +2,7 @@ import ELK from 'elkjs/lib/elk.bundled.js'
 import { expect, it } from 'vitest'
 
 import {
+	type GraphLayout,
 	layoutGraph,
 	type LayoutInput,
 } from '../../src/components/LayoutGraph.ts'
@@ -9,6 +10,14 @@ import {
 it('keeps ELK routes and labels attached to their edges across branches and long connections', async () => {
 	const graph: LayoutInput = {
 		nodes: ['Ore', 'Bars', 'Helmet', 'Wood', 'Stool', 'Fiber\u0000Helmet'],
+		depths: {
+			Ore: 2,
+			Bars: 1,
+			Helmet: 0,
+			Wood: 1,
+			Stool: 0,
+			'Fiber\u0000Helmet': 1,
+		},
 		edges: [
 			{ from: 'Wood', to: 'Stool', label: '2' },
 			{ from: 'Ore', to: 'Bars', label: '12/batch' },
@@ -22,6 +31,10 @@ it('keeps ELK routes and labels attached to their edges across branches and long
 	expect(await layoutGraph(elk, graph)).toEqual(result)
 	expect(result.graph).toEqual(graph)
 	expect(Object.keys(result.positions).sort()).toEqual([...graph.nodes].sort())
+	expect(result.positions.Wood!.x).toBe(result.positions.Bars!.x)
+	expect(result.positions['Fiber\u0000Helmet']!.x).toBe(
+		result.positions.Bars!.x
+	)
 	expect(result.positions.Stool!.x).toBe(result.positions.Helmet!.x)
 	expect(result.positions.Ore!.x).toBeLessThan(result.positions.Bars!.x)
 	expect(result.positions.Bars!.x).toBeLessThan(result.positions.Helmet!.x)
@@ -63,6 +76,7 @@ it('keeps ELK routes and labels attached to their edges across branches and long
 it('compacts remaining branches without reversing their visual order and restores that order on undo', async () => {
 	const graph: LayoutInput = {
 		nodes: ['A', 'B', 'C', 'X', 'Y', 'Z'],
+		depths: { A: 1, B: 1, C: 1, X: 0, Y: 0, Z: 0 },
 		edges: [
 			{ from: 'A', to: 'Z', label: '4' },
 			{ from: 'B', to: 'Y', label: '2' },
@@ -77,6 +91,7 @@ it('compacts remaining branches without reversing their visual order and restore
 		elk,
 		{
 			nodes: graph.nodes.filter((item) => item !== 'B' && item !== 'Y'),
+			depths: graph.depths,
 			edges: graph.edges.filter((edge) => edge.from !== 'B'),
 		},
 		order
@@ -103,7 +118,85 @@ it('compacts remaining branches without reversing their visual order and restore
 })
 
 it('lays out an empty plan without invented nodes or connections', async () => {
-	const result = await layoutGraph(new ELK(), { nodes: [], edges: [] })
+	const result = await layoutGraph(new ELK(), {
+		nodes: [],
+		depths: {},
+		edges: [],
+	})
 	expect(result.positions).toEqual({})
 	expect(result.edges).toEqual([])
+})
+
+it('compacts the reference drawing with attached routes and labels, regardless of edge order or previous views', async () => {
+	const graph: LayoutInput = {
+		nodes: ['A', 'B', 'C', 'X', 'Y', 'Z'],
+		depths: { A: 1, B: 1, C: 1, X: 0, Y: 0, Z: 0 },
+		edges: [
+			{ from: 'A', to: 'Z', label: '4' },
+			{ from: 'B', to: 'Y', label: '2' },
+			{ from: 'C', to: 'X', label: '7' },
+		],
+	}
+	// Deliberately different from item and edge order, with empty strips to remove.
+	const reference: GraphLayout = {
+		graph,
+		width: 744,
+		height: 528,
+		positions: {
+			C: { x: 24, y: 24 },
+			X: { x: 500, y: 24 },
+			B: { x: 24, y: 224 },
+			Y: { x: 500, y: 224 },
+			A: { x: 24, y: 424 },
+			Z: { x: 500, y: 424 },
+		},
+		edges: [464, 264, 64].map((y) => ({
+			points: [
+				{ x: 244, y },
+				{ x: 500, y },
+			],
+			label: { x: 370, y, width: 16 },
+		})),
+	}
+	const elk = new ELK()
+	const before = await layoutGraph(elk, graph, [], reference)
+	const smaller: LayoutInput = {
+		nodes: ['A', 'C', 'X', 'Z'],
+		depths: graph.depths,
+		edges: [graph.edges[2]!, graph.edges[0]!],
+	}
+	const result = await layoutGraph(elk, smaller, [], reference)
+	expect(result.positions).toEqual({
+		C: { x: 24, y: 24 },
+		X: { x: 296, y: 24 },
+		A: { x: 24, y: 118 },
+		Z: { x: 296, y: 118 },
+	})
+	expect(result.edges).toEqual(
+		[64, 158].map((y) => ({
+			points: [
+				{ x: 244, y },
+				{ x: 296, y },
+			],
+			label: { x: 270, y, width: 16 },
+		}))
+	)
+	expect(result.height).toBeLessThan(before.height)
+	expect(await layoutGraph(elk, graph, [], reference)).toEqual(before)
+	// An edge absent from the reference must receive a real route, not be dropped.
+	const connected = {
+		...smaller,
+		edges: [...smaller.edges, { from: 'C', to: 'Z', label: '9' }],
+	}
+	expect(await layoutGraph(elk, connected, [], reference)).toEqual(
+		await layoutGraph(elk, connected)
+	)
+	const empty = { nodes: [], depths: {}, edges: [] }
+	expect(await layoutGraph(elk, empty, [], reference)).toEqual({
+		graph: empty,
+		width: 48,
+		height: 48,
+		positions: {},
+		edges: [],
+	})
 })

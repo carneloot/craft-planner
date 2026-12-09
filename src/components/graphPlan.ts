@@ -425,7 +425,7 @@ export class GetVisibleGraph extends Query.Service<GetVisibleGraph>()(
 									!folded.has(edge.to)
 							),
 						}
-			return { full, finished, shown, graph, layout: layoutInput(graph) }
+			return { full, finished, shown, graph, layout: layoutInput(graph, full) }
 		})
 	)
 }
@@ -451,12 +451,32 @@ function finishedItems(
 	return items
 }
 
-/** A graph's topology and edge labels, in an order that ignores plan order. */
-function layoutInput(plan: GraphPlan): LayoutInput {
+/** Visible topology and labels, with longest target distances from the full plan. */
+function layoutInput(plan: GraphPlan, full: GraphPlan): LayoutInput {
+	const consumers = new Map<string, string[]>()
+	for (const edge of full.edges) {
+		const items = consumers.get(edge.from) ?? []
+		items.push(edge.to)
+		consumers.set(edge.from, items)
+	}
+	const depths = new Map<string, number>()
+	const depthOf = (item: string): number => {
+		const known = depths.get(item)
+		if (known !== undefined) return known
+		const depth = Math.max(
+			0,
+			...(consumers.get(item) ?? []).map((consumer) => depthOf(consumer) + 1)
+		)
+		depths.set(item, depth)
+		return depth
+	}
 	return {
 		nodes: plan.nodes
 			.map((node) => node.item)
 			.sort((a, b) => a.localeCompare(b)),
+		depths: Object.fromEntries(
+			plan.nodes.map((node) => [node.item, depthOf(node.item)])
+		),
 		edges: [...plan.edges]
 			.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
 			.map(({ from, to, qty, note }) => ({

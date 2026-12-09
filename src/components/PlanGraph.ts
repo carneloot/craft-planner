@@ -5,7 +5,7 @@ import { GetPlan } from '#queries/GetPlan'
 import { Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
-import { Equal, HashMap, Schema } from 'effect'
+import { Equal, HashMap, Order, Schema, String as Str } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -224,8 +224,8 @@ export const PlanGraph = Html.component({
 		selected: Schema.NullOr(Schema.String),
 		/** Presentation only; the crafting plan and its totals stay unchanged. */
 		collapsed: Schema.Array(Schema.String),
-		/** Last applied layout supplies both the anchor and the next visual order. */
-		previousLayout: Schema.NullOr(GraphLayout),
+		/** Last applied positions, used to keep the selected node anchored. */
+		layoutPositions: Schema.Record(Schema.String, Point),
 		/** Keep the toggled card under the pointer after ELK moves it. */
 		layoutAnchor: Schema.NullOr(
 			Schema.Struct({ item: Schema.String, position: Point })
@@ -257,21 +257,55 @@ export const PlanGraph = Html.component({
 				collapsed: model.collapsed,
 			}),
 		},
+		/** The reference ignores progress and folding, including on the first render. */
+		reference: {
+			query: GetVisibleGraph,
+			args: ({ props, reads }) => {
+				const args = planArgs(props.gameId, reads.saved)
+				return {
+					...args,
+					request: { ...args.request, inventory: {} },
+					showFinished: true,
+					collapsed: [],
+				}
+			},
+		},
+		referenceLayout: {
+			query: LayoutGraph,
+			args: ({ queries }) =>
+				AsyncResult.isSuccess(queries.reference)
+					? { graph: queries.reference.value.layout, order: [] }
+					: undefined,
+		},
 		layout: {
 			query: LayoutGraph,
-			args: ({ queries, model }) => {
-				if (!AsyncResult.isSuccess(queries.visible)) return undefined
-				const graph = queries.visible.value.layout
-				const previous = model.previousLayout
-				if (!previous) return { graph, order: [] }
-				// Keep the request stable when its result is saved to the model.
-				if (Equal.equals(previous.graph, graph))
-					return { graph, order: previous.order }
-				const known = new Set(previous.order)
-				const added = Object.keys(previous.positions)
-					.filter((item) => !known.has(item))
-					.sort((a, b) => previous.positions[a]!.y - previous.positions[b]!.y)
-				return { graph, order: [...previous.order, ...added] }
+			args: ({ queries }) => {
+				if (
+					!AsyncResult.isSuccess(queries.visible) ||
+					!AsyncResult.isSuccess(queries.reference) ||
+					queries.reference.waiting ||
+					!AsyncResult.isSuccess(queries.referenceLayout) ||
+					queries.referenceLayout.waiting ||
+					!Equal.equals(
+						queries.referenceLayout.value.graph,
+						queries.reference.value.layout
+					)
+				)
+					return undefined
+				const { positions } = queries.referenceLayout.value
+				return {
+					graph: queries.visible.value.layout,
+					reference: queries.referenceLayout.value,
+					order: Object.keys(positions).sort(
+						Order.combine(
+							Order.mapInput(
+								Order.Number,
+								(item: string) => positions[item]!.y
+							),
+							Str.localeCompare
+						)
+					),
+				}
 			},
 			onChange: () => PlanGraphMessage.LayoutChanged(),
 		},
@@ -286,7 +320,7 @@ export const PlanGraph = Html.component({
 		pressedNode: null,
 		hovered: null,
 		collapsed: $.props.initialCollapsed ?? [],
-		previousLayout: null,
+		layoutPositions: {},
 		layoutAnchor: null,
 		layoutGlide: false,
 		selected: $.props.focus?.item ?? null,
@@ -365,10 +399,10 @@ export const PlanGraph = Html.component({
 					result.waiting
 				)
 					return $.model
-				const previousLayout = result.value
-				if (!box) return $.evolve({ previousLayout })
+				const layoutPositions = result.value.positions
+				if (!box) return $.evolve({ layoutPositions })
 				const selected = $.model.selected
-				const position = selected && $.model.previousLayout?.positions[selected]
+				const position = selected && $.model.layoutPositions[selected]
 				const anchor =
 					$.model.layoutAnchor ??
 					(!$.model.pending && selected && position
@@ -382,13 +416,13 @@ export const PlanGraph = Html.component({
 							x: camera.x + (anchor.position.x - node.x) * camera.scale,
 							y: camera.y + (anchor.position.y - node.y) * camera.scale,
 						},
-						previousLayout,
+						layoutPositions,
 						layoutAnchor: null,
 						layoutGlide: Object.keys($.model.pointers).length === 0,
 						fitted: false,
 					})
 				if (Object.keys($.model.pointers).length > 0)
-					return $.evolve({ previousLayout, layoutAnchor: null })
+					return $.evolve({ layoutPositions, layoutAnchor: null })
 				const centred = $.model.pending
 					? centreOn(box, placement(current, $.model.pending), camera)
 					: undefined
@@ -397,16 +431,16 @@ export const PlanGraph = Html.component({
 							camera: centred,
 							fitted: false,
 							pending: null,
-							previousLayout,
+							layoutPositions,
 							layoutAnchor: null,
 						})
 					: $.model.fitted
 						? $.evolve({
 								camera: fitCamera(box, current),
-								previousLayout,
+								layoutPositions,
 								layoutAnchor: null,
 							})
-						: $.evolve({ previousLayout, layoutAnchor: null })
+						: $.evolve({ layoutPositions, layoutAnchor: null })
 			},
 			Resized: ({ box }) => {
 				const current = laid()
@@ -578,18 +612,22 @@ export const PlanGraph = Html.component({
 		const game = h.queries.game
 		const planned = h.queries.plan
 		const graphed = h.queries.visible
+		const layoutFailed =
+			AsyncResult.isFailure(h.queries.reference) ||
+			AsyncResult.isFailure(h.queries.referenceLayout) ||
+			AsyncResult.isFailure(h.queries.layout)
 		if (
 			!AsyncResult.isSuccess(game) ||
 			!AsyncResult.isSuccess(planned) ||
 			!AsyncResult.isSuccess(graphed)
 		)
 			return h.div.class('flex-1')
-		if (!AsyncResult.isSuccess(h.queries.layout))
+		if (layoutFailed || !AsyncResult.isSuccess(h.queries.layout))
 			return h.div
 				.class('grid flex-1 place-items-center text-sm text-muted-foreground')
 				.attr('role', 'status')
 				.children(
-					AsyncResult.isFailure(h.queries.layout)
+					layoutFailed
 						? 'Graph layout unavailable. Reload to try again.'
 						: 'Arranging crafting graph…'
 				)

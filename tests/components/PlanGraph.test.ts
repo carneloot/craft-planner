@@ -4,10 +4,12 @@ import { expect, layer } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { TestClock } from 'effect/testing'
+import { Query } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 import ELK from 'elkjs/lib/elk.bundled.js'
 
+import { GetVisibleGraph } from '../../src/components/graphPlan.ts'
 import { layoutGraph, LayoutGraph } from '../../src/components/LayoutGraph.ts'
 import { PlanGraph } from '../../src/components/PlanGraph.ts'
 import { TrackViewport } from '../../src/components/TrackViewport.ts'
@@ -29,10 +31,10 @@ const pointsOf = (path: string) => {
 layer(
 	Layer.merge(
 		uiLayer(helmetPlan),
-		LayoutGraph.toLayer(({ graph, order }) =>
-			Effect.promise(() => layoutGraph(new ELK(), graph, order)).pipe(
-				Effect.delay('1 second')
-			)
+		LayoutGraph.toLayer(({ graph, order, reference }) =>
+			Effect.promise(() =>
+				layoutGraph(new ELK(), graph, order, reference)
+			).pipe(Effect.delay('1 second'))
 		)
 	)
 )('PlanGraph delayed layout', (it) => {
@@ -44,6 +46,8 @@ layer(
 					gameId: game.id,
 					targets: [itemId('Helmet')],
 				})
+				yield* p.expect(Locator.text('Arranging crafting graph…')).toExist()
+				yield* TestClock.adjust('1 second')
 				yield* p.expect(Locator.text('Arranging crafting graph…')).toExist()
 				yield* TestClock.adjust('1 second')
 				yield* p.expect(bars).toExist()
@@ -67,6 +71,8 @@ layer(
 					targets: [itemId('Helmet'), itemId('Barstool')],
 					focus: { item: 'Barstool', seq: 1 },
 				})
+				yield* p.expect(Locator.text('Arranging crafting graph…')).toExist()
+				yield* TestClock.adjust('1 second')
 				yield* p.expect(Locator.text('Arranging crafting graph…')).toExist()
 				yield* TestClock.adjust('1 second')
 				const stool = HtmlLocator.role('button', { name: /^Barstool,/ })
@@ -413,7 +419,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 	)
 
 	it.effect(
-		'preserves branch order through completion, further edits, and undo',
+		'uses the fully expanded ELK order through completion, collapsed reloads, and undo',
 		() =>
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
@@ -425,12 +431,21 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 					})),
 				}
 				registry.set(SavedPlans.family(game.id), saved)
+				const reference = yield* GetVisibleGraph.get({
+					gameId: game.id,
+					request: { ...saved, inventory: {} },
+					showFinished: true,
+					collapsed: [],
+				}).pipe(Effect.provide(Query.layer()))
+				const expected = yield* Effect.promise(() =>
+					layoutGraph(new ELK(), reference.layout)
+				)
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
 					targets: saved.targets.map(({ item }) => item),
 				})
-				const positions = () =>
-					p.root.all(Locator.attr('style', /^translate:/)).flatMap((node) => {
+				const positions = (root = p.root) =>
+					root.all(Locator.attr('style', /^translate:/)).flatMap((node) => {
 						if (node.attrs?.role !== 'button') return []
 						const [x, y] = node
 							.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
@@ -439,6 +454,23 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 					})
 				const before = positions()
 				expect(before).toHaveLength(6)
+				for (const a of before)
+					for (const b of before)
+						if (
+							a.x === b.x &&
+							expected.positions[a.item!]!.y < expected.positions[b.item!]!.y
+						)
+							expect(a.y).toBeLessThan(b.y!)
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Collapse ingredients for Bars' })
+				)
+				const collapsed = positions()
+				expect(collapsed.find(({ item }) => item === 'Bars')!.x).toBe(
+					collapsed.find(({ item }) => item === 'Wood')!.x
+				)
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Expand ingredients for Bars' })
+				)
 				for (const inventory of [
 					{ [itemId('Bars')]: 4 },
 					{ [itemId('Helmet')]: 1 },
@@ -447,10 +479,28 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 					registry.set(SavedPlans.family(game.id), { ...saved, inventory })
 					yield* p.expect(graph).toHaveAttribute('aria-busy', 'false')
 					const after = positions()
+					const fresh = yield* HtmlPlay.make(PlanGraph, {
+						gameId: game.id,
+						targets: saved.targets.map(({ item }) => item),
+						initialCollapsed: ['Bars'],
+					})
+					yield* fresh.expect(graph).toHaveAttribute('aria-busy', 'false')
+					if (
+						fresh.root.all(connections).length < p.root.all(connections).length
+					)
+						yield* fresh.click(
+							HtmlLocator.role('button', { name: 'Expand all' })
+						)
+					yield* fresh.expect(graph).toHaveAttribute('aria-busy', 'false')
+					expect(positions(fresh.root)).toEqual(after)
 					for (const a of before)
 						for (const b of before) {
 							const nextA = after.find(({ item }) => item === a.item)
 							const nextB = after.find(({ item }) => item === b.item)
+							if (nextA && nextB) {
+								if (a.x! < b.x!) expect(nextA.x).toBeLessThan(nextB.x!)
+								if (a.x === b.x) expect(nextA.x).toBe(nextB.x)
+							}
 							if (
 								a.x === b.x &&
 								a.y! < b.y! &&
@@ -481,6 +531,14 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				yield* p.expect(ore).toBeAbsent()
 				yield* p.expect(bars).toHaveAccessibleName(/8 needed/)
 				expect(p.root.all(connections)).toHaveLength(1)
+				const fresh = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: [itemId('Helmet')],
+					initialCollapsed: ['Bars'],
+				})
+				expect(
+					fresh.root.all(connections).map((node) => node.attrs!.d)
+				).toEqual(p.root.all(connections).map((node) => node.attrs!.d))
 				const expandBars = HtmlLocator.role('button', {
 					name: 'Expand ingredients for Bars',
 				})
@@ -1139,18 +1197,32 @@ layer(
 })
 
 layer(
-	uiLayer({
-		...helmetPlan,
-		targets: [
-			{ item: itemId('Helmet'), qty: 2 },
-			{ item: itemId('Barstool'), qty: 1 },
-			{ item: itemId('Bars'), qty: 3 },
-		],
-	}),
+	uiLayer(
+		{
+			...helmetPlan,
+			targets: [
+				{ item: itemId('Helmet'), qty: 2 },
+				{ item: itemId('Barstool'), qty: 1 },
+				{ item: itemId('Bars'), qty: 3 },
+			],
+		},
+		'/',
+		{
+			...game,
+			recipes: game.recipes.map((recipe) =>
+				recipe.id === 'helmet'
+					? {
+							...recipe,
+							inputs: [...recipe.inputs, { item: itemId('Ore'), qty: 1 }],
+						}
+					: recipe
+			),
+		}
+	),
 	{ buildPerTest: true }
 )('PlanGraph layout', (it) => {
 	it.effect(
-		'aligns final crafts without moving ingredients after consumers',
+		'aligns targets and counts shared ingredients along their longest target path, even when collapsed',
 		() =>
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
@@ -1166,10 +1238,17 @@ layer(
 				const helmet = position('Helmet')
 				const stool = position('Barstool')
 				expect(stool[0]).toBe(helmet[0])
-				expect(stool[1]).not.toBe(helmet[1])
+				// Bars is a target too, but it must precede the Helmet it feeds.
+				expect(position('Bars')[0]).toBe(position('Wood')[0])
 				expect(position('Bars')[0]).toBeLessThan(helmet[0]!)
+				// Ore feeds Helmet both directly and through Bars: use the longer path.
 				expect(position('Ore')[0]).toBeLessThan(position('Bars')[0]!)
 				expect(position('Wood')[0]).toBeLessThan(stool[0]!)
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Collapse ingredients for Bars' })
+				)
+				// Ore stays visible through Helmet, but keeps its full-graph depth.
+				expect(position('Ore')[0]).toBeLessThan(position('Bars')[0]!)
 				yield* p
 					.expect(graph)
 					.toHaveAccessibleName(
