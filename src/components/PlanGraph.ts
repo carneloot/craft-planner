@@ -2,13 +2,12 @@ import { groupMembers, ingredientOptions } from '#domain/ingredients'
 import { planCrafting, type Plan, type PlanNode } from '#domain/plan'
 import type { Catalog } from '#domain/planning/catalog'
 import { recipePolicy } from '#domain/planning/policy'
-import { groupJunction } from '#domain/planning/views'
+import { GroupJunction, groupJunction } from '#domain/planning/views'
 import {
 	type GameData,
-	type IngredientGroup,
 	type IngredientGroups,
-	type Recipe,
-	type Stack,
+	Recipe,
+	Stack,
 	itemName,
 } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
@@ -65,70 +64,76 @@ const MAX_SCALE = 3
 const CLICK_SLOP = 4
 
 /** One recipe's group requirement and its ingredient substitution rule. */
-interface Choice {
-	readonly group: string
-	readonly consumers: ReadonlyArray<string>
-	readonly mode: IngredientGroup['mode']
+const Choice = Schema.Struct({
+	group: Schema.String,
+	consumers: Schema.Array(Schema.String),
+	mode: GroupJunction.fields.mode,
 	/** Recipe batches, and the group amount each one needs. */
-	readonly batches: number
-	readonly perBatch: number
+	batches: Schema.Number,
+	perBatch: Schema.Number,
 	/** Native costs per batch. */
-	readonly options: ReadonlyArray<Stack>
-	readonly coveredBatches: number
-}
+	options: Schema.Array(Stack),
+	coveredBatches: Schema.Number,
+})
+type Choice = typeof Choice.Type
 
 /**
  * A box in the graph: a plan node, a group's per-recipe junction, or an
  * option the plan does not use. Every box has every count; kinds without one
  * read 0.
  */
-interface GraphNode {
-	item: string
-	needed: number
-	fromInventory: number
-	fromInProgress?: number
-	fromCrafting?: number
+const GraphNode = Schema.Struct({
+	item: Schema.String,
+	needed: Schema.Number,
+	fromInventory: Schema.Number,
+	fromInProgress: Schema.optionalKey(Schema.Number),
+	fromCrafting: Schema.optionalKey(Schema.Number),
 	/** Set only for groups and junctions: the native stock reserved. */
-	inventoryUsed?: ReadonlyArray<Stack>
-	recipe?: Recipe
-	crafts: number
-	surplus: number
-	gather: number
-	readonly choice?: Choice
+	inventoryUsed: Schema.optionalKey(Schema.Array(Stack)),
+	recipe: Schema.optionalKey(Recipe),
+	crafts: Schema.Number,
+	surplus: Schema.Number,
+	gather: Schema.Number,
+	choice: Schema.optionalKey(Choice),
 	/** A separate recipe preview, excluded from the selected plan's totals. */
-	readonly alternative?: {
-		readonly group: string
-		readonly option: string
-		readonly item: string
-	}
+	alternative: Schema.optionalKey(
+		Schema.Struct({
+			group: Schema.String,
+			option: Schema.String,
+			item: Schema.String,
+		})
+	),
 	/** A group option this plan does not use, owned or still to gather. */
-	readonly spare?: 'owned' | 'missing'
-}
+	spare: Schema.optionalKey(Schema.Literals(['owned', 'missing'])),
+})
+type GraphNode = typeof GraphNode.Type
 
-interface GraphEdge {
-	from: string
-	to: string
-	qty: number
+const GraphEdge = Schema.Struct({
+	from: Schema.String,
+	to: Schema.String,
+	qty: Schema.Number,
 	/** Shown instead of a quantity on an unused alternative. */
-	note?: string
-}
+	note: Schema.optionalKey(Schema.String),
+})
+type GraphEdge = typeof GraphEdge.Type
 
-interface GraphPlan {
-	readonly nodes: ReadonlyArray<GraphNode>
-	readonly edges: ReadonlyArray<GraphEdge>
-}
+const GraphPlan = Schema.Struct({
+	nodes: Schema.Array(GraphNode),
+	edges: Schema.Array(GraphEdge),
+})
+type GraphPlan = typeof GraphPlan.Type
 
-interface Laid {
-	readonly nodes: ReadonlyArray<{ node: GraphNode; x: number; y: number }>
-	readonly edges: ReadonlyArray<{
-		from: string
-		to: string
-		qty: number
-		note?: string
-		points: ReadonlyArray<{ x: number; y: number }>
-		label?: { x: number; y: number } | null
-	}>
-}
+const Laid = Schema.Struct({
+	nodes: Schema.Array(Schema.Struct({ node: GraphNode, ...Point.fields })),
+	edges: Schema.Array(
+		Schema.Struct({
+			...GraphEdge.fields,
+			points: Schema.Array(Point),
+			label: Schema.optionalKey(Schema.NullOr(Point)),
+		})
+	),
+})
+type Laid = typeof Laid.Type
 
 const choiceId = (group: string, consumer: string) =>
 	`${group}\u0000${consumer}`
@@ -197,10 +202,14 @@ function choiceGraph(
 			const owned = (inventory[item] ?? 0) > 0
 			if (used + planned === 0 && (!showOptions || item === edge.from)) continue
 			const option = junction.options.find((option) => option.item === item)
-			const connection = edges.find(
+			const connection = edges.findIndex(
 				(edge) => edge.from === item && edge.to === id
 			)
-			if (connection) connection.qty += used + planned
+			if (connection >= 0)
+				edges[connection] = {
+					...edges[connection]!,
+					qty: edges[connection]!.qty + used + planned,
+				}
 			else
 				edges.push({
 					from: item,
@@ -267,12 +276,13 @@ function choiceGraph(
 	return graph
 }
 
-interface Finished {
+const Finished = Schema.Struct({
 	/** Items with nothing more needed that are not targets. */
-	readonly items: ReadonlySet<string>
+	items: Schema.ReadonlySet(Schema.String),
 	/** The graph without finished items. */
-	readonly open: GraphPlan
-}
+	open: GraphPlan,
+})
+type Finished = typeof Finished.Type
 
 const finishedGraphs = new WeakMap<GraphPlan, Finished>()
 
