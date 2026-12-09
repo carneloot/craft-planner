@@ -244,11 +244,11 @@ for (const [group, definition] of Object.entries(wikiIngredientGroups)) {
 		throw new Error(
 			`Ingredient group is both resolved and unresolved: ${group}`
 		)
-	if (definition.mode === 'units') {
+	if (definition.mode !== 'batches') {
 		const members = definition.members.map(nativeId)
 		if (!members.length || new Set(members).size !== members.length)
 			throw new Error(`Empty or duplicate ingredient group members: ${group}`)
-		ingredientGroups[group] = { mode: 'units', members }
+		ingredientGroups[group] = { mode: definition.mode, members }
 		continue
 	}
 	const costs: Record<string, { item: string; qty: number }[]> = {}

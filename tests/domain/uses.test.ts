@@ -53,7 +53,7 @@ describe('usesOf', () => {
 				recipe('dust', 'Dust', ['Parts', 'Bones']),
 				recipe('potion', 'Potion', ['Dust']),
 			],
-			{ Parts: { mode: 'units', members: ['Bones', 'Teeth'] } }
+			{ Parts: { mode: 'oneKind', members: ['Bones', 'Teeth'] } }
 		)
 		expect(usesOf(grouped, 'Bones').direct.map((entry) => entry.id)).toEqual([
 			'dust',

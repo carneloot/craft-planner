@@ -68969,11 +68969,11 @@
 	],
 	"ingredientGroups": {
 		"group:any-common-lockpick-material": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["3376734441", "132545371"]
 		},
 		"group:any-dirt": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"1558115984",
 				"3937186197",
@@ -68985,7 +68985,7 @@
 			]
 		},
 		"group:any-ectoplasm": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"2617088387",
 				"1453689781",
@@ -68995,15 +68995,15 @@
 			]
 		},
 		"group:any-fiber": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["3316218728", "1026141130"]
 		},
 		"group:any-common-fish": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["2004880509", "3480216747", "2586083671"]
 		},
 		"group:any-epic-fish": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"4044713321",
 				"780626079",
@@ -69013,27 +69013,27 @@
 			]
 		},
 		"group:any-fishing-junk": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["166917849", "661026568"]
 		},
 		"group:any-fish-parts": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["2352305513", "2244383765"]
 		},
 		"group:any-rare-fish": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["1675072409", "3419031428", "3653119547", "817023891"]
 		},
 		"group:any-uncommon-fish": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["3445329106", "887847819", "1216878011"]
 		},
 		"group:any-milk": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["2873455991", "2012645754", "443792978"]
 		},
 		"group:any-blue-palette": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"389689356",
 				"2125851720",
@@ -69046,7 +69046,7 @@
 			]
 		},
 		"group:any-red-palette": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"968828649",
 				"2607932810",
@@ -69059,15 +69059,15 @@
 			]
 		},
 		"group:any-paper": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["2610555646", "287018928"]
 		},
 		"group:any-sand": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": ["2493843175", "3489782185", "2181045178", "3899759098"]
 		},
 		"group:any-stone": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"631520303",
 				"3445636557",
@@ -69080,7 +69080,7 @@
 			]
 		},
 		"group:any-wood": {
-			"mode": "units",
+			"mode": "oneKind",
 			"members": [
 				"722268629",
 				"1765656585",

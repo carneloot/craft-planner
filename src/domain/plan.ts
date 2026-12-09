@@ -134,7 +134,7 @@ function expandPlan(
 		const group = groups[item]
 		if (!stockPlan || !group) return recipeFor(item)?.inputs ?? []
 		const costs =
-			group.mode === 'units' ? [1] : Object.keys(group.costs).map(Number)
+			group.mode === 'batches' ? Object.keys(group.costs).map(Number) : [1]
 		return costs.flatMap((qty) => {
 			const option = craftOption({ item, qty })
 			return option ? [option] : []
@@ -206,7 +206,6 @@ function expandPlan(
 			nodes.push(node)
 			if (isGroup) groupNodes.push(node)
 			if (isGroup && stockPlan) {
-				const group = groups[item]!
 				const reserved = reservedGroups.get(item)
 				// The empty consumer key tracks group targets alongside recipe inputs.
 				const needs: IngredientNeed[] = [
@@ -227,7 +226,7 @@ function expandPlan(
 						(sum, stock) =>
 							sum +
 							stock.qty *
-								(group.mode === 'units' || stock.item === item
+								(stock.item === item
 									? 1
 									: perBatch /
 										costs.find((cost) => cost.item === stock.item)!.qty),
@@ -281,8 +280,7 @@ function expandPlan(
 					const perBatch = input.qty / (input.batches ?? 1)
 					const option = craftOption({ item, qty: perBatch })
 					if (!option) continue
-					const qty =
-						group.mode === 'units' ? missing : (missing / perBatch) * option.qty
+					const qty = (missing / perBatch) * option.qty
 					edges.push({
 						from: option.item,
 						to: item,

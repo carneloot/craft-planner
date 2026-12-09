@@ -536,7 +536,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 const fiberGame = {
 	...game,
 	ingredientGroups: {
-		'Any Fiber': { mode: 'units' as const, members: ['Fiber', 'Reed'] },
+		'Any Fiber': { mode: 'oneKind' as const, members: ['Fiber', 'Reed'] },
 	},
 	recipes: [
 		{
@@ -622,10 +622,16 @@ layer(
 					gameId: game.id,
 					targets: ['Wax', 'String'],
 				})
-				const choice = HtmlLocator.role('button', { name: /^Any Fiber for / })
+				const wax = HtmlLocator.role('button', { name: /^Any Fiber for Wax/ })
+				const string = HtmlLocator.role('button', {
+					name: /^Any Fiber for String/,
+				})
 				yield* p
-					.expect(choice)
-					.toHaveAccessibleName(/7 needed.*7 from planned crafts/)
+					.expect(wax)
+					.toHaveAccessibleName(/2 needed.*2 from planned crafts/)
+				yield* p
+					.expect(string)
+					.toHaveAccessibleName(/5 needed.*5 from planned crafts/)
 				yield* p
 					.expect(
 						HtmlLocator.role('button', {
@@ -646,9 +652,10 @@ layer(
 					],
 					inventory: { Fiber: 1 },
 				})
+				// 1 Fiber pays no craft by itself, but goes into the crafted 7.
 				yield* p
-					.expect(choice)
-					.toHaveAccessibleName(/7 needed.*6 from planned crafts/)
+					.expect(string)
+					.toHaveAccessibleName(/5 needed.*5 from planned crafts/)
 				yield* p
 					.expect(
 						HtmlLocator.role('button', {
@@ -669,7 +676,8 @@ layer(
 					],
 					inventory: { Reed: 7 },
 				})
-				yield* p.expect(choice).toHaveAccessibleName(/Covered by inventory$/)
+				yield* p.expect(wax).toHaveAccessibleName(/Covered by inventory$/)
+				yield* p.expect(string).toHaveAccessibleName(/Covered by inventory$/)
 				yield* p
 					.expect(HtmlLocator.role('button', { name: /^Fiber,/ }))
 					.toBeAbsent()
@@ -730,70 +738,50 @@ layer(
 	)
 })
 
-for (const owned of [0, 5, 9]) {
-	const covered = Math.min(owned, 7)
-	layer(
-		uiLayer(
-			{
-				...emptyPlan,
-				targets: [
-					{ item: 'Wax', qty: 1 },
-					{ item: 'String', qty: 1 },
-				],
-				inventory: { Fiber: owned, Reed: owned === 9 ? 9 : 0 },
-			},
-			'/',
-			fiberGame
-		),
-		{ buildPerTest: true }
-	)(`PlanGraph shared fiber with ${owned} owned`, (it) => {
-		it.effect(
-			'merges requirements and stock without duplicate connections',
-			() =>
-				Effect.gen(function* () {
-					const p = yield* HtmlPlay.make(PlanGraph, {
-						gameId: game.id,
-						targets: ['Wax', 'String'],
-					})
-					const choices = HtmlLocator.role('button', {
-						name: /^Any Fiber for /,
-					})
-					expect(p.root.all(choices)).toHaveLength(1)
-					expect(p.root.get(choices).attrs!['aria-label']).toContain('7 needed')
-					expect(p.root.get(choices).attrs!['aria-label']).toContain(
-						covered === 7 ? 'Covered by inventory' : `${7 - covered} short`
-					)
-					// Two consumers, plus each visible native option, each have one connection.
-					expect(p.root.all(connections)).toHaveLength(covered > 0 ? 3 : 4)
-					const reed = HtmlLocator.role('button', { name: /^Reed,/ })
-					if (covered > 0) yield* p.expect(reed).toBeAbsent()
-					else yield* p.expect(reed).toHaveAccessibleName(/Not owned$/)
-					yield* p.keydown(choices, 'Enter')
-					yield* p
-						.expect(HtmlLocator.role('dialog', { name: 'Any Fiber' }))
-						.toExist()
-					yield* p
-						.expect(Locator.text('Any mix of these items, one per unit.'))
-						.toExist()
-					if (covered > 0)
-						yield* p
-							.expect(
-								Locator.text(
-									`Covered by: ${covered} Fiber. Specific item requirements are reserved first.`
-								)
-							)
-							.toExist()
-					yield* p.type(
-						HtmlLocator.role('spinbutton', { name: 'Reed owned' }),
-						'3'
-					)
-					expect(p.root.emitted).toEqual([
-						{ _tag: 'RequestedOwned', item: 'Reed', value: '3' },
-					])
-				})
-		)
-	})
-}
+layer(
+	uiLayer(
+		{
+			...emptyPlan,
+			targets: [
+				{ item: 'Wax', qty: 1 },
+				{ item: 'String', qty: 1 },
+			],
+			inventory: { Fiber: 5 },
+		},
+		'/',
+		fiberGame
+	),
+	{ buildPerTest: true }
+)('PlanGraph one-kind fiber', (it) => {
+	it.effect('pays each recipe from one kind instead of pooling stock', () =>
+		Effect.gen(function* () {
+			const p = yield* HtmlPlay.make(PlanGraph, {
+				gameId: game.id,
+				targets: ['Wax', 'String'],
+			})
+			// 5 Fiber pays String's 5 but cannot also pay Wax's 2.
+			const string = HtmlLocator.role('button', {
+				name: /^Any Fiber for String/,
+			})
+			const wax = HtmlLocator.role('button', { name: /^Any Fiber for Wax/ })
+			yield* p.expect(string).toHaveAccessibleName(/Covered by inventory$/)
+			yield* p.expect(wax).toHaveAccessibleName(/1 of 1 batches short$/)
+			yield* p
+				.expect(HtmlLocator.role('button', { name: /^Reed,/ }))
+				.toHaveAccessibleName(/Not owned$/)
+			yield* p.keydown(wax, 'Enter')
+			yield* p
+				.expect(
+					Locator.text('2 per craft, 1 craft. Each craft uses one option.')
+				)
+				.toExist()
+			yield* p.type(HtmlLocator.role('spinbutton', { name: 'Reed owned' }), '3')
+			expect(p.root.emitted).toEqual([
+				{ _tag: 'RequestedOwned', item: 'Reed', value: '3' },
+			])
+		})
+	)
+})
 
 layer(
 	uiLayer(

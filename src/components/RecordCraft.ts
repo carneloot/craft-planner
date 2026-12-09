@@ -162,7 +162,7 @@ export const RecordCraft = Html.component({
 						i > 0 ? ', ' : '',
 						`${formatQty(used)} `,
 						ItemName(h, itemName(game, input.item), kindOf(input.item)),
-						game?.ingredientGroups?.[input.item]?.mode === 'batches'
+						game?.ingredientGroups?.[input.item]
 							? ` (${ingredientOptions(input, game.ingredientGroups)
 									.map(
 										(alternative) =>

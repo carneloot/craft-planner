@@ -7,7 +7,6 @@ import {
 } from '#domain/plan'
 import {
 	type GameData,
-	type IngredientGroup,
 	type IngredientGroups,
 	type Recipe,
 	type Stack,
@@ -60,15 +59,14 @@ const MAX_SCALE = 3
 /** Movement in pixels under which a press counts as a click, not a drag. */
 const CLICK_SLOP = 4
 
-/** A shared unit requirement, or one recipe's batch-specific requirement. */
+/** One recipe's group requirement, paid one option per craft. */
 interface Choice {
 	readonly group: string
 	readonly consumers: ReadonlyArray<string>
-	readonly mode: IngredientGroup['mode']
 	/** Recipe batches, and the group amount each one needs. */
 	readonly batches: number
 	readonly perBatch: number
-	/** Native costs per batch (`batches`) or per unit (`units`). */
+	/** Native costs per batch. */
 	readonly options: ReadonlyArray<Stack>
 	readonly coveredBatches: number
 }
@@ -115,8 +113,8 @@ const choiceId = (group: string, consumer: string) =>
 const graphs = new WeakMap<Plan, GraphPlan>()
 
 /**
- * Shows unit groups as shared junctions, fed by allocated native stock.
- * Batch groups keep one junction per recipe because their costs differ.
+ * Shows each recipe's group requirement as its own junction, fed by allocated
+ * native stock, because each recipe pays whole crafts and batch costs differ.
  * A junction with unmet demand and no allocation shows every native option.
  * Groups that are targets keep their node.
  */
@@ -148,7 +146,7 @@ function choiceGraph(
 			continue
 		}
 		replaced.add(edge.from)
-		const id = choiceId(edge.from, group.mode === 'units' ? '' : edge.to)
+		const id = choiceId(edge.from, edge.to)
 		const previous = extra.get(id)
 		const options = ingredientOptions(input, groups)
 		const stocks = groupNode.inventoryByConsumer?.[edge.to] ?? []
@@ -157,7 +155,7 @@ function choiceGraph(
 		)
 		// Units per native item: a batch option pays `qty` for `perBatch` units.
 		const perUnit = (item: string) =>
-			group.mode === 'units' || item === edge.from
+			item === edge.from
 				? 1
 				: options.find((option) => option.item === item)!.qty / input.qty
 		const covered = stocks.reduce(
@@ -168,10 +166,7 @@ function choiceGraph(
 			(sum, input) => sum + input.qty / perUnit(input.from),
 			0
 		)
-		const showOptions =
-			group.mode === 'units'
-				? groupNode.fromInventory === 0 && groupNode.needed > 0
-				: covered === 0 && edge.qty > 0
+		const showOptions = covered === 0 && edge.qty > 0
 		const members = [edge.from, ...options.map((option) => option.item)]
 		for (const item of members) {
 			const used = stocks
@@ -192,7 +187,7 @@ function choiceGraph(
 					from: item,
 					to: id,
 					qty: used + planned,
-					...(used + planned === 0 && option && group.mode === 'batches'
+					...(used + planned === 0 && option
 						? { note: `${formatQty(option.qty)}/batch` }
 						: {}),
 				})
@@ -239,7 +234,6 @@ function choiceGraph(
 			choice: {
 				group: edge.from,
 				consumers: [...(previous?.choice?.consumers ?? []), edge.to],
-				mode: group.mode,
 				batches: consumer.crafts,
 				perBatch: input.qty,
 				options,
@@ -450,9 +444,7 @@ function subtitle(node: GraphNode, index: RecipeIndex): string {
 				: 'Not owned'
 	const choice = node.choice
 	if (choice && node.needed > 0 && node.gather > 0)
-		return choice.mode === 'batches'
-			? `${formatQty(choice.batches - choice.coveredBatches)} of ${formatQty(choice.batches)} batches short`
-			: `${formatQty(node.gather)} short`
+		return `${formatQty(choice.batches - choice.coveredBatches)} of ${formatQty(choice.batches)} batches short`
 	if (node.needed === 0) return 'No more needed'
 	if (node.needed > 0 && node.fromInventory >= node.needed)
 		return 'Covered by inventory'
@@ -2124,10 +2116,7 @@ function NodePanel<M extends PlanGraphMessage>(
 					plan.nodes.flatMap(
 						(consumer) =>
 							consumer.recipe?.inputs
-								.filter(
-									(input) =>
-										input.item === node.item && group.mode === 'batches'
-								)
+								.filter((input) => input.item === node.item)
 								.map((input) =>
 									h.p.class('text-xs text-muted-foreground').children(
 										`${itemName(game, consumer.item)}: ${ingredientOptions(
@@ -2259,14 +2248,11 @@ function ChoiceDetails<M extends PlanGraphMessage>(
 	const name = (item: string) => itemName(game, item)
 	const used = (item: string) =>
 		node.inventoryUsed?.find((stock) => stock.item === item)?.qty ?? 0
-	const batches = choice.mode === 'batches'
 	return h.div
 		.class('flex flex-col gap-2 text-xs text-muted-foreground')
 		.children(
 			h.p.children(
-				batches
-					? `${formatQty(choice.perBatch)} per craft, ${formatQty(choice.batches)} ${choice.batches === 1 ? 'craft' : 'crafts'}. Each craft uses one option.`
-					: 'Any mix of these items, one per unit.'
+				`${formatQty(choice.perBatch)} per craft, ${formatQty(choice.batches)} ${choice.batches === 1 ? 'craft' : 'crafts'}. Each craft uses one option.`
 			),
 			h.p.children(
 				'Covered by: ',
@@ -2283,7 +2269,7 @@ function ChoiceDetails<M extends PlanGraphMessage>(
 							.children(
 								h.span.class('text-foreground').children(name(option.item)),
 								[
-									batches && `${formatQty(option.qty)} per craft`,
+									`${formatQty(option.qty)} per craft`,
 									used(option.item) > 0 &&
 										`${formatQty(used(option.item))} used`,
 								]
@@ -2307,9 +2293,7 @@ function ChoiceDetails<M extends PlanGraphMessage>(
 				h.p
 					.class('text-ember')
 					.children(
-						batches
-							? `Each missing craft needs ${choice.options.map((option) => `${formatQty(option.qty)} ${name(option.item)}`).join(' or ')}.`
-							: `${formatQty(node.gather)} missing: any mix of the items above.`
+						`Each missing craft needs ${choice.options.map((option) => `${formatQty(option.qty)} ${name(option.item)}`).join(' or ')}.`
 					)
 		)
 }

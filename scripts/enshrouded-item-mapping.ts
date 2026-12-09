@@ -362,7 +362,7 @@ export const wikiWeaponVariants: Record<
 export const wikiIngredientGroups: Readonly<
 	Record<
 		string,
-		| { mode: 'units'; members: readonly string[] }
+		| { mode: 'oneKind'; members: readonly string[] }
 		| {
 				mode: 'batches'
 				costs: Readonly<
@@ -372,11 +372,11 @@ export const wikiIngredientGroups: Readonly<
 	>
 > = {
 	'group:any-common-lockpick-material': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: ['Material_T5_Obsidian', 'Material_T1_Metal_Scraps'],
 	},
 	'group:any-dirt': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: [
 			'Build_TerrainMaterial_T1_Dirt_Grassland',
 			'Build_TerrainMaterial_T2_Dirt_DeepForest',
@@ -388,7 +388,7 @@ export const wikiIngredientGroups: Readonly<
 		],
 	},
 	'group:any-ectoplasm': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: [
 			'Material_T1-T2_Green_Essence',
 			'Material_T3_Green_Essence',
@@ -398,11 +398,11 @@ export const wikiIngredientGroups: Readonly<
 		],
 	},
 	'group:any-fiber': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: ['Material_T1_Plant_Fibre', 'Material_T6_PaperReed'],
 	},
 	'group:any-common-fish': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: [
 			'_Food_raw_bad_T1_fish_common_01',
 			'_Food_raw_bad_T1_fish_common_02',
@@ -410,7 +410,7 @@ export const wikiIngredientGroups: Readonly<
 		],
 	},
 	'group:any-epic-fish': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: [
 			'_Food_raw_bad_T6_fish_epic_01',
 			'_Food_raw_T6_fish_epic_02',
@@ -420,18 +420,18 @@ export const wikiIngredientGroups: Readonly<
 		],
 	},
 	'group:any-fishing-junk': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: [
 			'_Material_TX_Damaged_FurBoot_Fishing',
 			'Material_T1_Animal_Fur_Patch',
 		],
 	},
 	'group:any-fish-parts': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: ['Material_T6_Fish_Teeth', 'Material_T6_Fish_Bones'],
 	},
 	'group:any-rare-fish': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: [
 			'_Food_raw_T5_fish_rare_03',
 			'_Food_raw_bad_T4_fish_rare_01',
@@ -440,7 +440,7 @@ export const wikiIngredientGroups: Readonly<
 		],
 	},
 	'group:any-uncommon-fish': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: [
 			'_Food_raw_bad_T2_fish_uncommon_01',
 			'_Food_raw_bad_T2_fish_uncommon_02',
@@ -448,7 +448,7 @@ export const wikiIngredientGroups: Readonly<
 		],
 	},
 	'group:any-milk': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: [
 			'Food_T1_raw_hydration_Milk',
 			'Food_T2_raw_bad_hydration_CatdeerMilk',
@@ -456,7 +456,7 @@ export const wikiIngredientGroups: Readonly<
 		],
 	},
 	'group:any-blue-palette': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: [
 			'ColorPalette_T2_ColorPalette_04',
 			'ColorPalette_T2_ColorPalette_Reward_01',
@@ -469,7 +469,7 @@ export const wikiIngredientGroups: Readonly<
 		],
 	},
 	'group:any-red-palette': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: [
 			'ColorPalette_T1_ColorPalette_Reward_01',
 			'ColorPalette_T4_ColorPalette_02',
@@ -482,11 +482,13 @@ export const wikiIngredientGroups: Readonly<
 		],
 	},
 	'group:any-paper': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: ['Material_T1_OldBooks', 'Material_T4_Paper'],
 	},
+	// Each craft takes the full amount from one sand type, e.g. Glass needs
+	// 40 of a single sand, so owned types never add up across a craft.
 	'group:any-sand': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: [
 			'Build_TerrainMaterial_T4_Dirt_Desert_sand',
 			'Build_TerrainMaterial_T4_Dirt_Desert_fine_sand',
@@ -495,7 +497,7 @@ export const wikiIngredientGroups: Readonly<
 		],
 	},
 	'group:any-stone': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: [
 			'Build_TerrainMaterial_T1_Stone',
 			'Build_TerrainMaterial_T3_Stone_Steppes_Limestone',
@@ -508,7 +510,7 @@ export const wikiIngredientGroups: Readonly<
 		],
 	},
 	'group:any-wood': {
-		mode: 'units',
+		mode: 'oneKind',
 		members: [
 			'Material_T1_Wood_Logs',
 			'Material_T2_Wood_Hardwood',

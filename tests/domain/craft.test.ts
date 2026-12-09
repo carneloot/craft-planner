@@ -12,13 +12,14 @@ it('records and undoes real group members, reserving exact ingredients first', (
 			{ item: 'Bones', qty: 2 },
 		],
 	}
-	const inventory = { Bones: 5, Scales: 4, Dust: 1 }
+	const inventory = { Bones: 7, Scales: 4, Dust: 1 }
 	const change = craftChange(recipe, 3, inventory, {
-		Parts: { mode: 'units', members: ['Bones', 'Scales'] },
+		Parts: { mode: 'oneKind', members: ['Bones', 'Scales'] },
 	})
-	expect(change).toEqual({ Bones: -5, Scales: -4, Dust: 3 })
+	// After 4 exact Bones, one craft takes 3 Bones and the other 3 Scales.
+	expect(change).toEqual({ Bones: -7, Scales: -3, Dust: 3 })
 	const next = applyChange(inventory, change)
-	expect(next).toEqual({ Bones: 0, Scales: 0, Dust: 4 })
+	expect(next).toEqual({ Bones: 0, Scales: 1, Dust: 4 })
 	expect(applyChange(next, change, -1)).toEqual(inventory)
 })
 

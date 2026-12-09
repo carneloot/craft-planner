@@ -25,7 +25,7 @@ export function groupMembers(
 	group: IngredientGroup | undefined
 ): ReadonlyArray<string> {
 	if (!group) return []
-	return group.mode === 'units'
+	return group.mode !== 'batches'
 		? group.members
 		: [
 				...new Set(
@@ -43,7 +43,7 @@ export function ingredientOptions(
 ): ReadonlyArray<Stack> {
 	const group = groups[input.item]
 	if (!group) return [input]
-	if (group.mode === 'units')
+	if (group.mode !== 'batches')
 		return group.members.map((item) => ({ item, qty: input.qty }))
 	const costs = group.costs[String(input.qty)]
 	if (!costs)
@@ -66,9 +66,9 @@ export function recipeIngredients(
 
 /**
  * Reserve exact requirements first, then allocate shared native stock to groups.
- * Weighted alternatives pay for complete batches, while ordinary groups can mix
- * individual items. Solving them together avoids false shortages when groups
- * overlap or the same group has different costs in different recipes.
+ * Every group pays each complete batch with a single option, never a mix.
+ * Solving all groups together avoids false shortages when groups overlap or
+ * the same group has different costs in different recipes.
  * Among equally covered plans, prefer the largest remaining native stacks.
  * Never mutates inventory.
  */
@@ -105,8 +105,7 @@ export function allocateIngredients(
 		const choices = inputs.flatMap((input) => {
 			const group = groups[input.item]
 			if (!group || input.qty <= 0) return []
-			const wholeBatches = group.mode === 'batches'
-			const batches = wholeBatches ? (input.batches ?? 1) : input.qty
+			const batches = input.batches ?? 1
 			const units = input.qty / batches
 			const limit = model.smallerThan(batches)
 			// Legacy manually entered group stock stays usable without duplicating it.
@@ -125,12 +124,12 @@ export function allocateIngredients(
 				const variable = model.addVariable(
 					covered === undefined ? units : available * units,
 					`choice${model.variables.length}`,
-					wholeBatches
+					true
 				)
 				limit.addTerm(1, variable)
 				stockLimit.addTerm(stock.qty, variable)
 				coverage?.addTerm(units, variable)
-				return [{ input, stock, units, variable, wholeBatches }]
+				return [{ input, stock, units, variable }]
 			})
 		})
 		if (choices.length > 0) model.solve()
@@ -143,10 +142,8 @@ export function allocateIngredients(
 	if (covered <= 0) return result
 	// Fix maximum coverage before preferring abundant stock. Separate solves
 	// also honor the preference across integer batch-allocation branches.
-	for (const { input, stock, units, variable, wholeBatches } of solve(
-		covered
-	)) {
-		const batches = wholeBatches ? Math.round(variable.value) : variable.value
+	for (const { input, stock, units, variable } of solve(covered)) {
+		const batches = Math.round(variable.value)
 		if (batches <= 0) continue
 		const allocation = result.get(input.item)!
 		const used = { item: stock.item, qty: batches * stock.qty }

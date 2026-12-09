@@ -348,7 +348,7 @@ it('imports group-only members under their own IDs, without a duplicate group co
 	const data = {
 		...game,
 		ingredientGroups: {
-			Parts: { mode: 'units' as const, members: ['Ore', 'Bars'] },
+			Parts: { mode: 'oneKind' as const, members: ['Ore', 'Bars'] },
 		},
 		recipes: [
 			{

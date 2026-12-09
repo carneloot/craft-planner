@@ -13,7 +13,7 @@ const game = Schema.decodeUnknownSync(GameData)(bundled)
 describe('bundled Enshrouded ingredient groups', () => {
 	it('includes the verified unit alternatives for Piscine Ivory Dust', () => {
 		expect(game.ingredientGroups?.['group:any-fish-parts']).toEqual({
-			mode: 'units',
+			mode: 'oneKind',
 			members: ['2352305513', '2244383765'], // Fish Teeth, Fish Bones
 		})
 		expect(
@@ -21,7 +21,7 @@ describe('bundled Enshrouded ingredient groups', () => {
 		).toMatchObject({ inputs: [{ item: 'group:any-fish-parts', qty: 1 }] })
 	})
 
-	it('accounts for all groups with 17 unit groups and four batch groups', () => {
+	it('accounts for all groups with 17 one-kind groups and four batch groups', () => {
 		const groups = new Set(
 			game.recipes.flatMap((recipe) =>
 				recipe.inputs
@@ -31,9 +31,9 @@ describe('bundled Enshrouded ingredient groups', () => {
 		)
 		const definitions = Object.values(game.ingredientGroups ?? {})
 		expect(groups.size).toBe(22)
-		expect(definitions.filter((group) => group.mode === 'units')).toHaveLength(
-			17
-		)
+		expect(
+			definitions.filter((group) => group.mode === 'oneKind')
+		).toHaveLength(17)
 		expect(
 			definitions.filter((group) => group.mode === 'batches')
 		).toHaveLength(4)
@@ -162,7 +162,7 @@ describe('bundled Enshrouded ingredient groups', () => {
 				}
 			}
 			const tables =
-				group.mode === 'units'
+				group.mode !== 'batches'
 					? [group.members.map((item) => ({ item, qty: 1 }))]
 					: Object.values(group.costs)
 			for (const table of tables) {
@@ -176,7 +176,7 @@ describe('bundled Enshrouded ingredient groups', () => {
 			}
 		}
 		const sand = game.ingredientGroups?.['group:any-sand']
-		if (sand?.mode !== 'units') throw new Error('Missing sand unit group')
+		if (sand?.mode !== 'oneKind') throw new Error('Missing one-kind sand group')
 		expect(sand.members).toContain('2493843175')
 		expect(sand.members).not.toContain('4113393955')
 	})

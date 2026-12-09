@@ -205,7 +205,7 @@ const groupedGame = {
 		Tool: { name: 'Tool' },
 	},
 	ingredientGroups: {
-		Parts: { mode: 'units' as const, members: ['Bones', 'Teeth', 'Scales'] },
+		Parts: { mode: 'oneKind' as const, members: ['Bones', 'Teeth', 'Scales'] },
 	},
 	recipes: [
 		{
@@ -380,7 +380,7 @@ layer(uiLayer(groupedPlan, '/enshrouded', groupedGame), { buildPerTest: true })(
 					yield* p.expect(teeth).toHaveAccessibleName(/Not owned$/)
 					yield* p.expect(bones).toExist()
 					for (const inventory of [
-						{ Bones: 3, Teeth: 1, Scales: 0 },
+						{ Bones: 3, Teeth: 2, Scales: 0 },
 						{ Bones: 3, Teeth: 10, Scales: 9 },
 					]) {
 						registry.set(SavedPlans.family(game.id), { ...saved, inventory })
@@ -417,7 +417,7 @@ layer(uiLayer(groupedPlan, '/enshrouded', groupedGame), { buildPerTest: true })(
 						.toBeAbsent()
 					yield* p
 						.expect(
-							HtmlLocator.role('button', { name: /^Fish Teeth, 3 needed/ })
+							HtmlLocator.role('button', { name: /^Fish Teeth, 2 needed/ })
 						)
 						.toExist()
 					// Once stock is allocated, unused alternatives stay in the panel.
@@ -431,7 +431,7 @@ layer(uiLayer(groupedPlan, '/enshrouded', groupedGame), { buildPerTest: true })(
 					yield* p.keydown(group, 'Enter')
 					yield* p
 						.expect(Locator.text('Covered by: '))
-						.toHaveText(/2 Fish Bones, 3 Fish Teeth/)
+						.toHaveText(/2 Fish Bones, 2 Fish Teeth/)
 					yield* p.type(
 						HtmlLocator.role('spinbutton', { name: 'Fish Teeth owned' }),
 						'4'
