@@ -52,6 +52,10 @@ const InventoryMessage = UiSchema.TaggedEnum({
 		error: Schema.NullOr(Schema.String),
 	},
 	RoomChanged: {},
+	ReclaimedLive: {
+		roomId: Schema.NullOr(Schema.String),
+		error: Schema.NullOr(Schema.String),
+	},
 	StoppedLive: {},
 	ToggledBackpack: { included: Schema.Boolean },
 	Polled: {
@@ -344,19 +348,63 @@ const InventoryContent = Html.component({
 					notice: '',
 				}).emit({ _tag: 'SyncChanged', active: true })
 			case 'RoomChanged':
-				if (
-					!$.model.live ||
-					(room.id === $.model.liveRoomId &&
-						(room.id === null || (room.status === 'connected' && room.hosting)))
-				)
+				// A reclaim in flight settles in ReclaimedLive.
+				if (!$.model.live || $.model.claiming) return $.model
+				if (room.id !== $.model.liveRoomId)
+					return $.evolve({
+						live: null,
+						liveDetails: false,
+						generation: $.model.generation + 1,
+						sync: emptyInventorySync,
+						notice:
+							'Live sync stopped because the room changed. Set it up again to become the host.',
+					}).emit({ _tag: 'SyncChanged', active: false })
+				// While disconnected, polls are ignored; after reconnecting, host again.
+				if (room.id === null || room.status !== 'connected' || room.hosting)
 					return $.model
 				return $.evolve({
+					claiming: true,
+					notice: 'Resuming live sync…',
+				}).run(
+					SetRoomLiveSync.make({
+						gameId: $.props.gameId,
+						id: room.id,
+						active: true,
+					}).pipe(
+						Command.map((error) =>
+							InventoryMessage.ReclaimedLive({ roomId: room.id, error })
+						)
+					)
+				)
+			case 'ReclaimedLive':
+				if (!$.model.live)
+					return message.error
+						? $.evolve({ claiming: false })
+						: $.evolve({ claiming: false }).run(
+								SetRoomLiveSync.make({
+									gameId: $.props.gameId,
+									id: message.roomId,
+									active: false,
+								}).pipe(Command.asNoop)
+							)
+				if (message.roomId === room.id && message.error === null)
+					// The room reloads server counts, so push the next export in full.
+					return $.evolve({
+						claiming: false,
+						generation: $.model.generation + 1,
+						sequence: -1,
+						notice: '',
+					})
+				if (message.roomId === room.id && room.status !== 'connected')
+					return $.evolve({ claiming: false, notice: '' })
+				return $.evolve({
 					live: null,
+					claiming: false,
 					liveDetails: false,
 					generation: $.model.generation + 1,
 					sync: emptyInventorySync,
 					notice:
-						'Live sync stopped because the room connection changed. Set it up again to become the host.',
+						'Could not resume live sync after reconnecting. Set it up again to become the host.',
 				}).emit({ _tag: 'SyncChanged', active: false })
 			case 'StoppedLive':
 				return $.evolve({
@@ -568,7 +616,9 @@ const InventoryContent = Html.component({
 		const nameOf = (item: string) => itemName(game, item)
 		const pauseReason = pauseReasonFor(sync, disconnected)
 		const recovery = disconnected
-			? 'Reconnect to the room before restarting live sync.'
+			? model.live
+				? 'Live sync resumes when the room reconnects.'
+				: 'Reconnect to the room before restarting live sync.'
 			: shared
 				? 'The room host manages this connection.'
 				: model.blocked

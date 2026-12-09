@@ -1022,7 +1022,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 		)
 
 		it.effect(
-			'shares game counts, requires a new claim after disconnecting, and unlocks on unmount',
+			'shares game counts, hosts again after the room reconnects, and unlocks on unmount',
 			() =>
 				Effect.gen(function* () {
 					const registry = yield* AtomRegistry.AtomRegistry
@@ -1156,8 +1156,18 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						hosting: false,
 					})
 					yield* details(p)
-					yield* p.expect(button('Disconnect live sync')).toBeAbsent()
 					yield* p.expect(Locator.text('Room disconnected.')).toExist()
+					yield* p
+						.expect(Locator.text('Live sync resumes when the room reconnects.'))
+						.toExist()
+					yield* TestClock.adjust('2 seconds')
+					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(7)
+					current = {
+						...complete,
+						exportedAt: DateTime.formatIso(yield* DateTime.now),
+						live: { session: 'world-a:load-1', sequence: 5 },
+					}
+					// The server released the lock when the socket closed.
 					registry.set(roomState(game.id), {
 						...registry.get(roomState(game.id)),
 						status: 'connected',
@@ -1165,15 +1175,12 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 						inventorySync: null,
 					})
 					yield* TestClock.adjust('2 seconds')
-					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(7)
-					yield* closeDetails(p)
-					yield* p.click(button('Set up live sync'))
-					yield* p.click(button('Choose export folder'))
-					yield* p.click(button('OK'))
-					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(16)
+					expect(registry.get(roomState(game.id)).hosting).toBe(true)
+					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(11)
+					yield* p.expect(button('Disconnect live sync')).toExist()
 					yield* Scope.close(scope, Exit.void)
 					expect(registry.get(roomState(game.id)).liveSync).toBe(false)
-					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(16)
+					expect(registry.get(roomState(game.id)).inventory.Ore).toBe(11)
 					const next = yield* HtmlPlay.make(App, Router.props(AppRoute))
 					yield* closeDetails(next)
 					yield* follow(next, link('Inventory'))
