@@ -1,3 +1,4 @@
+import { GameId } from '#domain/Recipe'
 import { Theme } from '#state/Settings'
 import { Schema } from 'effect'
 import { Command, Router, UiSchema } from 'effect/ui'
@@ -12,8 +13,8 @@ import { AppRoute } from './routes.ts'
 
 /** Games with an imported recipe file under `public/games/`. */
 export const games = [
-	{ id: 'enshrouded', name: 'Enshrouded' },
-	{ id: 'dont-starve-together', name: "Don't Starve Together" },
+	{ id: GameId.make('enshrouded'), name: 'Enshrouded' },
+	{ id: GameId.make('dont-starve-together'), name: "Don't Starve Together" },
 ] as const
 
 const AppMessage = UiSchema.TaggedEnum({
@@ -36,7 +37,7 @@ export const App = Html.component({
 					Router.replace(
 						AppRoute,
 						AppRoute.Planner({
-							params: { gameId: 'enshrouded' },
+							params: { gameId: games[0].id },
 							search: { plan: route.search.plan },
 						})
 					).pipe(Command.asNoop)

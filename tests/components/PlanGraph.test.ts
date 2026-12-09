@@ -1,3 +1,4 @@
+import type { GameData } from '#domain/Recipe'
 import { SavedPlans } from '#state/SavedPlans'
 import { expect, layer } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
@@ -12,6 +13,7 @@ import { PlanGraph } from '../../src/components/PlanGraph.ts'
 import { TrackViewport } from '../../src/components/TrackViewport.ts'
 import { GetGame } from '../../src/queries/GetGame.ts'
 import { emptyPlan, game, helmetPlan, uiLayer } from '../fixtures.ts'
+import { itemId, recipeId } from '../ids.ts'
 
 const graph = HtmlLocator.role('img')
 const bars = HtmlLocator.role('button', { name: /^Bars, 8 needed/ })
@@ -40,7 +42,7 @@ layer(
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Helmet'],
+					targets: [itemId('Helmet')],
 				})
 				yield* p.expect(Locator.text('Arranging crafting graph…')).toExist()
 				yield* TestClock.adjust('1 second')
@@ -55,11 +57,14 @@ layer(
 				const registry = yield* AtomRegistry.AtomRegistry
 				registry.set(SavedPlans.family(game.id), {
 					...helmetPlan,
-					targets: [...helmetPlan.targets, { item: 'Barstool', qty: 1 }],
+					targets: [
+						...helmetPlan.targets,
+						{ item: itemId('Barstool'), qty: 1 },
+					],
 				})
 				p.root.setProps({
 					gameId: game.id,
-					targets: ['Helmet', 'Barstool'],
+					targets: [itemId('Helmet'), itemId('Barstool')],
 					focus: { item: 'Barstool', seq: 1 },
 				})
 				yield* p.expect(Locator.text('Arranging crafting graph…')).toExist()
@@ -92,7 +97,7 @@ layer(
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Helmet'],
+					targets: [itemId('Helmet')],
 				})
 				yield* p
 					.expect(
@@ -113,16 +118,19 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Helmet'],
+					targets: [itemId('Helmet')],
 					activities: {
-						Bars: {
+						[itemId('Bars')]: {
 							label: 'Crafting',
 							detail: 'Crafting at Smelter',
 							running: true,
 						},
 					},
 					collections: {
-						Helmet: { label: 'Collect from storage', detail: 'Bars in chest' },
+						[itemId('Helmet')]: {
+							label: 'Collect from storage',
+							detail: 'Bars in chest',
+						},
 					},
 				})
 				yield* p.expect(Locator.text('Craft 2× · Smelter')).toExist()
@@ -139,7 +147,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				const registry = yield* AtomRegistry.AtomRegistry
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Helmet'],
+					targets: [itemId('Helmet')],
 				})
 				yield* p.mounted(TrackViewport, {
 					_tag: 'Resized',
@@ -221,7 +229,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				const registry = yield* AtomRegistry.AtomRegistry
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Helmet'],
+					targets: [itemId('Helmet')],
 				})
 				const expand = HtmlLocator.role('button', { name: 'Expand all' })
 				yield* p.expect(expand).toBeDisabled()
@@ -250,7 +258,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Helmet'],
+					targets: [itemId('Helmet')],
 				})
 				const viewport = {
 					_tag: 'Resized' as const,
@@ -314,7 +322,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Helmet'],
+					targets: [itemId('Helmet')],
 				})
 				const ore = HtmlLocator.role('button', { name: /^Ore, 6 needed/ })
 				const expandAll = HtmlLocator.role('button', { name: 'Expand all' })
@@ -359,7 +367,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Helmet'],
+					targets: [itemId('Helmet')],
 				})
 				yield* p
 					.expect(graph)
@@ -397,7 +405,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 		Effect.gen(function* () {
 			const p = yield* HtmlPlay.make(PlanGraph, {
 				gameId: game.id,
-				targets: ['Helmet'],
+				targets: [itemId('Helmet')],
 			})
 			yield* p.mounted(TrackViewport, {
 				_tag: 'Resized',
@@ -446,7 +454,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Helmet'],
+					targets: [itemId('Helmet')],
 				})
 				yield* p.mounted(TrackViewport, {
 					_tag: 'Resized',
@@ -517,22 +525,25 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 	)
 })
 
-const fiberGame = {
+const fiberGame: GameData = {
 	...game,
 	ingredientGroups: {
-		'Any Fiber': { mode: 'oneKind' as const, members: ['Fiber', 'Reed'] },
+		[itemId('Any Fiber')]: {
+			mode: 'oneKind' as const,
+			members: [itemId('Fiber'), itemId('Reed')],
+		},
 	},
 	recipes: [
 		{
-			id: 'wax',
-			output: { item: 'Wax', qty: 1 },
-			inputs: [{ item: 'Any Fiber', qty: 2 }],
+			id: recipeId('wax'),
+			output: { item: itemId('Wax'), qty: 1 },
+			inputs: [{ item: itemId('Any Fiber'), qty: 2 }],
 			stations: [],
 		},
 		{
-			id: 'string',
-			output: { item: 'String', qty: 1 },
-			inputs: [{ item: 'Any Fiber', qty: 5 }],
+			id: recipeId('string'),
+			output: { item: itemId('String'), qty: 1 },
+			inputs: [{ item: itemId('Any Fiber'), qty: 5 }],
 			stations: [],
 		},
 	],
@@ -543,8 +554,8 @@ layer(
 		{
 			...emptyPlan,
 			targets: [
-				{ item: 'Wax', qty: 1 },
-				{ item: 'String', qty: 1 },
+				{ item: itemId('Wax'), qty: 1 },
+				{ item: itemId('String'), qty: 1 },
 			],
 		},
 		'/',
@@ -553,9 +564,9 @@ layer(
 			recipes: [
 				...fiberGame.recipes,
 				{
-					id: 'fiber',
-					output: { item: 'Fiber', qty: 3 },
-					inputs: [{ item: 'Ore', qty: 2 }],
+					id: recipeId('fiber'),
+					output: { item: itemId('Fiber'), qty: 3 },
+					inputs: [{ item: itemId('Ore'), qty: 2 }],
 					stations: ['Mill'],
 				},
 			],
@@ -570,14 +581,14 @@ layer(
 				const registry = yield* AtomRegistry.AtomRegistry
 				registry.set(SavedPlans.family(game.id), {
 					...emptyPlan,
-					targets: [{ item: 'Wax', qty: 1 }],
-					inventory: { Reed: 2 },
+					targets: [{ item: itemId('Wax'), qty: 1 }],
+					inventory: { [itemId('Reed')]: 2 },
 				})
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Wax'],
+					targets: [itemId('Wax')],
 					collections: {
-						'Any Fiber': {
+						[itemId('Any Fiber')]: {
 							label: 'In workstation',
 							detail: 'Loaded in station',
 							queued: true,
@@ -604,7 +615,7 @@ layer(
 				const registry = yield* AtomRegistry.AtomRegistry
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Wax', 'String'],
+					targets: [itemId('Wax'), itemId('String')],
 				})
 				const wax = HtmlLocator.role('button', { name: /^Any Fiber for Wax/ })
 				const string = HtmlLocator.role('button', {
@@ -631,10 +642,10 @@ layer(
 				registry.set(SavedPlans.family(game.id), {
 					...emptyPlan,
 					targets: [
-						{ item: 'Wax', qty: 1 },
-						{ item: 'String', qty: 1 },
+						{ item: itemId('Wax'), qty: 1 },
+						{ item: itemId('String'), qty: 1 },
 					],
-					inventory: { Fiber: 1 },
+					inventory: { [itemId('Fiber')]: 1 },
 				})
 				// 1 Fiber pays no craft by itself, but goes into the crafted 7.
 				yield* p
@@ -655,10 +666,10 @@ layer(
 				registry.set(SavedPlans.family(game.id), {
 					...emptyPlan,
 					targets: [
-						{ item: 'Wax', qty: 1 },
-						{ item: 'String', qty: 1 },
+						{ item: itemId('Wax'), qty: 1 },
+						{ item: itemId('String'), qty: 1 },
 					],
-					inventory: { Reed: 7 },
+					inventory: { [itemId('Reed')]: 7 },
 				})
 				yield* p.expect(wax).toHaveAccessibleName(/Covered by inventory$/)
 				yield* p.expect(string).toHaveAccessibleName(/Covered by inventory$/)
@@ -676,8 +687,8 @@ layer(
 	uiLayer(
 		{
 			...emptyPlan,
-			targets: [{ item: 'Wax', qty: 1 }],
-			inventory: { Ore: 1, Coal: 2045 },
+			targets: [{ item: itemId('Wax'), qty: 1 }],
+			inventory: { [itemId('Ore')]: 1, [itemId('Coal')]: 2045 },
 		},
 		'/',
 		{
@@ -685,15 +696,15 @@ layer(
 			recipes: [
 				...fiberGame.recipes,
 				{
-					id: 'fiber',
-					output: { item: 'Fiber', qty: 1 },
-					inputs: [{ item: 'Ore', qty: 2 }],
+					id: recipeId('fiber'),
+					output: { item: itemId('Fiber'), qty: 1 },
+					inputs: [{ item: itemId('Ore'), qty: 2 }],
 					stations: [],
 				},
 				{
-					id: 'reed',
-					output: { item: 'Reed', qty: 1 },
-					inputs: [{ item: 'Coal', qty: 3 }],
+					id: recipeId('reed'),
+					output: { item: itemId('Reed'), qty: 1 },
+					inputs: [{ item: itemId('Coal'), qty: 3 }],
 					stations: [],
 				},
 			],
@@ -707,7 +718,7 @@ layer(
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Wax'],
+					targets: [itemId('Wax')],
 				})
 				yield* p
 					.expect(HtmlLocator.role('button', { name: /^Coal, 6 needed/ }))
@@ -727,10 +738,10 @@ layer(
 		{
 			...emptyPlan,
 			targets: [
-				{ item: 'Wax', qty: 1 },
-				{ item: 'String', qty: 1 },
+				{ item: itemId('Wax'), qty: 1 },
+				{ item: itemId('String'), qty: 1 },
 			],
-			inventory: { Fiber: 5 },
+			inventory: { [itemId('Fiber')]: 5 },
 		},
 		'/',
 		fiberGame
@@ -741,7 +752,7 @@ layer(
 		Effect.gen(function* () {
 			const p = yield* HtmlPlay.make(PlanGraph, {
 				gameId: game.id,
-				targets: ['Wax', 'String'],
+				targets: [itemId('Wax'), itemId('String')],
 			})
 			// 5 Fiber pays String's 5 but cannot also pay Wax's 2.
 			const string = HtmlLocator.role('button', {
@@ -771,14 +782,17 @@ layer(
 	uiLayer(
 		{
 			...emptyPlan,
-			targets: [{ item: 'Wax', qty: 1 }],
-			inventory: { Fiber: 1 },
+			targets: [{ item: itemId('Wax'), qty: 1 }],
+			inventory: { [itemId('Fiber')]: 1 },
 		},
 		'/',
 		{
 			...fiberGame,
 			ingredientGroups: {
-				'Any Fiber': { mode: 'units', members: ['Fiber', 'Reed'] },
+				[itemId('Any Fiber')]: {
+					mode: 'units',
+					members: [itemId('Fiber'), itemId('Reed')],
+				},
 			},
 		}
 	),
@@ -790,7 +804,7 @@ layer(
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Wax'],
+					targets: [itemId('Wax')],
 				})
 				const wax = HtmlLocator.role('button', { name: /^Any Fiber for Wax/ })
 				yield* p.expect(wax).toHaveAccessibleName(/1 short$/)
@@ -815,24 +829,24 @@ layer(
 		{
 			...emptyPlan,
 			targets: [
-				{ item: 'Wax', qty: 1 },
-				{ item: 'String', qty: 1 },
+				{ item: itemId('Wax'), qty: 1 },
+				{ item: itemId('String'), qty: 1 },
 			],
 		},
 		'/',
 		{
 			...fiberGame,
 			ingredientGroups: {
-				'Any Fiber': {
+				[itemId('Any Fiber')]: {
 					mode: 'batches',
 					costs: {
 						'2': [
-							{ item: 'Fiber', qty: 2 },
-							{ item: 'Reed', qty: 1 },
+							{ item: itemId('Fiber'), qty: 2 },
+							{ item: itemId('Reed'), qty: 1 },
 						],
 						'5': [
-							{ item: 'Fiber', qty: 5 },
-							{ item: 'Reed', qty: 3 },
+							{ item: itemId('Fiber'), qty: 5 },
+							{ item: itemId('Reed'), qty: 3 },
 						],
 					},
 				},
@@ -845,7 +859,7 @@ layer(
 		Effect.gen(function* () {
 			const p = yield* HtmlPlay.make(PlanGraph, {
 				gameId: game.id,
-				targets: ['Wax', 'String'],
+				targets: [itemId('Wax'), itemId('String')],
 			})
 			expect(
 				p.root.all(HtmlLocator.role('button', { name: /^Any Fiber for / }))
@@ -871,7 +885,7 @@ layer(
 
 // A feeds three crafts, each with its own other ingredient. D is an unrelated
 // gathered target. ELK may cross edges, but routes must stay outside the cards.
-const branchingGame = {
+const branchingGame: GameData = {
 	...game,
 	recipes: (
 		[
@@ -880,9 +894,9 @@ const branchingGame = {
 			['H', 'A', 'G'],
 		] as const
 	).map(([item, ...inputs]) => ({
-		id: item,
-		output: { item, qty: 1 },
-		inputs: inputs.map((item) => ({ item, qty: 1 })),
+		id: recipeId(item),
+		output: { item: itemId(item), qty: 1 },
+		inputs: inputs.map((item) => ({ item: itemId(item), qty: 1 })),
 		stations: [],
 	})),
 }
@@ -891,7 +905,10 @@ layer(
 	Layer.merge(
 		uiLayer({
 			...helmetPlan,
-			targets: ['C', 'D', 'F', 'H'].map((item) => ({ item, qty: 1 })),
+			targets: ['C', 'D', 'F', 'H'].map((item) => ({
+				item: itemId(item),
+				qty: 1,
+			})),
 		}),
 		GetGame.toLayer(() => Effect.succeed(branchingGame))
 	),
@@ -903,7 +920,7 @@ layer(
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['C', 'D', 'F', 'H'],
+					targets: [itemId('C'), itemId('D'), itemId('F'), itemId('H')],
 				})
 				const item = (name: string) =>
 					HtmlLocator.role('button', { name: new RegExp(`^${name},`) })
@@ -942,7 +959,7 @@ layer(
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['C', 'D', 'F', 'H'],
+					targets: [itemId('C'), itemId('D'), itemId('F'), itemId('H')],
 				})
 				const paths = p.root
 					.all(connections)
@@ -977,9 +994,9 @@ layer(
 	uiLayer({
 		...helmetPlan,
 		targets: [
-			{ item: 'Helmet', qty: 2 },
-			{ item: 'Barstool', qty: 1 },
-			{ item: 'Bars', qty: 3 },
+			{ item: itemId('Helmet'), qty: 2 },
+			{ item: itemId('Barstool'), qty: 1 },
+			{ item: itemId('Bars'), qty: 3 },
 		],
 	}),
 	{ buildPerTest: true }
@@ -990,7 +1007,7 @@ layer(
 			Effect.gen(function* () {
 				const p = yield* HtmlPlay.make(PlanGraph, {
 					gameId: game.id,
-					targets: ['Helmet', 'Barstool', 'Bars'],
+					targets: [itemId('Helmet'), itemId('Barstool'), itemId('Bars')],
 				})
 				const position = (item: string) => {
 					const node = p.root.get(
@@ -1014,14 +1031,14 @@ layer(
 	)
 })
 
-layer(uiLayer({ ...helmetPlan, inventory: { Bars: 8 } }), {
+layer(uiLayer({ ...helmetPlan, inventory: { [itemId('Bars')]: 8 } }), {
 	buildPerTest: true,
 })('PlanGraph with finished ingredients', (it) => {
 	it.effect('offers and counts only collapsible items still shown', () =>
 		Effect.gen(function* () {
 			const p = yield* HtmlPlay.make(PlanGraph, {
 				gameId: game.id,
-				targets: ['Helmet'],
+				targets: [itemId('Helmet')],
 			})
 			const ore = HtmlLocator.role('button', { name: /^Ore, / })
 			// Owned Bars fold the Ore away, so Bars has nothing to collapse.

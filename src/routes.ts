@@ -1,3 +1,5 @@
+import { GameId } from '#domain/Recipe'
+import { RoomId } from '#domain/room'
 import { Schema } from 'effect'
 import { Route } from 'effect/ui'
 
@@ -10,16 +12,16 @@ export const AppRoute = Route.union({
 	 * link that doesn't decode leaves it out.
 	 */
 	Planner: Route.make('/:gameId', {
-		params: { gameId: Schema.String },
+		params: { gameId: GameId },
 		search: {
 			plan: Schema.optional(PlanCode),
-			room: Schema.optional(Schema.String),
+			room: Schema.optional(RoomId),
 		},
 	}),
 	/** The game's whole stock, beside the planner. Keeps the room invite. */
 	Inventory: Route.make('/:gameId/inventory', {
-		params: { gameId: Schema.String },
-		search: { room: Schema.optional(Schema.String) },
+		params: { gameId: GameId },
+		search: { room: Schema.optional(RoomId) },
 	}),
 	NotFound: Route.make('/*'),
 })

@@ -1,15 +1,25 @@
-import { indexRecipes, planCrafting, type PlanOptions } from '#domain/plan'
-import type { IngredientGroups, Recipe } from '#domain/Recipe'
+import {
+	planCrafting as planCraftingResult,
+	type PlanOptions,
+} from '#domain/plan'
+import { catalogOf } from '#domain/planning/catalog'
+import type { IngredientGroups, ItemId, Recipe } from '#domain/Recipe'
+import { Result } from 'effect'
 import { describe, expect, it } from 'vitest'
+
+import { itemId, recipeId } from '../ids.ts'
+
+const planCrafting = (...args: Parameters<typeof planCraftingResult>) =>
+	Result.getOrThrow(planCraftingResult(...args))
 
 const recipe = (
 	id: string,
 	output: [string, number],
 	inputs: [string, number][]
 ): Recipe => ({
-	id,
-	output: { item: output[0], qty: output[1] },
-	inputs: inputs.map(([item, qty]) => ({ item, qty })),
+	id: recipeId(id),
+	output: { item: itemId(output[0]), qty: output[1] },
+	inputs: inputs.map(([item, qty]) => ({ item: itemId(item), qty })),
 	stations: [],
 })
 
@@ -44,16 +54,27 @@ const recipes = [
 const none: PlanOptions = { recipeChoice: {}, gather: [], inventory: {} }
 const plan = (
 	targets: [string, number][],
-	options: Partial<PlanOptions> = {},
+	{
+		ingredientGroups,
+		...options
+	}: Partial<PlanOptions> & { ingredientGroups?: IngredientGroups } = {},
 	list = recipes
 ) =>
 	planCrafting(
-		indexRecipes(list),
-		targets.map(([item, qty]) => ({ item, qty })),
+		catalogOf(list, ingredientGroups),
+		targets.map(([item, qty]) => ({ item: itemId(item), qty })),
 		{ ...none, ...options }
 	)
 const node = (result: ReturnType<typeof plan>, item: string) =>
 	result.nodes.find((entry) => entry.item === item)
+const craft = (result: ReturnType<typeof plan>, item: string) => {
+	const found = node(result, item)
+	return found?.kind === 'craft' ? found : undefined
+}
+const group = (result: ReturnType<typeof plan>, item: string) => {
+	const found = node(result, item)
+	return found?.kind === 'group' ? found : undefined
+}
 const raw = (result: ReturnType<typeof plan>) =>
 	Object.fromEntries(result.raw.map((stack) => [stack.item, stack.qty]))
 
@@ -71,15 +92,18 @@ describe('planCrafting', () => {
 				plan(
 					[['Boards', 1]],
 					{
-						recipeChoice: { Wood: 'trade' },
-						inventory: { Wood: 1 },
+						recipeChoice: { [itemId('Wood')]: recipeId('trade') },
+						inventory: { [itemId('Wood')]: 1 },
 					},
 					list
 				)
 			)
 		).toEqual({ Coins: 6 })
 		const ingredientGroups: IngredientGroups = {
-			Fuel: { mode: 'oneKind', members: ['Wood', 'Coal'] },
+			[itemId('Fuel')]: {
+				mode: 'oneKind',
+				members: [itemId('Wood'), itemId('Coal')],
+			},
 		}
 		expect(raw(plan([['Fire', 1]], { ingredientGroups }, list))).toEqual({
 			Fuel: 2,
@@ -90,7 +114,7 @@ describe('planCrafting', () => {
 					[['Fire', 1]],
 					{
 						ingredientGroups,
-						recipeChoice: { Wood: 'trade' },
+						recipeChoice: { [itemId('Wood')]: recipeId('trade') },
 					},
 					list
 				)
@@ -102,7 +126,7 @@ describe('planCrafting', () => {
 					[['Fire', 1]],
 					{
 						ingredientGroups,
-						ingredientChoice: { Fuel: 'Wood' },
+						ingredientChoice: { [itemId('Fuel')]: itemId('Wood') },
 					},
 					list
 				)
@@ -123,7 +147,7 @@ describe('planCrafting', () => {
 			[['Black Powder', 50]],
 			{
 				inventory,
-				inProgress: { 'Black Powder': 1 },
+				inProgress: { [itemId('Black Powder')]: 1 },
 			},
 			list
 		)
@@ -139,7 +163,7 @@ describe('planCrafting', () => {
 		const completed = plan(
 			[['Black Powder', 50]],
 			{
-				inventory: { ...inventory, 'Black Powder': 2 },
+				inventory: { ...inventory, [itemId('Black Powder')]: 2 },
 			},
 			list
 		)
@@ -153,7 +177,7 @@ describe('planCrafting', () => {
 			[['Black Powder', 2]],
 			{
 				inventory,
-				inProgress: { 'Black Powder': 5 },
+				inProgress: { [itemId('Black Powder')]: 5 },
 			},
 			list
 		)
@@ -184,13 +208,21 @@ describe('planCrafting', () => {
 
 	it('lists every consumer before its ingredients', () => {
 		const items = plan([['Helmet', 1]]).nodes.map((entry) => entry.item)
-		expect(items.indexOf('Helmet')).toBeLessThan(items.indexOf('Bars'))
-		expect(items.indexOf('Bars')).toBeLessThan(items.indexOf('Charcoal'))
-		expect(items.indexOf('Charcoal')).toBeLessThan(items.indexOf('Wood'))
+		expect(items.indexOf(itemId('Helmet'))).toBeLessThan(
+			items.indexOf(itemId('Bars'))
+		)
+		expect(items.indexOf(itemId('Bars'))).toBeLessThan(
+			items.indexOf(itemId('Charcoal'))
+		)
+		expect(items.indexOf(itemId('Charcoal'))).toBeLessThan(
+			items.indexOf(itemId('Wood'))
+		)
 	})
 
 	it('uses owned items before crafting and skips their ingredients', () => {
-		const result = plan([['Boots', 5]], { inventory: { Bars: 15, Ore: 4 } })
+		const result = plan([['Boots', 5]], {
+			inventory: { [itemId('Bars')]: 15, [itemId('Ore')]: 4 },
+		})
 		// 20 Bars needed, 15 owned: one batch makes the other 5.
 		expect(node(result, 'Bars')).toMatchObject({
 			fromInventory: 15,
@@ -202,12 +234,15 @@ describe('planCrafting', () => {
 
 	it('uses the chosen recipe and gathers overridden items', () => {
 		const furnace = plan([['Boots', 1]], {
-			recipeChoice: { Bars: 'bars-furnace' },
+			recipeChoice: { [itemId('Bars')]: recipeId('bars-furnace') },
 		})
 		expect(raw(furnace)).toEqual({ Ore: 20, Coal: 10 })
 
-		const gathered = plan([['Helmet', 2]], { gather: ['Charcoal'] })
-		expect(node(gathered, 'Charcoal')).toMatchObject({ crafts: 0, gather: 12 })
+		const gathered = plan([['Helmet', 2]], { gather: [itemId('Charcoal')] })
+		expect(node(gathered, 'Charcoal')).toMatchObject({
+			kind: 'gather',
+			gather: 12,
+		})
 		expect(raw(gathered)).toEqual({ Ore: 10, Charcoal: 12 })
 	})
 
@@ -247,9 +282,16 @@ describe('planCrafting', () => {
 			const result = plan(
 				targets,
 				{
-					inventory: { Bones: 5, Scales: 3, Unrelated: 99 },
+					inventory: {
+						[itemId('Bones')]: 5,
+						[itemId('Scales')]: 3,
+						[itemId('Unrelated')]: 99,
+					},
 					ingredientGroups: {
-						Parts: { mode: 'oneKind', members: ['Bones', 'Scales'] },
+						[itemId('Parts')]: {
+							mode: 'oneKind',
+							members: [itemId('Bones'), itemId('Scales')],
+						},
 					},
 				},
 				list
@@ -300,9 +342,16 @@ describe('planCrafting', () => {
 			const result = plan(
 				targets,
 				{
-					inventory: { Teeth: 3, Bones: 2, Coins: 2 },
+					inventory: {
+						[itemId('Teeth')]: 3,
+						[itemId('Bones')]: 2,
+						[itemId('Coins')]: 2,
+					},
 					ingredientGroups: {
-						Parts: { mode: 'oneKind', members: ['Bones', 'Teeth'] },
+						[itemId('Parts')]: {
+							mode: 'oneKind',
+							members: [itemId('Bones'), itemId('Teeth')],
+						},
 					},
 				},
 				list
@@ -330,9 +379,12 @@ describe('planCrafting', () => {
 		const owned = plan(
 			[['Dust', 1]],
 			{
-				inventory: { Bones: 2 },
+				inventory: { [itemId('Bones')]: 2 },
 				ingredientGroups: {
-					Parts: { mode: 'oneKind', members: ['Teeth', 'Bones'] },
+					[itemId('Parts')]: {
+						mode: 'oneKind',
+						members: [itemId('Teeth'), itemId('Bones')],
+					},
 				},
 			},
 			list
@@ -342,9 +394,12 @@ describe('planCrafting', () => {
 		const gathered = plan(
 			[['Dust', 1]],
 			{
-				gather: ['Teeth'],
+				gather: [itemId('Teeth')],
 				ingredientGroups: {
-					Parts: { mode: 'oneKind', members: ['Teeth', 'Bones'] },
+					[itemId('Parts')]: {
+						mode: 'oneKind',
+						members: [itemId('Teeth'), itemId('Bones')],
+					},
 				},
 			},
 			list
@@ -360,27 +415,27 @@ describe('planCrafting', () => {
 		]
 		for (const [group, needed, ore] of [
 			// 1 Fiber cannot pay a craft of 2, so all 6 come from Reed.
-			[{ mode: 'oneKind', members: ['Fiber', 'Reed'] }, 6, 6],
+			[{ mode: 'oneKind', members: [itemId('Fiber'), itemId('Reed')] }, 6, 6],
 			[
 				{
 					mode: 'batches',
 					costs: {
 						'2': [
-							{ item: 'Fiber', qty: 2 },
-							{ item: 'Reed', qty: 3 },
+							{ item: itemId('Fiber'), qty: 2 },
+							{ item: itemId('Reed'), qty: 3 },
 						],
 					},
 				},
 				9,
 				9,
 			],
-		] satisfies [IngredientGroups[string], number, number][]) {
+		] satisfies [IngredientGroups[ItemId], number, number][]) {
 			const result = plan(
 				[['Product', 3]],
 				{
-					ingredientGroups: { Material: group },
-					ingredientChoice: { Material: 'Reed' },
-					inventory: { Fiber: 1 },
+					ingredientGroups: { [itemId('Material')]: group },
+					ingredientChoice: { [itemId('Material')]: itemId('Reed') },
+					inventory: { [itemId('Fiber')]: 1 },
 				},
 				list
 			)
@@ -397,18 +452,18 @@ describe('planCrafting', () => {
 				['Tool', 1],
 			],
 			{
-				inventory: { Bones: 5 },
+				inventory: { [itemId('Bones')]: 5 },
 				ingredientGroups: {
-					Parts: {
+					[itemId('Parts')]: {
 						mode: 'batches',
 						costs: {
 							'1': [
-								{ item: 'Teeth', qty: 2 },
-								{ item: 'Bones', qty: 5 },
+								{ item: itemId('Teeth'), qty: 2 },
+								{ item: itemId('Bones'), qty: 5 },
 							],
 							'2': [
-								{ item: 'Teeth', qty: 3 },
-								{ item: 'Bones', qty: 9 },
+								{ item: itemId('Teeth'), qty: 3 },
+								{ item: itemId('Bones'), qty: 9 },
 							],
 						},
 					},
@@ -436,8 +491,11 @@ describe('planCrafting', () => {
 
 	it('expands nested groups without reusing reserved stock and stops group cycles', () => {
 		const ingredientGroups: IngredientGroups = {
-			Parts: { mode: 'oneKind', members: ['Teeth', 'Bones'] },
-			Bait: { mode: 'oneKind', members: ['Worm'] },
+			[itemId('Parts')]: {
+				mode: 'oneKind',
+				members: [itemId('Teeth'), itemId('Bones')],
+			},
+			[itemId('Bait')]: { mode: 'oneKind', members: [itemId('Worm')] },
 		}
 		const list = [
 			recipe('dust', ['Dust', 1], [['Parts', 2]]),
@@ -453,7 +511,10 @@ describe('planCrafting', () => {
 		]
 		const result = plan(
 			[['Dust', 1]],
-			{ inventory: { Bones: 1, Worm: 1 }, ingredientGroups },
+			{
+				inventory: { [itemId('Bones')]: 1, [itemId('Worm')]: 1 },
+				ingredientGroups,
+			},
 			list
 		)
 		// 1 Bones cannot pay the craft of 2 Parts, so both Teeth are crafted.
@@ -471,8 +532,8 @@ describe('planCrafting', () => {
 
 	it('prefers the largest available stack after reserving exact requirements', () => {
 		for (const members of [
-			['Bones', 'Scales'],
-			['Scales', 'Bones'],
+			[itemId('Bones'), itemId('Scales')],
+			[itemId('Scales'), itemId('Bones')],
 		]) {
 			const result = plan(
 				[
@@ -480,8 +541,8 @@ describe('planCrafting', () => {
 					['Tool', 1],
 				],
 				{
-					inventory: { Bones: 12, Scales: 6 },
-					ingredientGroups: { Parts: { mode: 'oneKind', members } },
+					inventory: { [itemId('Bones')]: 12, [itemId('Scales')]: 6 },
+					ingredientGroups: { [itemId('Parts')]: { mode: 'oneKind', members } },
 				},
 				[
 					recipe('dust', ['Dust', 1], [['Parts', 3]]),
@@ -489,7 +550,7 @@ describe('planCrafting', () => {
 				]
 			)
 			expect(raw(result)).toEqual({})
-			expect(node(result, 'Dust')?.groupInventory).toEqual([
+			expect(craft(result, 'Dust')?.groupInventory).toEqual([
 				{ item: 'Scales', qty: 3 },
 			])
 			expect(node(result, 'Bones')?.fromInventory).toBe(8)
@@ -501,16 +562,19 @@ describe('planCrafting', () => {
 		const result = plan(
 			[['Glass', 3]],
 			{
-				inventory: { Fine: 45, Wet: 30 },
+				inventory: { [itemId('Fine')]: 45, [itemId('Wet')]: 30 },
 				ingredientGroups: {
-					Sand: { mode: 'oneKind', members: ['Fine', 'Wet'] },
+					[itemId('Sand')]: {
+						mode: 'oneKind',
+						members: [itemId('Fine'), itemId('Wet')],
+					},
 				},
 			},
 			list
 		)
 		// Mixing would cover 75; one kind covers one craft from Fine Sand.
 		expect(node(result, 'Sand')?.fromInventory).toBe(40)
-		expect(node(result, 'Sand')?.gather).toBe(80)
+		expect(group(result, 'Sand')?.gather).toBe(80)
 	})
 
 	it('mixes partial stacks only when the group data allows it', () => {
@@ -522,9 +586,12 @@ describe('planCrafting', () => {
 			const result = plan(
 				[['Product', 2]],
 				{
-					inventory: { First: 4, Second: 2 },
+					inventory: { [itemId('First')]: 4, [itemId('Second')]: 2 },
 					ingredientGroups: {
-						Material: { mode, members: ['First', 'Second'] },
+						[itemId('Material')]: {
+							mode,
+							members: [itemId('First'), itemId('Second')],
+						},
 					},
 				},
 				list
@@ -540,14 +607,14 @@ describe('planCrafting', () => {
 		const result = plan(
 			[['Dust', 3]],
 			{
-				inventory: { Teeth: 4, Bones: 21 },
+				inventory: { [itemId('Teeth')]: 4, [itemId('Bones')]: 21 },
 				ingredientGroups: {
-					Parts: {
+					[itemId('Parts')]: {
 						mode: 'batches',
 						costs: {
 							'1': [
-								{ item: 'Teeth', qty: 1 },
-								{ item: 'Bones', qty: 5 },
+								{ item: itemId('Teeth'), qty: 1 },
+								{ item: itemId('Bones'), qty: 5 },
 							],
 						},
 					},
@@ -556,7 +623,7 @@ describe('planCrafting', () => {
 			[recipe('dust', ['Dust', 1], [['Parts', 1]])]
 		)
 		expect(raw(result)).toEqual({})
-		expect(node(result, 'Dust')?.groupInventory).toEqual([
+		expect(craft(result, 'Dust')?.groupInventory).toEqual([
 			{ item: 'Bones', qty: 15 },
 		])
 	})
@@ -565,18 +632,21 @@ describe('planCrafting', () => {
 		const result = plan(
 			[['Product', 1]],
 			{
-				inventory: { A: 4, B: 0, C: 1 },
+				inventory: { [itemId('A')]: 4, [itemId('B')]: 0, [itemId('C')]: 1 },
 				ingredientGroups: {
-					First: {
+					[itemId('First')]: {
 						mode: 'batches',
 						costs: {
 							'1': [
-								{ item: 'A', qty: 3 },
-								{ item: 'B', qty: 3 },
+								{ item: itemId('A'), qty: 3 },
+								{ item: itemId('B'), qty: 3 },
 							],
 						},
 					},
-					Second: { mode: 'oneKind', members: ['A', 'C'] },
+					[itemId('Second')]: {
+						mode: 'oneKind',
+						members: [itemId('A'), itemId('C')],
+					},
 				},
 			},
 			[
@@ -593,7 +663,7 @@ describe('planCrafting', () => {
 		// Either allocation covers three units. Prefer three A in Second over
 		// three A in First plus one A and one C in Second.
 		expect(raw(result)).toEqual({ First: 1 })
-		expect(node(result, 'Second')?.inventoryUsed).toEqual([
+		expect(group(result, 'Second')?.inventoryUsed).toEqual([
 			{ item: 'A', qty: 3 },
 		])
 	})
@@ -602,10 +672,16 @@ describe('planCrafting', () => {
 		const result = plan(
 			[['Product', 1]],
 			{
-				inventory: { A: 4, B: 3, C: 0 },
+				inventory: { [itemId('A')]: 4, [itemId('B')]: 3, [itemId('C')]: 0 },
 				ingredientGroups: {
-					First: { mode: 'oneKind', members: ['A', 'B'] },
-					Second: { mode: 'oneKind', members: ['A', 'C'] },
+					[itemId('First')]: {
+						mode: 'oneKind',
+						members: [itemId('A'), itemId('B')],
+					},
+					[itemId('Second')]: {
+						mode: 'oneKind',
+						members: [itemId('A'), itemId('C')],
+					},
 				},
 			},
 			[
@@ -626,32 +702,32 @@ describe('planCrafting', () => {
 
 	it('selects shared group costs by required quantity and reallocates scarce stock', () => {
 		const ingredientGroups: IngredientGroups = {
-			Essence: {
+			[itemId('Essence')]: {
 				mode: 'batches',
 				costs: {
 					'1': [
-						{ item: 'I', qty: 5 },
-						{ item: 'VII', qty: 1 },
+						{ item: itemId('I'), qty: 5 },
+						{ item: itemId('VII'), qty: 1 },
 					],
 					'2': [
-						{ item: 'I', qty: 9 },
-						{ item: 'VII', qty: 2 },
+						{ item: itemId('I'), qty: 9 },
+						{ item: itemId('VII'), qty: 2 },
 					],
 				},
 			},
 		}
 		const list: Recipe[] = [
 			{
-				id: 'goal',
-				output: { item: 'Goal', qty: 1 },
+				id: recipeId('goal'),
+				output: { item: itemId('Goal'), qty: 1 },
 				stations: [],
-				inputs: [{ item: 'Essence', qty: 1 }],
+				inputs: [{ item: itemId('Essence'), qty: 1 }],
 			},
 			{
-				id: 'bench',
-				output: { item: 'Bench', qty: 1 },
+				id: recipeId('bench'),
+				output: { item: itemId('Bench'), qty: 1 },
 				stations: [],
-				inputs: [{ item: 'Essence', qty: 2 }],
+				inputs: [{ item: itemId('Essence'), qty: 2 }],
 			},
 		]
 		for (const targets of [
@@ -667,7 +743,7 @@ describe('planCrafting', () => {
 			const result = plan(
 				targets,
 				{
-					inventory: { I: 9, VII: 1 },
+					inventory: { [itemId('I')]: 9, [itemId('VII')]: 1 },
 					ingredientGroups,
 				},
 				list
@@ -677,17 +753,17 @@ describe('planCrafting', () => {
 				needed: 3,
 				fromInventory: 3,
 			})
-			expect(node(result, 'Goal')?.groupInventory).toEqual([
+			expect(craft(result, 'Goal')?.groupInventory).toEqual([
 				{ item: 'VII', qty: 1 },
 			])
-			expect(node(result, 'Bench')?.groupInventory).toEqual([
+			expect(craft(result, 'Bench')?.groupInventory).toEqual([
 				{ item: 'I', qty: 9 },
 			])
 		}
 		const short = plan(
 			[['Bench', 1]],
 			{
-				inventory: { I: 8, VII: 1 },
+				inventory: { [itemId('I')]: 8, [itemId('VII')]: 1 },
 				ingredientGroups,
 			},
 			list
@@ -695,15 +771,24 @@ describe('planCrafting', () => {
 		expect(raw(short)).toEqual({ Essence: 2 })
 		const repeated = plan(
 			[['Goal', 2]],
-			{ inventory: { I: 9 }, ingredientGroups },
+			{ inventory: { [itemId('I')]: 9 }, ingredientGroups },
 			list
 		)
 		// Two quantity-1 crafts cost 10 I, not the quantity-2 table's 9 I.
 		expect(raw(repeated)).toEqual({ Essence: 1 })
-		expect(() =>
-			plan([['Unknown', 1]], { ingredientGroups }, [
-				recipe('unknown', ['Unknown', 1], [['Essence', 3]]),
-			])
-		).toThrow('No verified costs for Essence at required quantity 3')
+		const missing = planCraftingResult(
+			catalogOf(
+				[recipe('unknown', ['Unknown', 1], [['Essence', 3]])],
+				ingredientGroups
+			),
+			[{ item: itemId('Unknown'), qty: 1 }],
+			none
+		)
+		expect(Result.isFailure(missing) && missing.failure).toMatchObject({
+			_tag: 'MissingGroupCost',
+			group: 'Essence',
+			qty: 3,
+			message: 'No verified costs for Essence at required quantity 3',
+		})
 	})
 })

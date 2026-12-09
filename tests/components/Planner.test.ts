@@ -1,10 +1,10 @@
 import { emptyInventorySync } from '#domain/inventory'
-import { GameNotFound } from '#domain/Recipe'
+import { type GameData, GameNotFound } from '#domain/Recipe'
 import { emptyRoom, Rooms, roomState, roomWriter } from '#state/Rooms'
-import { localPlans, SavedPlans } from '#state/SavedPlans'
+import { localPlans, type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { afterEach, expect, it, layer, vi } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Effect, Result } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { TestClock } from 'effect/testing'
 import { Router } from 'effect/ui'
@@ -13,10 +13,20 @@ import { Locator } from 'effect/ui/testing'
 
 import { App } from '../../src/App.ts'
 import { Planner } from '../../src/components/Planner.ts'
-import { indexFor, planFor } from '../../src/components/plans.ts'
+import { catalogFor } from '../../src/components/plans.ts'
 import { TrackViewport } from '../../src/components/TrackViewport.ts'
+import { planCrafting } from '../../src/domain/plan.ts'
+import { planOptions } from '../../src/domain/planning/request.ts'
 import { AppRoute } from '../../src/routes.ts'
 import { emptyPlan, follow, game, helmetPlan, uiLayer } from '../fixtures.ts'
+import {
+	asRoomId,
+	containerId,
+	engineRecipeId,
+	exportItemId,
+	itemId,
+	recipeId,
+} from '../ids.ts'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -24,23 +34,23 @@ layer(
 	uiLayer(
 		{
 			...emptyPlan,
-			targets: [{ item: 'Bars', qty: 50 }],
-			inventory: { Bars: 1, Ore: 340 },
+			targets: [{ item: itemId('Bars'), qty: 50 }],
+			inventory: { [itemId('Bars')]: 1, [itemId('Ore')]: 340 },
 		},
 		'/',
 		{
 			...game,
 			recipes: [
 				{
-					id: 'bars',
-					output: { item: 'Bars', qty: 1 },
-					inputs: [{ item: 'Ore', qty: 7 }],
+					id: recipeId('bars'),
+					output: { item: itemId('Bars'), qty: 1 },
+					inputs: [{ item: itemId('Ore'), qty: 7 }],
 					stations: ['Smelter'],
 				},
 				{
-					id: 'ore',
-					output: { item: 'Ore', qty: 5 },
-					inputs: [{ item: 'Coal', qty: 1 }],
+					id: recipeId('ore'),
+					output: { item: itemId('Ore'), qty: 5 },
+					inputs: [{ item: itemId('Coal'), qty: 1 }],
 					stations: [],
 				},
 			],
@@ -55,18 +65,18 @@ layer(
 				const registry = yield* AtomRegistry.AtomRegistry
 				const room = {
 					...emptyRoom,
-					id: 'active-batches',
+					id: asRoomId('active-batches'),
 					status: 'connected' as const,
 					liveSync: true,
-					inventory: { Bars: 1, Ore: 340 },
+					inventory: { [itemId('Bars')]: 1, [itemId('Ore')]: 340 },
 					inventorySync: {
 						...emptyInventorySync,
 						stations: [
 							{
-								id: 'station',
+								id: containerId('station'),
 								name: 'Smelter',
 								state: 'running' as const,
-								recipeId: '12345',
+								recipeId: engineRecipeId('12345'),
 								craftable: 48,
 							},
 						],
@@ -112,7 +122,7 @@ layer(
 				yield* p.expect(coveredOre).toExist()
 				registry.set(roomState(game.id), {
 					...room,
-					inventory: { Bars: 2, Ore: 340 },
+					inventory: { [itemId('Bars')]: 2, [itemId('Ore')]: 340 },
 					inventorySync: { ...room.inventorySync, stations: [] },
 				})
 				yield* p.expect(coveredOre).toExist()
@@ -140,32 +150,34 @@ layer(
 })
 
 it('gathers completed flame intermediates without expanding their recipes', () => {
-	const index = indexFor({
+	const index = catalogFor({
 		...game,
 		recipes: [
 			{
-				id: 'flame-2',
-				output: { item: 'progress:flame:2', qty: 1 },
-				inputs: [{ item: 'Coal', qty: 5 }],
+				id: recipeId('flame-2'),
+				output: { item: itemId('progress:flame:2'), qty: 1 },
+				inputs: [{ item: itemId('Coal'), qty: 5 }],
 				stations: [],
 			},
 			{
-				id: 'flame-3',
-				output: { item: 'progress:flame:3', qty: 1 },
+				id: recipeId('flame-3'),
+				output: { item: itemId('progress:flame:3'), qty: 1 },
 				inputs: [
-					{ item: 'progress:flame:2', qty: 1 },
-					{ item: 'Wood', qty: 3 },
+					{ item: itemId('progress:flame:2'), qty: 1 },
+					{ item: itemId('Wood'), qty: 3 },
 				],
 				stations: [],
 			},
 		],
 	})
-	const saved = {
+	const saved: SavedPlan = {
 		...emptyPlan,
-		targets: [{ item: 'progress:flame:3', qty: 1 }],
-		inventory: { 'progress:flame:2': 1 },
+		targets: [{ item: itemId('progress:flame:3'), qty: 1 }],
+		inventory: { [itemId('progress:flame:2')]: 1 },
 	}
-	const completed = planFor(index, saved)
+	const planFor = (plan: SavedPlan) =>
+		Result.getOrThrow(planCrafting(index, plan.targets, planOptions(plan)))
+	const completed = planFor(saved)
 	expect(completed.nodes.map((node) => node.item).sort()).toEqual([
 		'Wood',
 		'progress:flame:2',
@@ -173,79 +185,79 @@ it('gathers completed flame intermediates without expanding their recipes', () =
 	])
 	expect(
 		completed.nodes.find((node) => node.item === 'progress:flame:2')
-	).toMatchObject({ fromInventory: 1, crafts: 0, gather: 0 })
-	expect(
-		completed.nodes.find((node) => node.item === 'progress:flame:2')?.recipe
-	).toBeUndefined()
+	).toMatchObject({ kind: 'gather', fromInventory: 1, gather: 0 })
 	expect(completed.raw).toEqual([{ item: 'Wood', qty: 3 }])
 	expect(saved.gather).toEqual([])
-	const unfinished = planFor(index, { ...saved, inventory: {} })
+	const unfinished = planFor({ ...saved, inventory: {} })
 	expect(
-		unfinished.nodes.find((node) => node.item === 'progress:flame:2')?.recipe
-	).toBeDefined()
+		unfinished.nodes.find((node) => node.item === 'progress:flame:2')?.kind
+	).toBe('craft')
 	expect(unfinished.raw).toContainEqual({ item: 'Coal', qty: 5 })
-	const target = planFor(index, {
+	const target = planFor({
 		...saved,
-		targets: [{ item: 'progress:flame:2', qty: 1 }],
+		targets: [{ item: itemId('progress:flame:2'), qty: 1 }],
 	})
 	expect(
-		target.nodes.find((node) => node.item === 'progress:flame:2')?.recipe
-	).toBeDefined()
+		target.nodes.find((node) => node.item === 'progress:flame:2')?.kind
+	).toBe('craft')
 })
 
-const groupedGame = {
+const groupedGame: GameData = {
 	...game,
 	items: {
 		...game.items,
-		Parts: { name: 'Any Fish Parts' },
-		Bones: { name: 'Fish Bones' },
-		Teeth: { name: 'Fish Teeth' },
-		Scales: { name: 'Fish Scales' },
-		Dust: { name: 'Dust' },
-		Tool: { name: 'Tool' },
+		[itemId('Parts')]: { name: 'Any Fish Parts' },
+		[itemId('Bones')]: { name: 'Fish Bones' },
+		[itemId('Teeth')]: { name: 'Fish Teeth' },
+		[itemId('Scales')]: { name: 'Fish Scales' },
+		[itemId('Dust')]: { name: 'Dust' },
+		[itemId('Tool')]: { name: 'Tool' },
 	},
 	ingredientGroups: {
-		Parts: { mode: 'oneKind' as const, members: ['Bones', 'Teeth', 'Scales'] },
+		[itemId('Parts')]: {
+			mode: 'oneKind' as const,
+			members: [itemId('Bones'), itemId('Teeth'), itemId('Scales')],
+		},
 	},
 	recipes: [
 		{
-			id: 'dust',
-			output: { item: 'Dust', qty: 1 },
-			inputs: [{ item: 'Parts', qty: 2 }],
+			id: recipeId('dust'),
+			output: { item: itemId('Dust'), qty: 1 },
+			inputs: [{ item: itemId('Parts'), qty: 2 }],
 			stations: [],
 		},
 		{
-			id: 'tool',
-			output: { item: 'Tool', qty: 1 },
-			inputs: [{ item: 'Bones', qty: 3 }],
+			id: recipeId('tool'),
+			output: { item: itemId('Tool'), qty: 1 },
+			inputs: [{ item: itemId('Bones'), qty: 3 }],
 			stations: [],
 		},
 	],
 }
-const groupedPlan = {
+const groupedPlan: SavedPlan = {
 	...emptyPlan,
 	targets: [
-		{ item: 'Dust', qty: 3 },
-		{ item: 'Tool', qty: 1 },
+		{ item: itemId('Dust'), qty: 3 },
+		{ item: itemId('Tool'), qty: 1 },
 	],
-	inventory: { Bones: 5, Teeth: 3 },
+	inventory: { [itemId('Bones')]: 5, [itemId('Teeth')]: 3 },
 }
 
 layer(
-	uiLayer({ ...emptyPlan, targets: [{ item: 'Dust', qty: 3 }] }, '/', {
+	uiLayer({ ...emptyPlan, targets: [{ item: itemId('Dust'), qty: 3 }] }, '/', {
 		...groupedGame,
 		recipes: [
 			...groupedGame.recipes,
 			{
-				id: 'bones',
-				output: { item: 'Bones', qty: 1 },
-				inputs: [{ item: 'Ore', qty: 2 }],
+				id: recipeId('bones'),
+				output: { item: itemId('Bones'), qty: 1 },
+				inputs: [{ item: itemId('Ore'), qty: 2 }],
 				stations: [],
 			},
 			{
-				id: 'teeth',
-				output: { item: 'Teeth', qty: 2 },
-				inputs: [{ item: 'Wood', qty: 3 }],
+				id: recipeId('teeth'),
+				output: { item: itemId('Teeth'), qty: 2 },
+				inputs: [{ item: itemId('Wood'), qty: 3 }],
 				stations: [],
 			},
 		],
@@ -489,35 +501,35 @@ layer(uiLayer(groupedPlan, '/enshrouded', groupedGame), { buildPerTest: true })(
 	}
 )
 
-const weightedGame = {
+const weightedGame: GameData = {
 	...groupedGame,
 	ingredientGroups: {
-		Parts: {
+		[itemId('Parts')]: {
 			mode: 'batches' as const,
 			costs: {
 				'1': [
-					{ item: 'Bones', qty: 5 },
-					{ item: 'Teeth', qty: 1 },
+					{ item: itemId('Bones'), qty: 5 },
+					{ item: itemId('Teeth'), qty: 1 },
 				],
 				'2': [
-					{ item: 'Bones', qty: 9 },
-					{ item: 'Teeth', qty: 2 },
+					{ item: itemId('Bones'), qty: 9 },
+					{ item: itemId('Teeth'), qty: 2 },
 				],
 			},
 		},
 	},
 	recipes: [
 		{
-			id: 'dust',
-			output: { item: 'Dust', qty: 1 },
+			id: recipeId('dust'),
+			output: { item: itemId('Dust'), qty: 1 },
 			stations: [],
-			inputs: [{ item: 'Parts', qty: 1 }],
+			inputs: [{ item: itemId('Parts'), qty: 1 }],
 		},
 		{
-			id: 'tool',
-			output: { item: 'Tool', qty: 1 },
+			id: recipeId('tool'),
+			output: { item: itemId('Tool'), qty: 1 },
 			stations: [],
-			inputs: [{ item: 'Parts', qty: 2 }],
+			inputs: [{ item: itemId('Parts'), qty: 2 }],
 		},
 	],
 }
@@ -526,10 +538,10 @@ layer(
 		{
 			...emptyPlan,
 			targets: [
-				{ item: 'Dust', qty: 1 },
-				{ item: 'Tool', qty: 1 },
+				{ item: itemId('Dust'), qty: 1 },
+				{ item: itemId('Tool'), qty: 1 },
 			],
-			inventory: { Bones: 9, Teeth: 1 },
+			inventory: { [itemId('Bones')]: 9, [itemId('Teeth')]: 1 },
 		},
 		'/',
 		weightedGame
@@ -572,11 +584,14 @@ layer(
 				yield* p
 					.expect(tool)
 					.toHaveAccessibleName(/Done\. Covered by inventory$/)
-				const dustPlan = { ...saved, targets: [{ item: 'Dust', qty: 3 }] }
+				const dustPlan = {
+					...saved,
+					targets: [{ item: itemId('Dust'), qty: 3 }],
+				}
 				const teeth = HtmlLocator.role('button', { name: /^Fish Teeth,/ })
 				registry.set(SavedPlans.family(game.id), {
 					...dustPlan,
-					inventory: { Bones: 5, Teeth: 0 },
+					inventory: { [itemId('Bones')]: 5, [itemId('Teeth')]: 0 },
 				})
 				yield* p.expect(teeth).toBeAbsent()
 				yield* p
@@ -588,7 +603,7 @@ layer(
 					.toExist()
 				registry.set(SavedPlans.family(game.id), {
 					...dustPlan,
-					inventory: { Bones: 4, Teeth: 0 },
+					inventory: { [itemId('Bones')]: 4, [itemId('Teeth')]: 0 },
 				})
 				// Owned stock that cannot pay for a batch is not an allocation.
 				yield* p.expect(teeth).toHaveAccessibleName(/Not owned$/)
@@ -794,9 +809,9 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 				const solo = registry.get(localPlans(game.id))
 				registry.set(roomState(game.id), {
 					...emptyRoom,
-					id: 'a'.repeat(32),
+					id: asRoomId('a'.repeat(32)),
 					status: 'connected',
-					inventory: { Wood: 23 },
+					inventory: { [itemId('Wood')]: 23 },
 				})
 				registry.set(roomWriter(game.id), (changes) => {
 					const room = registry.get(roomState(game.id))
@@ -809,7 +824,9 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 				yield* follow(p, HtmlLocator.role('link', { name: 'Inventory' }))
 				const wood = HtmlLocator.role('spinbutton', { name: 'Wood inventory' })
 				yield* p.type(wood, '47')
-				expect(registry.get(roomState(game.id)).inventory.Wood).toBe(47)
+				expect(registry.get(roomState(game.id)).inventory[itemId('Wood')]).toBe(
+					47
+				)
 				expect(registry.get(localPlans(game.id))).toEqual(solo)
 				registry.set(roomState(game.id), {
 					...registry.get(roomState(game.id)),
@@ -1026,9 +1043,9 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 						HtmlLocator.role('spinbutton', { name: 'Wood inventory' }),
 						'47'
 					)
-					expect(registry.get(SavedPlans.family(game.id)).inventory.Wood).toBe(
-						47
-					)
+					expect(
+						registry.get(SavedPlans.family(game.id)).inventory[itemId('Wood')]
+					).toBe(47)
 					yield* follow(p, HtmlLocator.role('link', { name: 'Planner' }))
 					yield* p.expect(modal).toBeAbsent()
 					yield* p.expect(wood).toBeAbsent()
@@ -1060,14 +1077,14 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 					const registry = yield* AtomRegistry.AtomRegistry
 					registry.set(SavedPlans.family(game.id), {
 						...helmetPlan,
-						recipeChoice: { Bars: 'bars' },
-						gather: ['Wood'],
+						recipeChoice: { [itemId('Bars')]: recipeId('bars') },
+						gather: [itemId('Wood')],
 						inventory: {
-							Ore: 31,
-							Wood: 8,
-							Coal: 0,
-							'progress:flame:3': 1,
-							'progress:altar:2': 1,
+							[itemId('Ore')]: 31,
+							[itemId('Wood')]: 8,
+							[itemId('Coal')]: 0,
+							[itemId('progress:flame:3')]: 1,
+							[itemId('progress:altar:2')]: 1,
 						},
 					})
 					const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
@@ -1158,10 +1175,12 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 								radius: 50,
 								containers: [
 									{
-										id: 'player',
+										id: containerId('player'),
 										name: 'Backpack',
 										kind: 'backpack',
-										items: [{ id: 'Ore', name: 'Minerai', qty: 17 }],
+										items: [
+											{ id: exportItemId('Ore'), name: 'Minerai', qty: 17 },
+										],
 									},
 								],
 							}),
@@ -1212,12 +1231,16 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 		it.effect('clears completed targets without clearing stock', () =>
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
-				const saved = {
+				const saved: SavedPlan = {
 					...helmetPlan,
-					inventory: { Helmet: 2, Ore: 9, Wood: 13 },
-					recipeChoice: { Bars: 'bars' },
-					ingredientChoice: { Parts: 'Bones' },
-					gather: ['Wood'],
+					inventory: {
+						[itemId('Helmet')]: 2,
+						[itemId('Ore')]: 9,
+						[itemId('Wood')]: 13,
+					},
+					recipeChoice: { [itemId('Bars')]: recipeId('bars') },
+					ingredientChoice: { [itemId('Parts')]: itemId('Bones') },
+					gather: [itemId('Wood')],
 				}
 				registry.set(SavedPlans.family(game.id), saved)
 				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })

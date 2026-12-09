@@ -11,15 +11,16 @@ import { Locator } from 'effect/ui/testing'
 import { App } from '../src/App.ts'
 import { AppRoute } from '../src/routes.ts'
 import { emptyPlan, game, helmetPlan, uiLayer } from './fixtures.ts'
+import { asGameId, asRoomId, itemId, planTabId, recipeId } from './ids.ts'
 
 layer(
 	uiLayer(
 		{
 			...helmetPlan,
-			recipeChoice: { Bars: 'bars-furnace' },
-			ingredientChoice: { Parts: 'Bones' },
-			gather: ['Bars'],
-			inventory: { Wood: 7 },
+			recipeChoice: { [itemId('Bars')]: recipeId('bars-furnace') },
+			ingredientChoice: { [itemId('Parts')]: itemId('Bones') },
+			gather: [itemId('Bars')],
+			inventory: { [itemId('Wood')]: 7 },
 		},
 		'/enshrouded'
 	),
@@ -31,15 +32,18 @@ layer(
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
 				registry.set(PlanTabs.family(game.id), {
-					activeId: 'third',
+					activeId: planTabId('third'),
 					tabs: [
-						{ id: 'default', name: 'Plan 1' },
+						{ id: planTabId('default'), name: 'Plan 1' },
 						{
-							id: 'second',
+							id: planTabId('second'),
 							name: 'Plan 2',
-							plan: { ...emptyPlan, targets: [{ item: 'Barstool', qty: 6 }] },
+							plan: {
+								...emptyPlan,
+								targets: [{ item: itemId('Barstool'), qty: 6 }],
+							},
 						},
-						{ id: 'third', name: 'Plan 3', plan: emptyPlan },
+						{ id: planTabId('third'), name: 'Plan 3', plan: emptyPlan },
 					],
 				})
 				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
@@ -58,9 +62,9 @@ layer(
 				if (source === 'room')
 					registry.set(roomState(game.id), {
 						...emptyRoom,
-						id: 'shared-stock',
+						id: asRoomId('shared-stock'),
 						status: 'connected',
-						inventory: { Wood: 7 },
+						inventory: { [itemId('Wood')]: 7 },
 					})
 				const stock = (inventory: Readonly<Record<string, number>>) => {
 					if (source === 'room')
@@ -315,7 +319,7 @@ layer(uiLayer(undefined, '/enshrouded'), { buildPerTest: true })(
 					yield* p.expect(games).toHaveAccessibleName('Games')
 					registry.set(roomState(game.id), {
 						...emptyRoom,
-						id: 'a'.repeat(32),
+						id: asRoomId('a'.repeat(32)),
 						status: 'connected',
 					})
 					yield* p
@@ -405,7 +409,7 @@ layer(uiLayer(undefined, '/enshrouded'), { buildPerTest: true })(
 						search: {
 							plan: {
 								...helmetPlan,
-								targets: [{ item: 'Helmet', qty: 1 }],
+								targets: [{ item: itemId('Helmet'), qty: 1 }],
 								settings: { productionSpeed: 100 },
 							},
 						},
@@ -434,19 +438,23 @@ layer(
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
 				const router = yield* Router.Router
-				registry.set(Settings.family('another-game'), { productionSpeed: 50 })
-				registry.set(SavedPlans.family('another-game'), emptyPlan)
+				registry.set(Settings.family(asGameId('another-game')), {
+					productionSpeed: 50,
+				})
+				registry.set(SavedPlans.family(asGameId('another-game')), emptyPlan)
 				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
 				expect(registry.get(SavedPlans.family(game.id))).toEqual(helmetPlan)
 				expect(registry.get(Settings.family(game.id))).toEqual({
 					productionSpeed: 200,
 				})
-				expect(registry.get(Settings.family('another-game'))).toEqual({
-					productionSpeed: 50,
-				})
-				expect(registry.get(SavedPlans.family('another-game'))).toEqual(
-					emptyPlan
+				expect(registry.get(Settings.family(asGameId('another-game')))).toEqual(
+					{
+						productionSpeed: 50,
+					}
 				)
+				expect(
+					registry.get(SavedPlans.family(asGameId('another-game')))
+				).toEqual(emptyPlan)
 				yield* p
 					.expect(HtmlLocator.role('spinbutton', { name: 'Helmet quantity' }))
 					.toHaveValue('2')
@@ -512,11 +520,11 @@ layer(
 	uiLayer(
 		{
 			...helmetPlan,
-			targets: [...helmetPlan.targets, { item: 'Barstool', qty: 1 }],
-			recipeChoice: { Bars: 'bars-furnace' },
-			ingredientChoice: { Parts: 'Bones' },
-			gather: ['Bars'],
-			inventory: { Bars: 3 },
+			targets: [...helmetPlan.targets, { item: itemId('Barstool'), qty: 1 }],
+			recipeChoice: { [itemId('Bars')]: recipeId('bars-furnace') },
+			ingredientChoice: { [itemId('Parts')]: itemId('Bones') },
+			gather: [itemId('Bars')],
+			inventory: { [itemId('Bars')]: 3 },
 		},
 		'/enshrouded'
 	),

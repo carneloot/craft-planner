@@ -1,6 +1,15 @@
+import { GameId } from '#domain/Recipe'
+import { RoomId } from '#domain/room'
 import { GetGame } from '#queries/GetGame'
-import { localPlans, PlanTabs, SavedPlan, SavedPlans } from '#state/SavedPlans'
-import { Effect, Schema, Stream } from 'effect'
+import { GetPlan } from '#queries/GetPlan'
+import {
+	localPlans,
+	PlanTabId,
+	PlanTabs,
+	SavedPlan,
+	SavedPlans,
+} from '#state/SavedPlans'
+import { Effect, Equal, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Mount, UiAtom, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
@@ -11,20 +20,22 @@ import { Button as FluidButton } from '../fluid/components/button'
 import { Icon } from '../fluid/components/icons'
 import { LiveStock } from './Inventory.ts'
 import { Planner } from './Planner.ts'
-import { indexFor, planFor } from './plans.ts'
+import { planArgs } from './plans.ts'
 
 const Message = UiSchema.TaggedEnum({
 	ChangedPlans: {},
-	Selected: { id: Schema.String },
+	/** Tabs whose plan the last inventory change altered. */
+	ComparedPlans: { changed: Schema.Array(PlanTabId) },
+	Selected: { id: PlanTabId },
 	Reordered: { from: Schema.Number, to: Schema.Number },
 	RequestedAdd: {},
-	Added: { id: Schema.String },
-	RequestedRename: { id: Schema.String },
+	Added: { id: PlanTabId },
+	RequestedRename: { id: PlanTabId },
 	ChangedName: { value: Schema.String },
 	/** `refocus` returns focus to the rename button after Enter or Escape. */
 	Renamed: { refocus: Schema.Boolean },
 	CancelledRename: {},
-	RequestedDelete: { id: Schema.String },
+	RequestedDelete: { id: PlanTabId },
 	Deleted: {},
 	Cancelled: {},
 })
@@ -34,8 +45,44 @@ const PlanName = Html.ref('PlanName', 'input')
 const RenamePlan = Html.ref('RenamePlan', 'button')
 
 const NewPlanId = Command.make('NewPlanId', {}, () =>
-	Effect.sync(() => Message.Added({ id: crypto.randomUUID() }))
+	Effect.sync(() => Message.Added({ id: PlanTabId.make(crypto.randomUUID()) }))
 )
+
+/** Plans each tab under the old and new inventory and reports the tabs whose plan differs. */
+export class ComparePlans extends Command.Service<ComparePlans>()(
+	'plans/ComparePlans',
+	{
+		args: {
+			gameId: GameId,
+			tabs: Schema.Array(Schema.Struct({ id: PlanTabId, plan: SavedPlan })),
+			previous: SavedPlan.fields.inventory,
+			inventory: SavedPlan.fields.inventory,
+		},
+		success: Message.cases.ComparedPlans,
+		mode: 'queue',
+	}
+) {
+	static readonly layer = this.toLayer(
+		Effect.gen(function* () {
+			const context = yield* Effect.context<GetPlan>()
+			const planned = (gameId: GameId, plan: SavedPlan) =>
+				Effect.result(GetPlan.get(planArgs(gameId, plan)))
+			return ({ gameId, tabs, previous, inventory }) =>
+				Effect.filter(tabs, ({ plan }) =>
+					Effect.zipWith(
+						planned(gameId, { ...plan, inventory: previous }),
+						planned(gameId, { ...plan, inventory }),
+						(before, after) => !Equal.equals(before, after)
+					)
+				).pipe(
+					Effect.map((tabs) =>
+						Message.ComparedPlans({ changed: tabs.map((tab) => tab.id) })
+					),
+					Effect.provideContext(context)
+				)
+		})
+	)
+}
 
 /** Reveal the selected tab on restore, creation, and keyboard navigation. */
 const RevealActivePlan = Mount.make(
@@ -114,18 +161,18 @@ function CloseDialog(h: Html.H<Message>, name: string | undefined) {
 export const PlanWorkspace = Html.component({
 	name: 'PlanWorkspace',
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		gameName: Schema.String,
 		live: LiveStock,
-		roomId: Schema.NullOr(Schema.String),
+		roomId: Schema.NullOr(RoomId),
 	}),
 	model: Schema.Struct({
 		editing: Schema.Boolean,
 		name: Schema.String,
-		closing: Schema.NullOr(Schema.String),
+		closing: Schema.NullOr(PlanTabId),
 		inventory: Schema.NullOr(SavedPlan.fields.inventory),
 		/** Session-only notifications, acknowledged when a plan is viewed. */
-		changed: Schema.Array(Schema.String),
+		changed: Schema.Array(PlanTabId),
 	}),
 	restore: false,
 	message: Message,
@@ -167,27 +214,45 @@ export const PlanWorkspace = Html.component({
 				if (!AsyncResult.isSuccess($.queries.game)) return $.model
 				const inventory = $.reads.saved.inventory
 				const previous = $.model.inventory
-				const index = indexFor($.queries.game.value)
 				const inventoryChanged =
-					previous !== null &&
-					JSON.stringify(previous) !== JSON.stringify(inventory)
-				return $.evolve({
+					previous !== null && !Equal.equals(previous, inventory)
+				const next = $.evolve({
 					inventory,
-					changed: plans.tabs
-						.filter((tab) => {
-							if (tab.id === plans.activeId) return false
-							if ($.model.changed.includes(tab.id)) return true
-							if (!inventoryChanged) return false
-							const plan = tab.plan ?? $.reads.local
-							return (
-								JSON.stringify(
-									planFor(index, { ...plan, inventory: previous })
-								) !== JSON.stringify(planFor(index, { ...plan, inventory }))
-							)
-						})
-						.map((tab) => tab.id),
+					changed: $.model.changed.filter(
+						(id) =>
+							id !== plans.activeId && plans.tabs.some((tab) => tab.id === id)
+					),
 				})
+				const compared = plans.tabs.filter(
+					(tab) =>
+						tab.id !== plans.activeId && !$.model.changed.includes(tab.id)
+				)
+				return inventoryChanged && compared.length > 0
+					? next.run(
+							ComparePlans.make({
+								gameId: $.props.gameId,
+								tabs: compared.map((tab) => ({
+									id: tab.id,
+									plan: tab.plan ?? $.reads.local,
+								})),
+								previous,
+								inventory,
+							})
+						)
+					: next
 			}
+			case 'ComparedPlans':
+				return $.evolve({
+					changed: [
+						...$.model.changed,
+						...message.changed.filter(
+							(id) =>
+								id !== plans.activeId &&
+								!$.model.changed.includes(id) &&
+								plans.tabs.some((tab) => tab.id === id)
+						),
+					],
+				})
 			case 'Selected':
 				return closed.run(
 					PlanTabs.set($.props.gameId, { ...plans, activeId: message.id })
@@ -292,7 +357,7 @@ export const PlanWorkspace = Html.component({
 	view: (h, model) => {
 		const plans = h.reads.plans
 		const closing = plans.tabs.find((tab) => tab.id === model.closing)
-		const renaming = (id: string) => model.editing && id === plans.activeId
+		const renaming = (id: PlanTabId) => model.editing && id === plans.activeId
 		return SortableList(h, {
 			props: {
 				items: plans.tabs.map((tab) => tab.id),
@@ -306,7 +371,10 @@ export const PlanWorkspace = Html.component({
 						value: plans.activeId,
 						tabs: plans.tabs.map((tab) => ({ value: tab.id })),
 					},
-					onEmit: { Selected: ({ value }) => Message.Selected({ id: value }) },
+					onEmit: {
+						Selected: ({ value }) =>
+							Message.Selected({ id: PlanTabId.make(value) }),
+					},
 					view: (tabs) =>
 						tabs
 							.root(h.div.class('flex min-h-0 flex-1 flex-col'))

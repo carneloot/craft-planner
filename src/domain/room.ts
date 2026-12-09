@@ -7,6 +7,7 @@ import * as Rpc from 'effect/rpc/Rpc'
 import * as RpcGroup from 'effect/rpc/RpcGroup'
 
 import { InventorySync } from './inventory'
+import { GameId, ItemId } from './Recipe.ts'
 
 export const ROOM_LIMITS = {
 	messageBytes: 512 * 1024,
@@ -18,8 +19,12 @@ export const ROOM_LIMITS = {
 	windowMs: 10_000,
 } as const
 
-export const RoomId = Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/))
-export const RoomGameId = Schema.String.check(Schema.isBetweenLength(1, 128))
+/** A room reference. Invite URLs may carry any string, so only the brand applies. */
+export const RoomId = Schema.String.pipe(Schema.brand('RoomId'))
+export type RoomId = typeof RoomId.Type
+/** The form of the room IDs the server issues. */
+export const ValidRoomId = RoomId.check(Schema.isPattern(/^[a-f0-9]{32}$/))
+export const RoomGameId = GameId.check(Schema.isBetweenLength(1, 128))
 export const RoomRevision = Schema.Number.check(
 	Schema.isInt(),
 	Schema.isGreaterThanOrEqualTo(0)
@@ -36,7 +41,7 @@ export const RoomQuantity = Schema.Number.check(
 
 // Validate names without filtering record keys. Every own key, including
 // "__proto__" and "constructor", is an ordinary item name.
-export const RoomInventory = Schema.Record(Schema.String, RoomQuantity).check(
+export const RoomInventory = Schema.Record(ItemId, RoomQuantity).check(
 	Schema.isMaxProperties(ROOM_LIMITS.entries),
 	Schema.makeFilter((inventory) =>
 		Object.keys(inventory).every(
@@ -67,7 +72,7 @@ const RoomInventorySync = InventorySync.check(
 )
 
 export const RoomSnapshot = Schema.Struct({
-	id: RoomId,
+	id: ValidRoomId,
 	gameId: RoomGameId,
 	inventory: RoomInventory,
 	revision: RoomRevision,

@@ -1,5 +1,6 @@
 import type { GameData } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
 import { localPlans, type SavedPlan } from '#state/SavedPlans'
 import { Settings, Theme } from '#state/Settings'
 import { Duration, Effect, Layer } from 'effect'
@@ -8,13 +9,16 @@ import { Router } from 'effect/ui'
 import { type Locator, TestHost } from 'effect/ui/testing'
 import ELK from 'elkjs/lib/elk.bundled.js'
 
+import { GetPlanGraph } from '../src/components/graphPlan.ts'
 import { ReadInventory } from '../src/components/InventoryImport.ts'
 import { layoutGraph, LayoutGraph } from '../src/components/LayoutGraph.ts'
+import { ComparePlans } from '../src/components/PlanWorkspace.ts'
 import { readInventoryFile } from '../src/domain/inventory.ts'
 import { AppRoute } from '../src/routes.ts'
+import { asGameId, itemId, recipeId } from './ids.ts'
 
 export const game: GameData = {
-	id: 'enshrouded',
+	id: asGameId('enshrouded'),
 	name: 'Enshrouded',
 	source: {
 		name: 'Test wiki',
@@ -22,7 +26,10 @@ export const game: GameData = {
 		license: 'CC BY-SA',
 	},
 	importedAt: '2026-12-01',
-	recipeOutputs: { '12345': 'Bars', '98765': 'Barstool' },
+	recipeOutputs: {
+		[itemId('12345')]: itemId('Bars'),
+		[itemId('98765')]: itemId('Barstool'),
+	},
 	items: Object.fromEntries(
 		['Bars', 'Ore', 'Coal', 'Helmet', 'Barstool', 'Wood', 'A Bar'].map(
 			(name) => [name, { name }]
@@ -30,35 +37,35 @@ export const game: GameData = {
 	),
 	recipes: [
 		{
-			id: 'bars',
-			output: { item: 'Bars', qty: 5 },
-			inputs: [{ item: 'Ore', qty: 3 }],
+			id: recipeId('bars'),
+			output: { item: itemId('Bars'), qty: 5 },
+			inputs: [{ item: itemId('Ore'), qty: 3 }],
 			stations: ['Smelter'],
 			time: Duration.seconds(60),
 		},
 		{
-			id: 'bars-furnace',
-			output: { item: 'Bars', qty: 10 },
-			inputs: [{ item: 'Coal', qty: 2 }],
+			id: recipeId('bars-furnace'),
+			output: { item: itemId('Bars'), qty: 10 },
+			inputs: [{ item: itemId('Coal'), qty: 2 }],
 			stations: ['Furnace'],
 			time: Duration.seconds(90),
 		},
 		{
-			id: 'helmet',
-			output: { item: 'Helmet', qty: 1 },
-			inputs: [{ item: 'Bars', qty: 4 }],
+			id: recipeId('helmet'),
+			output: { item: itemId('Helmet'), qty: 1 },
+			inputs: [{ item: itemId('Bars'), qty: 4 }],
 			stations: [],
 		},
 		{
-			id: 'barstool',
-			output: { item: 'Barstool', qty: 1 },
-			inputs: [{ item: 'Wood', qty: 2 }],
+			id: recipeId('barstool'),
+			output: { item: itemId('Barstool'), qty: 1 },
+			inputs: [{ item: itemId('Wood'), qty: 2 }],
 			stations: [],
 		},
 		{
-			id: 'a-bar',
-			output: { item: 'A Bar', qty: 1 },
-			inputs: [{ item: 'Wood', qty: 1 }],
+			id: recipeId('a-bar'),
+			output: { item: itemId('A Bar'), qty: 1 },
+			inputs: [{ item: itemId('Wood'), qty: 1 }],
 			stations: [],
 		},
 	],
@@ -73,12 +80,15 @@ export const emptyPlan: SavedPlan = {
 
 export const helmetPlan: SavedPlan = {
 	...emptyPlan,
-	targets: [{ item: 'Helmet', qty: 2 }],
+	targets: [{ item: itemId('Helmet'), qty: 2 }],
 }
 
 export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/', data = game) =>
 	Layer.mergeAll(
-		GetGame.toLayer(() => Effect.succeed(data)),
+		Layer.mergeAll(ComparePlans.layer, GetPlanGraph.layer).pipe(
+			Layer.provideMerge(GetPlan.layer),
+			Layer.provideMerge(GetGame.toLayer(() => Effect.succeed(data)))
+		),
 		LayoutGraph.toLayer(({ graph }) =>
 			Effect.promise(() => layoutGraph(new ELK(), graph))
 		),

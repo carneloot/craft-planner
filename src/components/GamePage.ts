@@ -1,4 +1,6 @@
 import { InventorySync } from '#domain/inventory'
+import { GameId } from '#domain/Recipe'
+import { RoomId } from '#domain/room'
 import { isEmptyPlan, PlanCode } from '#state/planLink'
 import { Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
@@ -21,7 +23,7 @@ const GamePageMessage = UiSchema.TaggedEnum({
 	ChangedRoute: {},
 	ChangedPlan: {},
 	Started: {},
-	ChangedRoom: { id: Schema.NullOr(Schema.String) },
+	ChangedRoom: { id: Schema.NullOr(RoomId) },
 	SyncChanged: { active: Schema.Boolean },
 	InventorySyncChanged: { state: InventorySync },
 	ReplacedInventory: {},
@@ -133,7 +135,7 @@ function LeaveDialog(
 export const GamePage = Html.component({
 	name: 'GamePage',
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		name: Schema.String,
 		route: AppRoute,
 	}),

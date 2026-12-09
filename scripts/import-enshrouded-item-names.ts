@@ -3,7 +3,12 @@ import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
 
-import { GameData } from '../src/domain/Recipe.ts'
+import {
+	EngineRecipeId,
+	GameData,
+	type IngredientGroup,
+	ItemId,
+} from '../src/domain/Recipe.ts'
 import {
 	wikiIngredientGroups,
 	wikiIngredientGroupsUnresolved,
@@ -126,11 +131,13 @@ const nativeId = (internal: string) => {
 	const id = byInternal.get(internal)
 	if (!id)
 		throw new Error(`Curated item absent from pinned catalog: ${internal}`)
-	return id
+	return ItemId.make(id)
 }
 for (const internal of Object.values(wikiItems)) nativeId(internal)
 
-const outputLabels = new Set(game.recipes.map((recipe) => recipe.output.item))
+const outputLabels = new Set<string>(
+	game.recipes.map((recipe) => recipe.output.item)
+)
 const unresolved = new Map<string, string>()
 const decisions = new Map<string, string>()
 const variantItems = new Map<string, string>()
@@ -160,7 +167,7 @@ for (const [label, { internal, tiers }] of Object.entries(wikiWeaponVariants)) {
 		variantItems.set(`${label.replaceAll("'", '&#39;')}${index + 1}`, id)
 	}
 }
-function resolve(label: string, recipeId?: string): string {
+function resolve(label: string, recipeId?: string): ItemId {
 	// Never re-resolve a native ID by its label during a names-only refresh.
 	if (
 		/^(?:0|[1-9]\d*)$/.test(label) ||
@@ -174,7 +181,7 @@ function resolve(label: string, recipeId?: string): string {
 			if (!reason) throw new Error(`Unlisted wiki placeholder: ${label}`)
 			unresolved.set(title, reason)
 		}
-		return label
+		return ItemId.make(label)
 	}
 	let id: string | undefined
 	let reason: string | undefined
@@ -223,7 +230,7 @@ function resolve(label: string, recipeId?: string): string {
 		unresolved.set(label, explanation)
 	}
 	items[id] ??= { name: label }
-	return id
+	return ItemId.make(id)
 }
 const recipes = game.recipes.map((recipe) => ({
 	...recipe,
@@ -235,8 +242,7 @@ const recipes = game.recipes.map((recipe) => ({
 }))
 // Rebuild from curated internal names on every import, including names-only
 // refreshes. Never retain stale memberships from the previous generated file.
-const ingredientGroups: Record<string, (typeof wikiIngredientGroups)[string]> =
-	{}
+const ingredientGroups: Record<string, IngredientGroup> = {}
 for (const [group, definition] of Object.entries(wikiIngredientGroups)) {
 	if (!group.startsWith('group:') || !items[group])
 		throw new Error(`Curated ingredient group missing from items: ${group}`)
@@ -251,7 +257,7 @@ for (const [group, definition] of Object.entries(wikiIngredientGroups)) {
 		ingredientGroups[group] = { mode: definition.mode, members }
 		continue
 	}
-	const costs: Record<string, { item: string; qty: number }[]> = {}
+	const costs: Record<string, { item: ItemId; qty: number }[]> = {}
 	if (!Object.keys(definition.costs).length)
 		throw new Error(`Empty batch cost tables: ${group}`)
 	for (const [required, table] of Object.entries(definition.costs)) {
@@ -296,12 +302,15 @@ for (const group of new Set(
 		)
 	console.warn(`Unresolved ingredient group: ${group}: ${reason}`)
 }
-const recipeOutputs: Record<string, string> = {}
+const recipeOutputs: Record<EngineRecipeId, ItemId> = {}
 for (const recipe of catalog.sections.recipes) {
 	// Upgrades and multi-output recipes cannot identify a single output item.
 	if (recipe.outputs.length !== 1) continue
 	const output = recipe.outputs[0]
-	if (output) recipeOutputs[String(Number(recipe.id))] = nativeId(output.item)
+	if (output)
+		recipeOutputs[EngineRecipeId.make(String(Number(recipe.id)))] = nativeId(
+			output.item
+		)
 }
 const resolved = { ...game, recipes, items, recipeOutputs, ingredientGroups }
 const encoded = Schema.encodeSync(GameData)(resolved)

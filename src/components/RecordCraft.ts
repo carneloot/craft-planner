@@ -4,18 +4,21 @@ import {
 	ingredientOptions,
 	recipeIngredients,
 } from '#domain/ingredients'
-import { type GameData, itemName } from '#domain/Recipe'
+import type { Plan } from '#domain/plan'
+import { stockForCraft } from '#domain/planning/views'
+import { type GameData, GameId, ItemId, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
 import { Rooms } from '#state/Rooms'
 import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
-import { Schema } from 'effect'
+import { Record as Rec, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { Button as FluidButton } from '../fluid/components/button'
 import { Input } from '../fluid/components/input'
-import { indexFor, kindsFor, planFor } from './plans.ts'
+import { catalogFor, kindsFor, planArgs } from './plans.ts'
 import { formatQty, ItemName } from './ui.ts'
 
 const Unit = Schema.Literals(['crafts', 'items'])
@@ -30,9 +33,9 @@ const RecordCraftMessage = UiSchema.TaggedEnum({
 export const RecordCraftEvents = UiSchema.TaggedEnum({
 	/** `change` is what the craft adds and uses, for the planner to save and undo. */
 	Recorded: {
-		item: Schema.String,
+		item: ItemId,
 		qty: Schema.Number,
-		change: Schema.Record(Schema.String, Schema.Number),
+		change: Schema.Record(ItemId, Schema.Number),
 	},
 	Cancelled: {},
 })
@@ -45,8 +48,8 @@ export const RecordCraftEvents = UiSchema.TaggedEnum({
 export const RecordCraft = Html.component({
 	name: 'RecordCraft',
 	props: Schema.Struct({
-		gameId: Schema.String,
-		item: Schema.String,
+		gameId: GameId,
+		item: ItemId,
 		cancellable: Schema.Boolean,
 		disabled: Schema.optionalKey(Schema.Boolean),
 	}),
@@ -63,6 +66,10 @@ export const RecordCraft = Html.component({
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
+		plan: {
+			query: GetPlan,
+			args: ({ props, reads }) => planArgs(props.gameId, reads.saved),
+		},
 	},
 }).make({
 	init: () => ({ amount: null, unit: 'crafts' as const }),
@@ -82,6 +89,7 @@ export const RecordCraft = Html.component({
 					return $.model
 				const form = formFor(
 					$.queries.game,
+					$.queries.plan,
 					$.reads.saved,
 					$.props.item,
 					$.model
@@ -104,20 +112,28 @@ export const RecordCraft = Html.component({
 				.children(
 					'Live inventory controls these counts. Disconnect it in Inventory to record crafts manually.'
 				)
-		const form = formFor(h.queries.game, h.reads.saved, h.props.item, model)
+		const form = formFor(
+			h.queries.game,
+			h.queries.plan,
+			h.reads.saved,
+			h.props.item,
+			model
+		)
 		if (!form) return h.div
 		const game = AsyncResult.isSuccess(h.queries.game)
 			? h.queries.game.value
 			: undefined
 		const { recipe, qty } = form
 		const batched = recipe.output.qty > 1
-		const kindOf = AsyncResult.isSuccess(h.queries.game)
-			? kindsFor(
-					indexFor(h.queries.game.value),
-					planFor(indexFor(h.queries.game.value), h.reads.saved),
-					h.reads.saved.targets
-				)
-			: () => 'intermediate' as const
+		const kindOf =
+			AsyncResult.isSuccess(h.queries.game) &&
+			AsyncResult.isSuccess(h.queries.plan)
+				? kindsFor(
+						catalogFor(h.queries.game.value),
+						h.queries.plan.value,
+						h.reads.saved.targets
+					)
+				: () => 'intermediate' as const
 		return h.div.class('flex flex-col gap-2').children(
 			h.div.class('flex flex-wrap items-center gap-2').children(
 				h.span.class('w-24 shrink-0').children(
@@ -177,7 +193,7 @@ export const RecordCraft = Html.component({
 			recipe.inputs.some((input) => game?.ingredientGroups?.[input.item]) &&
 				h.p.class('text-xs text-muted-foreground').children(
 					'Takes from inventory: ',
-					Object.entries(form.change)
+					Rec.toEntries(form.change)
 						.filter(([, amount]) => amount < 0)
 						.map(
 							([item, amount]) =>
@@ -211,15 +227,17 @@ export const RecordCraft = Html.component({
 /** The recipe, the amount shown, and what recording it would change. */
 function formFor(
 	game: AsyncResult.AsyncResult<GameData, unknown>,
+	planned: AsyncResult.AsyncResult<Plan, unknown>,
 	saved: SavedPlan,
-	item: string,
+	item: ItemId,
 	model: { readonly amount: string | null; readonly unit: 'crafts' | 'items' }
 ) {
-	if (!AsyncResult.isSuccess(game)) return undefined
-	const plan = planFor(indexFor(game.value), saved)
+	if (!AsyncResult.isSuccess(game) || !AsyncResult.isSuccess(planned))
+		return undefined
+	const plan = planned.value
 	const node = plan.nodes.find((node) => node.item === item)
-	const recipe = node?.recipe
-	if (!node || !recipe) return undefined
+	if (node?.kind !== 'craft') return undefined
+	const recipe = node.recipe
 	const perCraft = recipe.output.qty
 	const inCrafts = model.unit === 'crafts' || perCraft === 1
 	const crafts = Math.max(1, node.crafts)
@@ -228,27 +246,7 @@ function formFor(
 		model.amount === null ? amount : Math.floor(Number(model.amount) || 0)
 	const qty = Math.max(0, inCrafts ? typed * perCraft : typed)
 	const inputs = recipeIngredients(recipe, Math.ceil(qty / perCraft))
-	const available = { ...saved.inventory }
-	// Reserve the plan's exact demand first, then other recipes' group needs.
-	// A shared group can have different costs in each consuming recipe.
-	for (const other of plan.nodes) {
-		if (!other.inventoryUsed) {
-			const ownDemand = inputs
-				.filter((input) => input.item === other.item)
-				.reduce((sum, input) => sum + input.qty, 0)
-			available[other.item] = Math.max(
-				0,
-				(available[other.item] ?? 0) -
-					Math.max(0, other.fromInventory - ownDemand)
-			)
-		}
-		if (other.item !== node.item)
-			for (const stock of other.groupInventory ?? [])
-				available[stock.item] = Math.max(
-					0,
-					(available[stock.item] ?? 0) - stock.qty
-				)
-	}
+	const available = stockForCraft(plan, node, inputs, saved.inventory)
 	return {
 		recipe,
 		amount,

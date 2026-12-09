@@ -1,6 +1,6 @@
 import { Duration } from 'effect'
 
-import type { PlanNode } from './plan.ts'
+import type { Recipe } from './Recipe.ts'
 
 /** Workshop Production Speed values the game offers, in percent. */
 export const productionSpeeds = [25, 50, 75, 100, 125, 150, 175, 200] as const
@@ -10,7 +10,7 @@ export const productionSpeeds = [25, 50, 75, 100, 125, 150, 175, 200] as const
  * 200% halves the time and 50% doubles it. Unknown times count as zero.
  */
 export function stepDuration(
-	node: PlanNode,
+	node: { readonly recipe?: Recipe; readonly crafts: number },
 	speedPercent: number
 ): Duration.Duration {
 	return Duration.times(

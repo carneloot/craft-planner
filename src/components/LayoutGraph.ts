@@ -18,7 +18,8 @@ export const LayoutInput = Schema.Struct({
 export type LayoutInput = typeof LayoutInput.Type
 
 export const GraphLayout = Schema.Struct({
-	key: Schema.String,
+	/** The input this layout was computed for. */
+	graph: LayoutInput,
 	positions: Schema.Record(Schema.String, Point),
 	edges: Schema.Array(
 		Schema.Struct({
@@ -74,7 +75,7 @@ export async function layoutGraph(
 	})
 	const edges = new Map(result.edges!.map((edge) => [edge.id, edge]))
 	return {
-		key: JSON.stringify(graph),
+		graph,
 		positions: Object.fromEntries(
 			result.children!.map(({ id, x, y }) => [id, { x: x!, y: y! }])
 		),

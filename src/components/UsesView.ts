@@ -1,9 +1,14 @@
 import { ingredientOptions } from '#domain/ingredients'
-import { type GameData, type Recipe, itemName } from '#domain/Recipe'
+import {
+	type GameData,
+	type ItemId,
+	type Recipe,
+	itemName,
+} from '#domain/Recipe'
 import { usesOf } from '#domain/uses'
 import type { Html } from 'effect/ui/html'
 
-import { indexFor, kindsFor, usesIndexFor } from './plans.ts'
+import { catalogFor, kindsFor, usesIndexFor } from './plans.ts'
 import { Button, formatQty, kindClass, SectionTitle } from './ui.ts'
 
 const stations = (recipe: Recipe) => recipe.stations.join(' + ') || 'By hand'
@@ -16,18 +21,18 @@ export function UsesView<M>(
 	h: Html.H<M>,
 	options: {
 		readonly game: GameData
-		readonly item: string
-		readonly onShowUses: (item: string) => M
-		readonly onPlan: (item: string) => M
+		readonly item: ItemId
+		readonly onShowUses: (item: ItemId) => M
+		readonly onPlan: (item: ItemId) => M
 	}
 ) {
-	const nameOf = (item: string) => itemName(options.game, item)
+	const nameOf = (item: ItemId) => itemName(options.game, item)
 	const { direct, further } = usesOf(usesIndexFor(options.game), options.item)
 	const total =
 		new Set(direct.map((recipe) => recipe.output.item)).size +
 		further.reduce((sum, items) => sum + items.length, 0)
-	const kindOf = kindsFor(indexFor(options.game))
-	const ItemLink = (item: string) =>
+	const kindOf = kindsFor(catalogFor(options.game))
+	const ItemLink = (item: ItemId) =>
 		h.button
 			.attrs({ type: 'button', title: `Show what ${nameOf(item)} is used for` })
 			.on('click', options.onShowUses(item))

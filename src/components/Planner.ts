@@ -4,15 +4,27 @@ import {
 	type InventorySync,
 	workstationInProgress,
 } from '#domain/inventory'
-import type { PlanNode, RecipeIndex } from '#domain/plan'
-import { type GameData, type Recipe, itemName } from '#domain/Recipe'
+import type { CraftNode } from '#domain/plan'
+import type { Catalog } from '#domain/planning/catalog'
+import { IngredientChoice } from '#domain/planning/policy'
+import { craftSteps, materials as planMaterials } from '#domain/planning/views'
+import {
+	type GameData,
+	GameId,
+	ItemId,
+	itemName,
+	type Recipe,
+	RecipeId,
+} from '#domain/Recipe'
+import { RoomId } from '#domain/room'
 import { stepDuration } from '#domain/time'
 import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
 import { isEmptyPlan } from '#state/planLink'
-import { Rooms } from '#state/Rooms'
-import { type SavedPlan, SavedPlans } from '#state/SavedPlans'
+import { Rooms, type RoomState } from '#state/Rooms'
+import { PlanTabId, type SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
-import { Duration, Effect, Schema } from 'effect'
+import { Duration, Effect, Option, Record as Rec, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -47,7 +59,7 @@ import {
 import { LiveStock, pauseReasonFor } from './Inventory.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { Focus, PlanGraph } from './PlanGraph.ts'
-import { indexFor, kindsFor, planFor } from './plans.ts'
+import { catalogFor, kindsFor, planArgs } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
 import {
 	Button,
@@ -106,54 +118,54 @@ const SettleCopy = Command.make('SettleCopy', {}, () =>
 )
 
 const PlannerMessage = UiSchema.TaggedEnum({
-	AddedCraftItems: { items: Schema.Array(Schema.String) },
-	UpdatedTargetQty: { item: Schema.String, value: Schema.String },
-	ClickedRemoveTarget: { item: Schema.String },
+	AddedCraftItems: { items: Schema.Array(ItemId) },
+	UpdatedTargetQty: { item: ItemId, value: Schema.String },
+	ClickedRemoveTarget: { item: ItemId },
 	ClickedClearTargets: {},
 	ClickedShowFinished: { show: Schema.Boolean },
 	ClickedHideDone: { hide: Schema.Boolean },
-	UpdatedOwned: { item: Schema.String, value: Schema.String },
-	ClickedGatherInstead: { item: Schema.String },
+	UpdatedOwned: { item: ItemId, value: Schema.String },
+	ClickedGatherInstead: { item: ItemId },
 	ClickedCraft: {
-		item: Schema.String,
-		recipeId: Schema.String,
+		item: ItemId,
+		recipeId: RecipeId,
 	},
-	PickedRecipe: { item: Schema.String, recipeId: Schema.String },
-	PickedIngredient: { group: Schema.String, item: Schema.String },
+	PickedRecipe: { item: ItemId, recipeId: RecipeId },
+	PickedIngredient: { group: ItemId, item: IngredientChoice },
 	ClickedTab: { tab: Tab },
-	PickedUsesItem: { item: Schema.String },
+	PickedUsesItem: { item: ItemId },
 	ClickedCopyLink: {},
 	CopiedLink: { ok: Schema.Boolean },
 	SettledCopy: {},
-	ClickedUsesItem: { item: Schema.String },
-	ClickedPlanFromUses: { item: Schema.String },
-	RequestedUsesInGraph: { item: Schema.String },
+	ClickedUsesItem: { item: ItemId },
+	ClickedPlanFromUses: { item: ItemId },
+	RequestedUsesInGraph: { item: ItemId },
 	ChangedGraphCollapsed: { items: Schema.Array(Schema.String) },
-	ClickedRecord: { item: Schema.String },
-	ClickedMore: { item: Schema.String },
+	ClickedRecord: { item: ItemId },
+	ClickedMore: { item: ItemId },
 	ClosedStep: {},
 	ReplacedInventory: {},
 	RecordedCraft: {
-		item: Schema.String,
+		item: ItemId,
 		qty: Schema.Number,
-		change: Schema.Record(Schema.String, Schema.Number),
+		change: Schema.Record(ItemId, Schema.Number),
 	},
 	ChangedPlanTab: {},
 	ClickedUndo: {},
-	ClickedShow: { item: Schema.String },
+	ClickedShow: { item: ItemId },
 	ChangedRoomInventory: {},
 })
 
 /** A recorded craft, kept so Undo can reverse exactly what it changed. */
 const RecordedCraft = Schema.Struct({
-	item: Schema.String,
+	item: ItemId,
 	qty: Schema.Number,
-	change: Schema.Record(Schema.String, Schema.Number),
+	change: Schema.Record(ItemId, Schema.Number),
 })
 
 /** The Steps row showing its Record form or its other settings. */
 const OpenStep = Schema.Struct({
-	item: Schema.String,
+	item: ItemId,
 	panel: Schema.Literals(['record', 'more']),
 })
 
@@ -184,7 +196,7 @@ type SavedPlanMessage = Exclude<
 	}
 >
 
-const addTarget = (saved: SavedPlan, item: string, qty: number): SavedPlan => ({
+const addTarget = (saved: SavedPlan, item: ItemId, qty: number): SavedPlan => ({
 	...saved,
 	targets: saved.targets.some((target) => target.item === item)
 		? saved.targets.map((target) =>
@@ -278,8 +290,8 @@ type PlannerMessage = typeof PlannerMessage.Type
 function InventoryLink<M>(
 	h: Html.H<M>,
 	options: {
-		readonly gameId: string
-		readonly roomId: string | null
+		readonly gameId: GameId
+		readonly roomId: RoomId | null
 		readonly count: number
 		/** Present while this browser or the room host syncs live. */
 		readonly sync: InventorySync | null
@@ -355,22 +367,42 @@ const recipeLabel = (recipe: Recipe) =>
 	`${recipe.stations.join(' + ') || 'By hand'} (makes ${formatQty(recipe.output.qty)})`
 
 /** Targets, the gather list and the plan, for one game. */
+/**
+ * Batches running in workstations, from this browser's live sync or the
+ * room host's. Paused or disconnected sync counts nothing as in progress.
+ */
+function activeBatches(
+	live: typeof LiveStock.Type | undefined,
+	room: RoomState,
+	game: GameData
+) {
+	const shared = room.id !== null && !room.hosting
+	const sync = shared ? room.inventorySync : (live?.sync ?? null)
+	const paused =
+		sync?.paused === true || (shared && room.status !== 'connected')
+	return {
+		sync,
+		paused,
+		inProgress: paused ? {} : workstationInProgress(sync?.stations ?? [], game),
+	}
+}
+
 export const Planner = Html.component({
 	name: 'Planner',
 	props: Schema.Struct({
-		gameId: Schema.String,
-		planId: Schema.optionalKey(Schema.String),
+		gameId: GameId,
+		planId: Schema.optionalKey(PlanTabId),
 		/** Live sync, owned by the game page so it outlives this view. */
 		live: Schema.optionalKey(LiveStock),
 		/** The room invite in the URL, kept by links to other pages. */
-		roomId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+		roomId: Schema.optionalKey(Schema.NullOr(RoomId)),
 	}),
 	model: Schema.Struct({
 		tab: Tab,
 		/** Session-only graph presentation, retained while another tab is open. */
 		graphCollapsed: Schema.Array(Schema.String),
 		/** The item whose uses the Uses tab shows. */
-		usesItem: Schema.NullOr(Schema.String),
+		usesItem: Schema.NullOr(ItemId),
 		copy: CopyState,
 		/** The sidebar item to show in Graph or Steps. */
 		focus: Schema.NullOr(Focus),
@@ -394,6 +426,19 @@ export const Planner = Html.component({
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
+		plan: {
+			query: GetPlan,
+			// Waits for the game, since active batches need its recipe outputs.
+			args: ({ props, reads, queries }) =>
+				AsyncResult.isSuccess(queries.game)
+					? planArgs(
+							props.gameId,
+							reads.saved,
+							activeBatches(props.live, reads.room, queries.game.value)
+								.inProgress
+						)
+					: undefined,
+		},
 	},
 }).make({
 	init: () => ({
@@ -456,11 +501,9 @@ export const Planner = Html.component({
 				return $.evolve({ graphCollapsed: message.items })
 			case 'ClickedShow': {
 				const tab = $.model.tab === 'uses' ? 'graph' : $.model.tab
-				const game = $.queries.game
-				const node = AsyncResult.isSuccess(game)
-					? planFor(indexFor(game.value), $.reads.saved).nodes.find(
-							(node) => node.item === message.item
-						)
+				const planned = $.queries.plan
+				const node = AsyncResult.isSuccess(planned)
+					? planned.value.nodes.find((node) => node.item === message.item)
 					: undefined
 				// A finished item is folded away, so showing it unfolds the rest.
 				const finished =
@@ -567,17 +610,31 @@ export const Planner = Html.component({
 					live?.active === true ||
 					h.reads.room.liveSync ||
 					(h.reads.room.id !== null && h.reads.room.status !== 'connected')
-				const nameOf = (item: string) => itemName(game, item)
-				const index = indexFor(game)
+				const nameOf = (item: ItemId) => itemName(game, item)
+				const catalog = catalogFor(game)
 				const room = h.reads.room
-				const shared = room.id !== null && !room.hosting
-				const sync = shared ? room.inventorySync : (live?.sync ?? null)
-				const paused =
-					sync?.paused === true || (shared && room.status !== 'connected')
-				const inProgress = paused
-					? {}
-					: workstationInProgress(sync?.stations ?? [], game)
-				const plan = planFor(index, saved, inProgress)
+				const { sync, paused, inProgress } = activeBatches(
+					h.props.live,
+					h.reads.room,
+					game
+				)
+				const planned = h.queries.plan
+				if (!AsyncResult.isSuccess(planned))
+					return AsyncResult.isFailure(planned)
+						? h.p
+								.attr('role', 'alert')
+								.class('p-6 text-sm text-red-300')
+								.children(
+									Option.match(AsyncResult.error(planned), {
+										onNone: () => 'Could not plan these targets.',
+										onSome: (error) =>
+											`Could not plan these targets: ${error.message}`,
+									})
+								)
+						: h.p
+								.class('p-6 text-sm text-muted-foreground')
+								.children('Planning…')
+				const plan = planned.value
 				const collections = collectionNotices(
 					plan,
 					saved.inventory,
@@ -590,9 +647,9 @@ export const Planner = Html.component({
 					game,
 					paused
 				)
-				const kindOf = kindsFor(index, plan, saved.targets)
+				const kindOf = kindsFor(catalog, plan, saved.targets)
 				const where = model.tab === 'steps' ? 'steps' : 'graph'
-				const ShowButton = (item: string) =>
+				const ShowButton = (item: ItemId) =>
 					plan.nodes.some((node) => node.item === item) &&
 					FluidButton(h, {
 						children: Icon(LocateFixed),
@@ -601,9 +658,9 @@ export const Planner = Html.component({
 						size: 'icon-compact',
 						onPress: PlannerMessage.ClickedShow({ item }),
 					})
-				const needed = (item: string) =>
+				const needed = (item: ItemId) =>
 					plan.nodes.find((node) => node.item === item)?.needed ?? 0
-				const done = (item: string) =>
+				const done = (item: ItemId) =>
 					isDone(
 						plan.nodes.find((node) => node.item === item)?.fromInventory ?? 0,
 						needed(item)
@@ -640,7 +697,7 @@ export const Planner = Html.component({
 					})
 				/** Changes a target's quantity by one, without going below zero. */
 				const Step = (
-					target: { readonly item: string; readonly qty: number },
+					target: { readonly item: ItemId; readonly qty: number },
 					by: 1 | -1
 				) =>
 					h.span.class('sidebar-row-stepper flex shrink-0').children(
@@ -656,7 +713,7 @@ export const Planner = Html.component({
 							}),
 						})
 					)
-				const DoneTick = (item: string) =>
+				const DoneTick = (item: ItemId) =>
 					done(item) &&
 					h.span
 						.attrs({ role: 'img', 'aria-label': 'Done' })
@@ -664,21 +721,11 @@ export const Planner = Html.component({
 						.children(Icon(Check, { className: 'size-4 stroke-2' }))
 				// Keep all plan materials, even when owned crafts remove their
 				// demand. Unrelated stock belongs in the inventory modal only.
-				const materials = [
-					...plan.raw,
-					...plan.nodes
-						.filter(
-							(node) =>
-								!node.recipe &&
-								!node.fromCrafting &&
-								!plan.raw.some((stack) => stack.item === node.item)
-						)
-						.map((node) => ({ item: node.item, qty: 0 })),
-				]
-				const steps = plan.nodes.filter((node) => node.recipe)
+				const materials = planMaterials(plan)
+				const steps = craftSteps(plan)
 				// An ingredient its consumers no longer need is finished too.
 				// Stock still to collect from storage keeps its step open.
-				const stepDone = (step: PlanNode) =>
+				const stepDone = (step: CraftNode) =>
 					!collections[step.item] &&
 					(isDone(saved.inventory[step.item] ?? 0, step.needed) ||
 						step.needed === 0)
@@ -871,9 +918,9 @@ export const Planner = Html.component({
 														)
 														.children(
 															ShowButton(stack.item),
-															index.has(stack.item) &&
+															catalog.recipes.has(stack.item) &&
 																(saved.gather.includes(stack.item) ||
-																	index
+																	catalog.recipes
 																		.get(stack.item)
 																		?.every((recipe) => recipe.explicitOnly)) &&
 																Button(
@@ -883,7 +930,7 @@ export const Planner = Html.component({
 																		item: stack.item,
 																		recipeId:
 																			saved.recipeChoice[stack.item] ??
-																			index.get(stack.item)![0]!.id,
+																			catalog.recipes.get(stack.item)![0]!.id,
 																	}),
 																	'ghost'
 																)
@@ -1069,7 +1116,7 @@ export const Planner = Html.component({
 														item,
 														recipeId:
 															saved.recipeChoice[item] ??
-															index.get(item)![0]!.id,
+															catalog.recipes.get(item)![0]!.id,
 													}),
 												RequestedRecipe: ({ item, recipeId }) =>
 													PlannerMessage.PickedRecipe({ item, recipeId }),
@@ -1091,7 +1138,7 @@ export const Planner = Html.component({
 											model.showFinished,
 											kindOf,
 											model.focus?.item ?? null,
-											index,
+											catalog,
 											saved,
 											h.reads.settings.productionSpeed,
 											model.open,
@@ -1110,21 +1157,21 @@ export const Planner = Html.component({
 function StepItems<M extends PlannerMessage>(
 	h: Html.H<M>,
 	game: GameData,
-	steps: ReadonlyArray<PlanNode>,
-	stepDone: (step: PlanNode) => boolean,
+	steps: ReadonlyArray<CraftNode>,
+	stepDone: (step: CraftNode) => boolean,
 	showFinished: boolean,
-	kindOf: (item: string) => ItemKind,
+	kindOf: (item: ItemId) => ItemKind,
 	focus: string | null,
-	index: RecipeIndex,
+	catalog: Catalog,
 	saved: SavedPlan,
 	speed: number,
 	open: typeof OpenStep.Type | null,
 	inventoryReadOnly: boolean,
-	activities: Readonly<Record<string, CraftingActivity>>,
-	collections: Readonly<Record<string, CollectionNotice>>
+	activities: Readonly<Record<ItemId, CraftingActivity>>,
+	collections: Readonly<Record<ItemId, CollectionNotice>>
 ) {
 	const message = (value: PlannerMessage) => value as M
-	const nameOf = (item: string) => itemName(game, item)
+	const nameOf = (item: ItemId) => itemName(game, item)
 	const remaining = steps.filter((step) => !stepDone(step))
 	const finished = steps.filter(stepDone)
 	return h.div
@@ -1167,10 +1214,9 @@ function StepItems<M extends PlannerMessage>(
 				)
 		)
 
-	function Step(step: PlanNode, position: number | null) {
+	function Step(step: CraftNode, position: number | null) {
 		const recipe = step.recipe
-		if (!recipe) return null
-		const options = index.get(step.item) ?? []
+		const options = catalog.recipes.get(step.item) ?? []
 		const duration = stepDuration(step, speed)
 		const owned = saved.inventory[step.item] ?? 0
 		const done = position === null
@@ -1301,7 +1347,7 @@ function StepItems<M extends PlannerMessage>(
 											message(
 												PlannerMessage.PickedRecipe({
 													item: step.item,
-													recipeId,
+													recipeId: RecipeId.make(recipeId),
 												})
 											),
 									})
@@ -1341,12 +1387,12 @@ function StepItems<M extends PlannerMessage>(
 function UndoBar<M extends PlannerMessage>(
 	h: Html.H<M>,
 	recorded: ReadonlyArray<typeof RecordedCraft.Type>,
-	kindOf: (item: string) => ItemKind,
+	kindOf: (item: ItemId) => ItemKind,
 	game: GameData
 ) {
 	const last = recorded.at(-1)
 	if (!last) return null
-	const used = Object.entries(last.change)
+	const used = Rec.toEntries(last.change)
 		.filter(([, qty]) => qty < 0)
 		.map(([item, qty]) => ({ item, qty: -qty }))
 	return h.div

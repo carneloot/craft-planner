@@ -1,12 +1,15 @@
 import { groupMembers } from '#domain/ingredients'
 import {
+	ContainerId,
+	ExportItemId,
 	InventorySnapshot,
 	inventoryPreview,
 	replaceInventory,
 	workstationLabels,
 } from '#domain/inventory'
-import { itemName } from '#domain/Recipe'
+import { GameId, ItemId, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
 import {
 	InventoryLiveSelection,
 	InventorySource,
@@ -14,7 +17,7 @@ import {
 } from '#state/inventoryLive'
 import { Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
-import { DateTime, Effect, Schema } from 'effect'
+import { DateTime, Effect, Record as Rec, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -23,7 +26,7 @@ import { Button as FluidButton } from '../fluid/components/button'
 import { Input } from '../fluid/components/input'
 import { readInventoryInWorker } from '../workers/InventoryReader.ts'
 import { ItemPicker } from './ItemPicker.ts'
-import { indexFor, planFor } from './plans.ts'
+import { planArgs } from './plans.ts'
 import { Button, formatQty } from './ui.ts'
 
 const Stage = Schema.Literals(['containers', 'matches', 'review'])
@@ -49,9 +52,9 @@ const ImportMessage = UiSchema.TaggedEnum({
 		snapshot: Schema.NullOr(InventorySnapshot),
 		error: Schema.String,
 	},
-	ToggledContainer: { id: Schema.String },
+	ToggledContainer: { id: ContainerId },
 	ToggledMatches: {},
-	MappedItem: { id: Schema.String, item: Schema.String },
+	MappedItem: { id: ExportItemId, item: ItemId },
 	ResetMatches: {},
 	Applied: {},
 	Cancelled: {},
@@ -65,7 +68,7 @@ export const InventoryImportEvents = UiSchema.TaggedEnum({
 
 const ChooseInventoryFolder = Command.make(
 	'ChooseInventoryFolder',
-	{ args: { gameId: Schema.String, request: Schema.Number } },
+	{ args: { gameId: GameId, request: Schema.Number } },
 	({ gameId, request }) =>
 		Effect.gen(function* () {
 			const folder = yield* Effect.tryPromise({
@@ -103,7 +106,7 @@ const ConnectInventoryApi = Command.make(
 	{
 		args: {
 			source: InventorySource,
-			gameId: Schema.String,
+			gameId: GameId,
 			request: Schema.Number,
 		},
 	},
@@ -130,7 +133,7 @@ export class ReadInventory extends Command.Service<ReadInventory>()(
 	{
 		args: {
 			file: Schema.instanceOf(File),
-			gameId: Schema.String,
+			gameId: GameId,
 			request: Schema.Number,
 		},
 		success: ImportMessage.cases.ReadFile,
@@ -154,7 +157,7 @@ export const InventoryImport = Html.component({
 	name: 'InventoryImport',
 	restore: false,
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		live: Schema.optionalKey(Schema.Boolean),
 	}),
 	model: Schema.Struct({
@@ -162,8 +165,8 @@ export const InventoryImport = Html.component({
 		page: Schema.Number,
 		adjustMatches: Schema.Boolean,
 		snapshot: Schema.NullOr(InventorySnapshot),
-		selected: Schema.Array(Schema.String),
-		aliases: Schema.Record(Schema.String, Schema.String),
+		selected: Schema.Array(ContainerId),
+		aliases: Schema.Record(ExportItemId, ItemId),
 		fileName: Schema.String,
 		error: Schema.String,
 		loading: Schema.Boolean,
@@ -182,6 +185,10 @@ export const InventoryImport = Html.component({
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
+		plan: {
+			query: GetPlan,
+			args: ({ props, reads }) => planArgs(props.gameId, reads.saved),
+		},
 	},
 }).make({
 	init: () => ({
@@ -419,13 +426,13 @@ export const InventoryImport = Html.component({
 	view: (h, model) => {
 		const snapshot = model.snapshot
 		const game = h.queries.game
-		const nameOf = (item: string) =>
+		const nameOf = (item: ItemId) =>
 			itemName(AsyncResult.isSuccess(game) ? game.value : undefined, item)
 		const preview =
 			snapshot && AsyncResult.isSuccess(game)
 				? inventoryPreview(snapshot, model.selected, model.aliases, game.value)
 				: null
-		const matched = preview ? Object.keys(preview.inventory).length : 0
+		const matched = preview ? Rec.keys(preview.inventory).length : 0
 		const canReplace =
 			!h.reads.room.liveSync &&
 			(h.reads.room.id === null || h.reads.room.status === 'connected') &&
@@ -451,19 +458,15 @@ export const InventoryImport = Html.component({
 				)
 			: current
 		const planItems = new Set(
-			AsyncResult.isSuccess(game)
-				? planFor(indexFor(game.value), h.reads.saved).nodes.map(
-						(node) => node.item
-					)
+			AsyncResult.isSuccess(h.queries.plan)
+				? h.queries.plan.value.nodes.map((node) => node.item)
 				: []
 		)
 		if (AsyncResult.isSuccess(game))
 			for (const item of planItems)
 				for (const member of groupMembers(game.value.ingredientGroups?.[item]))
 					planItems.add(member)
-		const changes = [
-			...new Set([...Object.keys(current), ...Object.keys(next)]),
-		]
+		const changes = [...new Set([...Rec.keys(current), ...Rec.keys(next)])]
 			.sort((a, b) => nameOf(a).localeCompare(nameOf(b)))
 			.map((item) => ({ item, old: current[item] ?? 0, next: next[item] ?? 0 }))
 			.filter((change) => change.old !== change.next)

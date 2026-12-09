@@ -3,6 +3,7 @@ import { Effect, Schema } from 'effect'
 
 import { readInventoryFile } from '../src/domain/inventory.ts'
 import { InventoryRpc } from '../src/workers/inventory-rpc.ts'
+import { asGameId, containerId, exportItemId } from './ids.ts'
 
 const snapshot = {
 	version: 1,
@@ -12,10 +13,10 @@ const snapshot = {
 	radius: 100,
 	containers: [
 		{
-			id: 'chest',
+			id: containerId('chest'),
 			name: 'Chest',
 			kind: 'chest',
-			items: [{ id: 'ore', name: 'Ore', qty: 17 }],
+			items: [{ id: exportItemId('ore'), name: 'Ore', qty: 17 }],
 		},
 	],
 }
@@ -33,7 +34,7 @@ it.effect(
 			const codec = Schema.toCodecJson(rpc.payloadSchema)
 			const encoded = yield* Schema.encodeEffect(codec)({
 				file,
-				gameId: 'enshrouded',
+				gameId: asGameId('enshrouded'),
 			})
 			const decoded = yield* Schema.decodeUnknownEffect(codec)(encoded)
 			expect(decoded.file).toBe(file)
@@ -50,13 +51,13 @@ it.effect(
 			expect(
 				yield* readInventoryFile(
 					new File([atLimit], 'inventory.json'),
-					'enshrouded'
+					asGameId('enshrouded')
 				)
 			).toEqual(snapshot)
 			expect(
 				yield* readInventoryFile(
 					new File([atLimit, ' '], 'too-big.json'),
-					'enshrouded'
+					asGameId('enshrouded')
 				).pipe(Effect.flip)
 			).toBe(
 				'This file is larger than 5 MB. Choose an inventory export, not a world save.'
@@ -64,7 +65,9 @@ it.effect(
 			const unreadable = new File([], 'unreadable.json')
 			unreadable.text = () => Promise.reject(new Error('Read failed'))
 			expect(
-				yield* readInventoryFile(unreadable, 'enshrouded').pipe(Effect.flip)
+				yield* readInventoryFile(unreadable, asGameId('enshrouded')).pipe(
+					Effect.flip
+				)
 			).toBe('Could not read this file. Choose it again.')
 		})
 )

@@ -1,23 +1,26 @@
-import type { PlanNode } from '#domain/plan'
+import type { CraftNode } from '#domain/plan'
 import { Recipe } from '#domain/Recipe'
 import { stepDuration } from '#domain/time'
 import { Duration, Schema } from 'effect'
 import { describe, expect, it } from 'vitest'
 
-const step = (crafts: number, time?: Duration.Duration): PlanNode => ({
-	item: 'Bars',
+import { itemId, recipeId } from '../ids.ts'
+
+const step = (crafts: number, time?: Duration.Duration): CraftNode => ({
+	kind: 'craft',
+	item: itemId('Bars'),
 	needed: crafts * 10,
 	fromInventory: 0,
 	recipe: {
-		id: 'bars',
-		output: { item: 'Bars', qty: 10 },
+		id: recipeId('bars'),
+		output: { item: itemId('Bars'), qty: 10 },
 		inputs: [],
 		stations: ['Smelter'],
 		...(time ? { time } : {}),
 	},
 	crafts,
 	surplus: 0,
-	gather: 0,
+	groupInventory: [],
 })
 
 describe('craft times', () => {
@@ -67,7 +70,7 @@ describe('craft times', () => {
 		)
 		expect(stepDuration(step(3, Duration.zero), 100)).toEqual(Duration.zero)
 		expect(stepDuration(step(3), 100)).toEqual(Duration.zero)
-		const gathered = { ...step(0), recipe: undefined }
+		const gathered = { crafts: 0 }
 		expect(stepDuration(gathered, 100)).toEqual(Duration.zero)
 	})
 })

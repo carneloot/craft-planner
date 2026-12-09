@@ -8,8 +8,10 @@ import {
 	workstationLabels,
 	workstationOutput,
 } from '#domain/inventory'
-import { itemName } from '#domain/Recipe'
+import { GameId, ItemId, itemName } from '#domain/Recipe'
+import { RoomId } from '#domain/room'
 import { GetGame } from '#queries/GetGame'
+import { GetPlan } from '#queries/GetPlan'
 import {
 	InventoryLiveSelection,
 	isInventoryReload,
@@ -17,7 +19,15 @@ import {
 } from '#state/inventoryLive'
 import { Rooms, roomState, SetRoomLiveSync } from '#state/Rooms'
 import { SavedPlans, SetLiveInventory } from '#state/SavedPlans'
-import { DateTime, Duration, Effect, Schedule, Schema, Stream } from 'effect'
+import {
+	DateTime,
+	Duration,
+	Effect,
+	Record as Rec,
+	Schedule,
+	Schema,
+	Stream,
+} from 'effect'
 import { AsyncResult, Atom } from 'effect/reactivity'
 import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
@@ -27,7 +37,7 @@ import { Button as FluidButton } from '../fluid/components/button'
 import { Input } from '../fluid/components/input'
 import { InventoryImport } from './InventoryImport.ts'
 import { ItemPicker } from './ItemPicker.ts'
-import { indexFor, planFor } from './plans.ts'
+import { planArgs } from './plans.ts'
 import { parseQty, QtyInput } from './ui.ts'
 
 const PAGE_SIZE = 40
@@ -38,8 +48,8 @@ const InventoryMessage = UiSchema.TaggedEnum({
 	Searched: { value: Schema.String },
 	Filtered: { onlyPlan: Schema.Boolean },
 	Paged: { page: Schema.Number },
-	PickedItem: { item: Schema.String },
-	UpdatedOwned: { item: Schema.String, value: Schema.String },
+	PickedItem: { item: ItemId },
+	UpdatedOwned: { item: ItemId, value: Schema.String },
 	RequestedClear: {},
 	CancelledClear: {},
 	ConfirmedClear: {},
@@ -48,12 +58,12 @@ const InventoryMessage = UiSchema.TaggedEnum({
 	StartedLive: { connection: InventoryLiveSelection },
 	ClaimedLive: {
 		connection: InventoryLiveSelection,
-		roomId: Schema.NullOr(Schema.String),
+		roomId: Schema.NullOr(RoomId),
 		error: Schema.NullOr(Schema.String),
 	},
 	RoomChanged: {},
 	ReclaimedLive: {
-		roomId: Schema.NullOr(Schema.String),
+		roomId: Schema.NullOr(RoomId),
 		error: Schema.NullOr(Schema.String),
 	},
 	StoppedLive: {},
@@ -115,7 +125,7 @@ const InventoryContent = Html.component({
 	name: 'Inventory',
 	restore: false,
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		/** Whether the page is open; leaving it drops a pending clear or import. */
 		shown: Schema.Boolean,
 	}),
@@ -126,7 +136,7 @@ const InventoryContent = Html.component({
 		importing: Schema.Boolean,
 		liveSetup: Schema.Boolean,
 		live: Schema.NullOr(InventoryLiveSelection),
-		liveRoomId: Schema.NullOr(Schema.String),
+		liveRoomId: Schema.NullOr(RoomId),
 		claiming: Schema.Boolean,
 		generation: Schema.Number,
 		sequence: Schema.Number,
@@ -153,6 +163,10 @@ const InventoryContent = Html.component({
 	},
 	queries: {
 		game: { query: GetGame, args: ({ props }) => ({ id: props.gameId }) },
+		plan: {
+			query: GetPlan,
+			args: ({ props, reads }) => planArgs(props.gameId, reads.saved),
+		},
 	},
 }).make({
 	init: () => ({
@@ -613,7 +627,7 @@ const InventoryContent = Html.component({
 		const game = AsyncResult.isSuccess(h.queries.game)
 			? h.queries.game.value
 			: undefined
-		const nameOf = (item: string) => itemName(game, item)
+		const nameOf = (item: ItemId) => itemName(game, item)
 		const pauseReason = pauseReasonFor(sync, disconnected)
 		const recovery = disconnected
 			? model.live
@@ -629,14 +643,12 @@ const InventoryContent = Html.component({
 			: 'Waiting for the first accepted game update…'
 		const canClear =
 			!readOnly &&
-			Object.entries(saved.inventory).some(
+			Rec.toEntries(saved.inventory).some(
 				([item, qty]) => qty > 0 && !Object.hasOwn(retained, item)
 			)
 		const planItems = new Set(
-			AsyncResult.isSuccess(h.queries.game)
-				? planFor(indexFor(h.queries.game.value), saved).nodes.map(
-						(node) => node.item
-					)
+			AsyncResult.isSuccess(h.queries.plan)
+				? h.queries.plan.value.nodes.map((node) => node.item)
 				: []
 		)
 		for (const item of planItems)
@@ -652,7 +664,7 @@ const InventoryContent = Html.component({
 				inPlan: output !== undefined && planItems.has(output),
 			}
 		})
-		const items = [...new Set([...Object.keys(saved.inventory), ...planItems])]
+		const items = [...new Set([...Rec.keys(saved.inventory), ...planItems])]
 			.filter(
 				(item) =>
 					(!game?.ingredientGroups?.[item] ||

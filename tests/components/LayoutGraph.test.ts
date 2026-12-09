@@ -20,7 +20,7 @@ it('keeps ELK routes and labels attached to their edges across branches and long
 	const elk = new ELK()
 	const result = await layoutGraph(elk, graph)
 	expect(await layoutGraph(elk, graph)).toEqual(result)
-	expect(result.key).toBe(JSON.stringify(graph))
+	expect(result.graph).toEqual(graph)
 	expect(Object.keys(result.positions).sort()).toEqual([...graph.nodes].sort())
 	expect(result.positions.Stool!.x).toBe(result.positions.Helmet!.x)
 	expect(result.positions.Ore!.x).toBeLessThan(result.positions.Bars!.x)

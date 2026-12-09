@@ -1,29 +1,38 @@
+import { Record as Rec, Schema } from 'effect'
 import solver from 'javascript-lp-solver'
 
-import type {
-	IngredientGroup,
-	IngredientGroups,
-	Recipe,
+import {
+	type IngredientGroup,
+	type IngredientGroups,
+	ItemId,
+	type Recipe,
 	Stack,
 } from './Recipe.ts'
 
-export interface IngredientNeed extends Stack {
-	/** Number of recipe batches, before summing demand across consumers. */
-	readonly batches?: number
-	readonly consumer?: string
-}
+/** The item whose recipe asks for an ingredient; '' is a group target. */
+export const Consumer = Schema.Union([ItemId, Schema.Literal('')])
+export type Consumer = typeof Consumer.Type
 
+export const IngredientNeed = Schema.Struct({
+	...Stack.fields,
+	/** Number of recipe batches, before summing demand across consumers. */
+	batches: Schema.optionalKey(Schema.Number),
+	consumer: Schema.optionalKey(Consumer),
+})
+export type IngredientNeed = typeof IngredientNeed.Type
+
+/** The allocator's working record, filled in place as it solves. */
 export interface IngredientAllocation {
 	/** Covered requirement units, which need not equal the native item count. */
 	qty: number
 	stocks: Stack[]
-	consumers: Map<string, Stack[]>
+	consumers: Map<Consumer, Stack[]>
 }
 
 /** Batch groups derive membership from their costs instead of storing it twice. */
 export function groupMembers(
 	group: IngredientGroup | undefined
-): ReadonlyArray<string> {
+): ReadonlyArray<ItemId> {
 	if (!group) return []
 	return group.mode !== 'batches'
 		? group.members
@@ -36,7 +45,20 @@ export function groupMembers(
 			]
 }
 
-/** Native costs for one recipe input, before multiplying by recipe batches. */
+/** A batch group is used at a quantity its data has no verified costs for. */
+export class MissingGroupCost extends Schema.TaggedError<MissingGroupCost>()(
+	'MissingGroupCost',
+	{ group: ItemId, qty: Schema.Number }
+) {
+	override get message() {
+		return `No verified costs for ${this.group} at required quantity ${this.qty}`
+	}
+}
+
+/**
+ * Native costs for one recipe input, before multiplying by recipe batches.
+ * Throws MissingGroupCost; planCrafting turns it into a failed Result.
+ */
 export function ingredientOptions(
 	input: Stack,
 	groups: IngredientGroups = {}
@@ -46,10 +68,7 @@ export function ingredientOptions(
 	if (group.mode !== 'batches')
 		return group.members.map((item) => ({ item, qty: input.qty }))
 	const costs = group.costs[String(input.qty)]
-	if (!costs)
-		throw new Error(
-			`No verified costs for ${input.item} at required quantity ${input.qty}`
-		)
+	if (!costs) throw new MissingGroupCost({ group: input.item, qty: input.qty })
 	return costs
 }
 
@@ -74,14 +93,14 @@ export function recipeIngredients(
  */
 export function allocateIngredients(
 	inputs: ReadonlyArray<IngredientNeed>,
-	inventory: Readonly<Record<string, number>>,
+	inventory: Readonly<Record<ItemId, number>>,
 	groups: IngredientGroups = {}
-): Map<string, IngredientAllocation> {
-	const demand = new Map<string, number>()
+): Map<ItemId, IngredientAllocation> {
+	const demand = new Map<ItemId, number>()
 	for (const { item, qty } of inputs)
 		demand.set(item, (demand.get(item) ?? 0) + qty)
-	const remaining = new Map(Object.entries(inventory))
-	const result = new Map<string, IngredientAllocation>()
+	const remaining = new Map(Rec.toEntries(inventory))
+	const result = new Map<ItemId, IngredientAllocation>()
 	for (const [item, qty] of demand) {
 		const allocation: IngredientAllocation = {
 			qty: 0,
@@ -101,7 +120,7 @@ export function allocateIngredients(
 	const solve = (covered?: number) => {
 		const model = new solver.Model().maximize()
 		const coverage = covered === undefined ? undefined : model.equal(covered)
-		const stockLimits = new Map<string, ReturnType<typeof model.smallerThan>>()
+		const stockLimits = new Map<ItemId, ReturnType<typeof model.smallerThan>>()
 		const choices = inputs.flatMap((input) => {
 			const group = groups[input.item]
 			if (!group || input.qty <= 0) return []

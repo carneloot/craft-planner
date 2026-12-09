@@ -1,4 +1,10 @@
-import { InventoryBase, InventorySnapshot } from '#domain/inventory'
+import {
+	ContainerId,
+	ExportItemId,
+	InventoryBase,
+	InventorySnapshot,
+} from '#domain/inventory'
+import { GameId, ItemId } from '#domain/Recipe'
 import { DateTime, Effect, Predicate, Schema } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import {
@@ -65,9 +71,9 @@ export const InventoryLiveSelection = Schema.Struct({
 	source: InventorySource,
 	session: Schema.String,
 	base: Schema.optionalKey(InventoryBase),
-	selected: Schema.Array(Schema.String),
+	selected: Schema.Array(ContainerId),
 	includeBackpack: Schema.Boolean,
-	aliases: Schema.Record(Schema.String, Schema.String),
+	aliases: Schema.Record(ExportItemId, ItemId),
 })
 
 /** Only the exporter's known session format can establish continuity across reloads. */
@@ -106,7 +112,7 @@ const folderReadError = (error: unknown) => {
 
 export const readLiveInventory = Effect.fn('readLiveInventory')(function* (
 	source: typeof InventorySource.Type,
-	gameId: string
+	gameId: GameId
 ) {
 	const snapshot = yield* source.kind === 'folder'
 		? Effect.gen(function* () {

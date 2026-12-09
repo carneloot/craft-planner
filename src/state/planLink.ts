@@ -54,8 +54,8 @@ const LinkedPlan = Schema.Struct({
 	settings: Schema.optionalKey(GameSettings),
 })
 
-/** Owned counts of 0 mean the same as none. */
-const CompactPlan = LinkedPlan.pipe(
+/** Owned counts of 0 mean the same as none. Works on the encoded plan, so IDs are plain strings. */
+const CompactPlan = Schema.toEncoded(LinkedPlan).pipe(
 	Schema.decodeTo(
 		LinkedPlan,
 		SchemaTransformation.transform({

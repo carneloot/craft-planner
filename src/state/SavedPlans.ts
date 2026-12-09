@@ -1,6 +1,8 @@
 import { InventorySync } from '#domain/inventory'
-import { Stack } from '#domain/Recipe'
-import { Effect, Schema } from 'effect'
+import { IngredientChoice } from '#domain/planning/policy'
+import { GameId, ItemId, RecipeId, Stack } from '#domain/Recipe'
+import { RoomId } from '#domain/room'
+import { Effect, Equal, Schema } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { Command, UiAtom } from 'effect/ui'
@@ -11,15 +13,13 @@ import { inventoryChanges, roomState, roomWriter } from './Rooms.ts'
 export const SavedPlan = Schema.Struct({
 	targets: Schema.Array(Stack),
 	/** Recipe ID per item, for items with several recipes. */
-	recipeChoice: Schema.Record(Schema.String, Schema.String),
+	recipeChoice: Schema.Record(ItemId, RecipeId),
 	/** Native item to craft per ingredient group; absent in older plans. */
-	ingredientChoice: Schema.optionalKey(
-		Schema.Record(Schema.String, Schema.String)
-	),
+	ingredientChoice: Schema.optionalKey(Schema.Record(ItemId, IngredientChoice)),
 	/** Items gathered even though they have a recipe. */
-	gather: Schema.Array(Schema.String),
+	gather: Schema.Array(ItemId),
 	/** Items already owned. */
-	inventory: Schema.Record(Schema.String, Schema.Number),
+	inventory: Schema.Record(ItemId, Schema.Number),
 })
 export type SavedPlan = Schema.Schema.Type<typeof SavedPlan>
 
@@ -35,7 +35,7 @@ export const browserStorage = Atom.runtime(
 )
 
 /** Solo inventory stays in this browser, even while a room is open. */
-export const localPlans = Atom.family((gameId: string) =>
+export const localPlans = Atom.family((gameId: GameId) =>
 	Atom.kvs({
 		runtime: browserStorage,
 		key: `craft-planner:2:${gameId}`,
@@ -44,11 +44,17 @@ export const localPlans = Atom.family((gameId: string) =>
 	}).pipe(Atom.keepAlive)
 )
 
+export const PlanTabId = Schema.String.pipe(Schema.brand('PlanTabId'))
+export type PlanTabId = typeof PlanTabId.Type
+
+/** The first tab, which keeps using the existing saved plan storage. */
+const defaultTab = PlanTabId.make('default')
+
 const SavedPlanTabs = Schema.Struct({
-	activeId: Schema.String,
+	activeId: PlanTabId,
 	tabs: Schema.Array(
 		Schema.Struct({
-			id: Schema.String,
+			id: PlanTabId,
 			name: Schema.String,
 			/** The original tab keeps using the existing saved plan storage. */
 			plan: Schema.optionalKey(SavedPlan),
@@ -58,14 +64,14 @@ const SavedPlanTabs = Schema.Struct({
 
 /** Inventory remains in localPlans, independently of the selected plan tab. */
 export const PlanTabs = UiAtom.family(
-	Atom.family((gameId: string) =>
+	Atom.family((gameId: GameId) =>
 		Atom.kvs({
 			runtime: browserStorage,
 			key: `craft-planner:2:${gameId}:tabs`,
 			schema: SavedPlanTabs,
 			defaultValue: () => ({
-				activeId: 'default',
-				tabs: [{ id: 'default', name: 'Plan 1' }],
+				activeId: defaultTab,
+				tabs: [{ id: defaultTab, name: 'Plan 1' }],
 			}),
 		}).pipe(Atom.keepAlive)
 	),
@@ -74,7 +80,7 @@ export const PlanTabs = UiAtom.family(
 
 /** Targets and preferences stay personal; only inventory comes from the room. */
 export const SavedPlans = UiAtom.family(
-	Atom.family((gameId: string) =>
+	Atom.family((gameId: GameId) =>
 		Atom.writable(
 			(get): SavedPlan => {
 				const local = get(localPlans(gameId))
@@ -90,7 +96,7 @@ export const SavedPlans = UiAtom.family(
 				const room = ctx.get(roomState(gameId))
 				const local = ctx.get(localPlans(gameId))
 				const tabs = ctx.get(PlanTabs.family(gameId))
-				if (tabs.activeId === 'default') {
+				if (tabs.activeId === defaultTab) {
 					ctx.set(localPlans(gameId), {
 						...next,
 						inventory: room.id === null ? next.inventory : local.inventory,
@@ -127,9 +133,9 @@ export class SetLiveInventory extends Command.Service<SetLiveInventory>()(
 	'SetLiveInventory',
 	{
 		args: {
-			gameId: Schema.String,
-			roomId: Schema.NullOr(Schema.String),
-			inventory: Schema.Record(Schema.String, Schema.Number),
+			gameId: GameId,
+			roomId: Schema.NullOr(RoomId),
+			inventory: Schema.Record(ItemId, Schema.Number),
 			inventorySync: InventorySync,
 		},
 	}
@@ -148,8 +154,7 @@ export class SetLiveInventory extends Command.Service<SetLiveInventory>()(
 						const changes = inventoryChanges(room.inventory, inventory)
 						if (
 							Object.keys(changes).length > 0 ||
-							JSON.stringify(inventorySync) !==
-								JSON.stringify(room.inventorySync)
+							!Equal.equals(inventorySync, room.inventorySync)
 						)
 							registry.get(roomWriter(gameId))?.(changes, 'live', inventorySync)
 					}

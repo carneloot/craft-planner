@@ -7,14 +7,15 @@ import {
 	wikiIngredientGroups,
 	wikiIngredientGroupsUnresolved,
 } from '../../scripts/enshrouded-item-mapping.ts'
+import { itemId } from '../ids.ts'
 
 const game = Schema.decodeUnknownSync(GameData)(bundled)
 
 describe('bundled Enshrouded ingredient groups', () => {
 	it('includes the verified unit alternatives for Piscine Ivory Dust', () => {
-		expect(game.ingredientGroups?.['group:any-fish-parts']).toEqual({
+		expect(game.ingredientGroups?.[itemId('group:any-fish-parts')]).toEqual({
 			mode: 'oneKind',
-			members: ['2352305513', '2244383765'], // Fish Teeth, Fish Bones
+			members: [itemId('2352305513'), itemId('2244383765')], // Fish Teeth, Fish Bones
 		})
 		expect(
 			game.recipes.find((recipe) => recipe.id === 'Piscine Ivory Dust1')
@@ -51,30 +52,30 @@ describe('bundled Enshrouded ingredient groups', () => {
 	})
 
 	it('owns exactly five verified batch cost tables with native item identities', () => {
-		expect(game.ingredientGroups?.['group:any-critter-parts']).toEqual({
+		expect(game.ingredientGroups?.[itemId('group:any-critter-parts')]).toEqual({
 			mode: 'batches',
 			costs: {
 				'3': [
-					{ item: '3264892278', qty: 8 },
-					{ item: '1611805749', qty: 3 },
+					{ item: itemId('3264892278'), qty: 8 },
+					{ item: itemId('1611805749'), qty: 3 },
 				],
 			},
 		})
-		expect(game.ingredientGroups?.['group:any-gold-source']).toEqual({
+		expect(game.ingredientGroups?.[itemId('group:any-gold-source')]).toEqual({
 			mode: 'batches',
 			costs: {
 				'20': [
-					{ item: '2715107589', qty: 20 },
-					{ item: '2141541288', qty: 16 },
+					{ item: itemId('2715107589'), qty: 20 },
+					{ item: itemId('2141541288'), qty: 16 },
 				],
 			},
 		})
-		expect(game.ingredientGroups?.['group:any-venom']).toEqual({
+		expect(game.ingredientGroups?.[itemId('group:any-venom')]).toEqual({
 			mode: 'batches',
 			costs: {
 				'2': [
-					{ item: '2632607216', qty: 4 },
-					{ item: '3610183331', qty: 2 },
+					{ item: itemId('2632607216'), qty: 4 },
+					{ item: itemId('3610183331'), qty: 2 },
 				],
 			},
 		})
@@ -87,7 +88,9 @@ describe('bundled Enshrouded ingredient groups', () => {
 			'417655603',
 			'2135602472',
 		]
-		expect(game.ingredientGroups?.['group:any-archaic-essence']).toEqual({
+		expect(
+			game.ingredientGroups?.[itemId('group:any-archaic-essence')]
+		).toEqual({
 			mode: 'batches',
 			costs: {
 				'1': [5, 4, 4, 3, 3, 2, 1].map((qty, index) => ({
@@ -140,7 +143,7 @@ describe('bundled Enshrouded ingredient groups', () => {
 			}
 		expect(resolved.sort()).toEqual(Object.keys(expected).sort())
 		// Two Goalpost batches must not select the table for one Workbench batch.
-		const essence = game.ingredientGroups?.['group:any-archaic-essence']
+		const essence = game.ingredientGroups?.[itemId('group:any-archaic-essence')]
 		if (essence?.mode !== 'batches')
 			throw new Error('Missing essence batch group')
 		expect(essence.costs['1']?.[0]?.qty).toBe(5)
@@ -153,7 +156,7 @@ describe('bundled Enshrouded ingredient groups', () => {
 				expect(Object.keys(input).sort()).toEqual(['item', 'qty'])
 			}
 		for (const [id, group] of Object.entries(game.ingredientGroups ?? {})) {
-			expect(game.items[id]).toBeDefined()
+			expect(game.items[itemId(id)]).toBeDefined()
 			if (group.mode === 'batches') {
 				expect(Object.keys(group).sort()).toEqual(['costs', 'mode'])
 				for (const key of Object.keys(group.costs)) {
@@ -175,7 +178,7 @@ describe('bundled Enshrouded ingredient groups', () => {
 				}
 			}
 		}
-		const sand = game.ingredientGroups?.['group:any-sand']
+		const sand = game.ingredientGroups?.[itemId('group:any-sand')]
 		if (sand?.mode !== 'oneKind') throw new Error('Missing one-kind sand group')
 		expect(sand.members).toContain('2493843175')
 		expect(sand.members).not.toContain('4113393955')

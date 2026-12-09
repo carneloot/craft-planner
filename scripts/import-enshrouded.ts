@@ -7,7 +7,11 @@ import { Duration, Schema } from 'effect'
  */
 import { writeFile } from 'node:fs/promises'
 
-import { Recipe as RecipeSchema } from '../src/domain/Recipe.ts'
+import {
+	ItemId,
+	Recipe as RecipeSchema,
+	RecipeId,
+} from '../src/domain/Recipe.ts'
 
 const API = 'https://enshrouded.wiki.gg/api.php'
 const OUTPUT = new URL('../public/games/enshrouded.json', import.meta.url)
@@ -15,9 +19,9 @@ const PAGE_SIZE = 500
 
 /** A recipe while its ingredient rows are collected. */
 interface Recipe {
-	id: string
-	output: { item: string; qty: number }
-	inputs: { item: string; qty: number }[]
+	id: RecipeId
+	output: { item: ItemId; qty: number }
+	inputs: { item: ItemId; qty: number }[]
 	stations: string[]
 	time?: Duration.Duration
 }
@@ -87,8 +91,8 @@ function groupRecipes(rows: Row[]): Recipe[] {
 		if (!recipe) {
 			const time = clean(row.CraftingTime)
 			recipe = {
-				id,
-				output: { item, qty: quantity(row.CraftedQuantity) },
+				id: RecipeId.make(id),
+				output: { item: ItemId.make(item), qty: quantity(row.CraftedQuantity) },
 				inputs: [],
 				stations: [row.Crafter, row.Workshop, row.Workshop2]
 					.map(clean)
@@ -99,7 +103,10 @@ function groupRecipes(rows: Row[]): Recipe[] {
 		}
 		const source = clean(row.SourceItem)
 		if (source)
-			recipe.inputs.push({ item: source, qty: quantity(row.SourceQuantity) })
+			recipe.inputs.push({
+				item: ItemId.make(source),
+				qty: quantity(row.SourceQuantity),
+			})
 	}
 	return [...recipes.values()]
 }
@@ -130,11 +137,13 @@ async function fetchAltarUpgrades(): Promise<Recipe[]> {
 		level: number,
 		inputs: Recipe['inputs']
 	): Recipe => ({
-		id: `${name} ${level}`,
-		output: { item: `${name} ${level}`, qty: 1 },
+		id: RecipeId.make(`${name} ${level}`),
+		output: { item: ItemId.make(`${name} ${level}`), qty: 1 },
 		inputs: [
 			...inputs,
-			...(level > 2 ? [{ item: `${name} ${level - 1}`, qty: 1 }] : []),
+			...(level > 2
+				? [{ item: ItemId.make(`${name} ${level - 1}`), qty: 1 }]
+				: []),
 		],
 		stations: ['Flame Altar'],
 	})
@@ -152,7 +161,7 @@ async function fetchAltarUpgrades(): Promise<Recipe[]> {
 				.map((part) => part.split(':').map((value) => value.trim()))
 				.filter(([item]) => item && item !== 'Survivors')
 				.map(([item, qty]) => ({
-					item: item ?? '',
+					item: ItemId.make(item ?? ''),
 					qty: quantity(qty ?? null),
 				}))
 		)
@@ -163,7 +172,7 @@ async function fetchAltarUpgrades(): Promise<Recipe[]> {
 		),
 	].map(([, level, qty, item]) =>
 		upgrade('Altar Level', Number(level), [
-			{ item: (item ?? '').trim(), qty: quantity(qty ?? null) },
+			{ item: ItemId.make((item ?? '').trim()), qty: quantity(qty ?? null) },
 		])
 	)
 	if (flame.length === 0 || altar.length === 0)

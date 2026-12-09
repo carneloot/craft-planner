@@ -1,5 +1,5 @@
 import { groupMembers } from '#domain/ingredients'
-import { type GameData, itemName } from '#domain/Recipe'
+import { type GameData, GameId, ItemId, itemName } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -19,7 +19,7 @@ type Scope = typeof Scope.Type
 
 const itemMatchers = new WeakMap<
 	GameData,
-	Record<Scope, Fuse<{ id: string; name: string }>>
+	Record<Scope, Fuse<{ id: ItemId; name: string }>>
 >()
 
 /** Items with a recipe, or every item any recipe makes or takes, by name. */
@@ -39,7 +39,7 @@ function matcherFor(game: GameData, scope: Scope) {
 			useTokenSearch: true,
 			tokenMatch: 'all' as const,
 		}
-		const entries = (items: Set<string>) =>
+		const entries = (items: Set<ItemId>) =>
 			[...items]
 				.map((id) => ({ id, name: itemName(game, id) }))
 				.sort((a, b) => a.name.localeCompare(b.name))
@@ -57,7 +57,7 @@ function matchesFor(
 	game: AsyncResult.AsyncResult<GameData, unknown>,
 	scope: Scope,
 	query: string
-): ReadonlyArray<string> {
+): ReadonlyArray<ItemId> {
 	const needle = query.trim()
 	if (!needle || !AsyncResult.isSuccess(game)) return []
 	return matcherFor(game.value, scope)
@@ -70,14 +70,14 @@ const ItemPickerMessage = UiSchema.TaggedEnum({
 	Opened: {},
 	Closed: {},
 	Cancelled: {},
-	Picked: { item: Schema.String },
-	Selected: { items: Schema.Array(Schema.String) },
+	Picked: { item: ItemId },
+	Selected: { items: Schema.Array(ItemId) },
 	Added: {},
 })
 
 export const ItemPickerEvents = UiSchema.TaggedEnum({
-	Picked: { item: Schema.String },
-	Added: { items: Schema.Array(Schema.String) },
+	Picked: { item: ItemId },
+	Added: { items: Schema.Array(ItemId) },
 })
 
 const empty = { query: '', selected: [], open: false }
@@ -89,7 +89,7 @@ const empty = { query: '', selected: [], open: false }
 export const ItemPicker = Html.component({
 	name: 'ItemPicker',
 	props: Schema.Struct({
-		gameId: Schema.String,
+		gameId: GameId,
 		scope: Scope,
 		label: Schema.String,
 		/** Shorter text for the empty field; defaults to the label. */
@@ -97,7 +97,7 @@ export const ItemPicker = Html.component({
 	}),
 	model: Schema.Struct({
 		query: Schema.String,
-		selected: Schema.Array(Schema.String),
+		selected: Schema.Array(ItemId),
 		open: Schema.Boolean,
 	}),
 	message: ItemPickerMessage,
@@ -132,7 +132,7 @@ export const ItemPicker = Html.component({
 			? h.queries.game.value
 			: undefined
 		const multiple = h.props.scope === 'craftable'
-		const entry = (item: string) => ({
+		const entry = (item: ItemId) => ({
 			value: item,
 			label: itemName(game, item),
 		})
@@ -163,9 +163,15 @@ export const ItemPicker = Html.component({
 						: reason === 'escape-key'
 							? ItemPickerMessage.Cancelled()
 							: ItemPickerMessage.Closed(),
-				onChange: (items) => ItemPickerMessage.Selected({ items }),
+				// Combobox values are the item IDs passed in `items` above.
+				onChange: (items) =>
+					ItemPickerMessage.Selected({
+						items: items.map((item) => ItemId.make(item)),
+					}),
 				onPick: (item) =>
-					item ? ItemPickerMessage.Picked({ item }) : undefined,
+					item
+						? ItemPickerMessage.Picked({ item: ItemId.make(item) })
+						: undefined,
 				footer: multiple
 					? h.div
 							.class(
