@@ -713,6 +713,20 @@ layer(uiLayer(), { buildPerTest: true })('Planner targets', (it) => {
 					{ item: 'Helmet', qty: 3 },
 					{ item: 'Barstool', qty: 2 },
 				])
+				yield* p.click(HtmlLocator.role('button', { name: 'Increase Helmet' }))
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Decrease Barstool' })
+				)
+				yield* p.click(
+					HtmlLocator.role('button', { name: 'Decrease Barstool' })
+				)
+				expect(registry.get(SavedPlans.family(game.id)).targets).toEqual([
+					{ item: 'Helmet', qty: 4 },
+					{ item: 'Barstool', qty: 0 },
+				])
+				yield* p
+					.expect(HtmlLocator.role('button', { name: 'Decrease Barstool' }))
+					.toBeDisabled()
 				yield* p.click(HtmlLocator.role('button', { name: 'Remove Helmet' }))
 				yield* p.click(HtmlLocator.role('button', { name: 'Remove Barstool' }))
 				yield* p.expect(Locator.text('Nothing planned yet.')).toExist()

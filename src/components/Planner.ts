@@ -22,7 +22,9 @@ import {
 	ChevronRight,
 	Ellipsis,
 	LocateFixed,
+	Minus,
 	Package,
+	Plus,
 	Timer,
 	X,
 } from 'lucide'
@@ -104,7 +106,7 @@ const SettleCopy = Command.make('SettleCopy', {}, () =>
 )
 
 const PlannerMessage = UiSchema.TaggedEnum({
-	AddedCraftItems: { items: Schema.Array(Schema.String), qty: Schema.Number },
+	AddedCraftItems: { items: Schema.Array(Schema.String) },
 	UpdatedTargetQty: { item: Schema.String, value: Schema.String },
 	ClickedRemoveTarget: { item: Schema.String },
 	ClickedClearTargets: {},
@@ -207,7 +209,7 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 		}
 		case 'AddedCraftItems':
 			return message.items.reduce(
-				(plan, item) => addTarget(plan, item, message.qty),
+				(plan, item) => addTarget(plan, item, 1),
 				saved
 			)
 		case 'UpdatedTargetQty':
@@ -640,6 +642,24 @@ export const Planner = Html.component({
 						},
 						onUpdate: ({ value }) => options.onInput(value),
 					})
+				/** Changes a target's quantity by one, without going below zero. */
+				const Step = (
+					target: { readonly item: string; readonly qty: number },
+					by: 1 | -1
+				) =>
+					h.span.class('sidebar-row-actions flex shrink-0').children(
+						FluidButton(h, {
+							children: Icon(by === 1 ? Plus : Minus, { className: 'size-4' }),
+							label: `${by === 1 ? 'Increase' : 'Decrease'} ${nameOf(target.item)}`,
+							variant: 'ghost',
+							size: 'icon-compact',
+							disabled: by === -1 && target.qty <= 0,
+							onPress: PlannerMessage.UpdatedTargetQty({
+								item: target.item,
+								value: String(target.qty + by),
+							}),
+						})
+					)
 				const DoneTick = (item: string) =>
 					done(item) &&
 					h.span
@@ -690,8 +710,8 @@ export const Planner = Html.component({
 									},
 									onEmit: {
 										Picked: () => undefined,
-										Added: ({ items, qty }) =>
-											PlannerMessage.AddedCraftItems({ items, qty }),
+										Added: ({ items }) =>
+											PlannerMessage.AddedCraftItems({ items }),
 									},
 								}),
 								saved.targets.length === 0
@@ -722,16 +742,18 @@ export const Planner = Html.component({
 															.attr('aria-hidden', 'true')
 															.class('text-sm text-muted-foreground')
 															.children('×'),
+														Step(target, -1),
 														Count({
 															label: `${nameOf(target.item)} quantity`,
 															value: target.qty,
-															className: 'w-12',
+															className: 'w-12 text-center',
 															onInput: (value) =>
 																PlannerMessage.UpdatedTargetQty({
 																	item: target.item,
 																	value,
 																}),
 														}),
+														Step(target, 1),
 														h.span
 															.class(
 																'sidebar-row-actions flex shrink-0 items-center'

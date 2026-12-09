@@ -11,7 +11,6 @@ import { Search } from 'lucide'
 import { Button } from '../fluid/components/button'
 import { Combobox } from '../fluid/components/combobox'
 import { Icon } from '../fluid/components/icons'
-import { Input } from '../fluid/components/input'
 
 const MAX_MATCHES = 30
 
@@ -71,21 +70,20 @@ const ItemPickerMessage = UiSchema.TaggedEnum({
 	Opened: {},
 	Closed: {},
 	Cancelled: {},
-	UpdatedQty: { value: Schema.String },
 	Picked: { item: Schema.String },
 	Selected: { items: Schema.Array(Schema.String) },
 	Added: {},
 })
 
 export const ItemPickerEvents = UiSchema.TaggedEnum({
-	Picked: { item: Schema.String, qty: Schema.Number },
-	Added: { items: Schema.Array(Schema.String), qty: Schema.Number },
+	Picked: { item: Schema.String },
+	Added: { items: Schema.Array(Schema.String) },
 })
 
-const empty = { query: '', qty: 1, selected: [], open: false }
+const empty = { query: '', selected: [], open: false }
 
 /**
- * Stages craftable items for adding together at one quantity. `all` also
+ * Stages craftable items for adding together. `all` also
  * lists base resources and reports a single item for browsing its uses.
  */
 export const ItemPicker = Html.component({
@@ -99,7 +97,6 @@ export const ItemPicker = Html.component({
 	}),
 	model: Schema.Struct({
 		query: Schema.String,
-		qty: Schema.Number,
 		selected: Schema.Array(Schema.String),
 		open: Schema.Boolean,
 	}),
@@ -117,23 +114,17 @@ export const ItemPicker = Html.component({
 			Closed: () =>
 				$.props.scope === 'craftable'
 					? $.evolve({ open: false })
-					: $.set({ ...empty, qty: $.model.qty }),
-			Cancelled: () => $.set({ ...empty, qty: $.model.qty }),
-			UpdatedQty: ({ value }) => $.evolve({ qty: Number(value) || 1 }),
+					: $.set(empty),
+			Cancelled: () => $.set(empty),
 			Selected: ({ items }) => $.evolve({ selected: items }),
 			Added: () =>
 				$.model.selected.length === 0
 					? $.model
-					: $.set({ ...empty, qty: $.model.qty }).emit(
-							ItemPickerEvents.Added({
-								items: $.model.selected,
-								qty: Math.max(1, $.model.qty),
-							})
+					: $.set(empty).emit(
+							ItemPickerEvents.Added({ items: $.model.selected })
 						),
 			Picked: ({ item }) =>
-				$.set({ ...empty, qty: $.model.qty }).emit(
-					ItemPickerEvents.Picked({ item, qty: Math.max(1, $.model.qty) })
-				),
+				$.set(empty).emit(ItemPickerEvents.Picked({ item })),
 		}),
 	view: (h, model) => {
 		const matches = matchesFor(h.queries.game, h.props.scope, model.query)
@@ -145,73 +136,60 @@ export const ItemPicker = Html.component({
 			value: item,
 			label: itemName(game, item),
 		})
-		return h.div.class('flex gap-2').children(
-			h.div.class('min-w-0 flex-1').children(
-				Combobox(h, {
-					key: `item-picker-${h.props.scope}`,
-					props: {
-						open: model.open,
-						inputValue: model.query,
-						label: h.props.label,
-						placeholder: h.props.placeholder ?? `${h.props.label}…`,
-						emptyLabel: model.query.trim()
-							? 'No matching items'
-							: 'Type to search',
-						value: '',
-						values: multiple ? model.selected : undefined,
-						items: [...new Set([...matches, ...model.selected])].map(entry),
-						filteredItems: matches.map(entry),
-					},
-					icon: Icon(Search),
-					onType: (text, reason) =>
-						multiple && reason === 'input-clear'
-							? undefined
-							: ItemPickerMessage.Typed({ text }),
-					onOpenChange: (open, reason) =>
-						open
-							? ItemPickerMessage.Opened()
-							: reason === 'escape-key'
-								? ItemPickerMessage.Cancelled()
-								: ItemPickerMessage.Closed(),
-					onChange: (items) => ItemPickerMessage.Selected({ items }),
-					onPick: (item) =>
-						item ? ItemPickerMessage.Picked({ item }) : undefined,
-					footer: multiple
-						? h.div
-								.class(
-									'flex shrink-0 items-center justify-between gap-2 border-t border-border p-2'
+		return h.div.class('min-w-0').children(
+			Combobox(h, {
+				key: `item-picker-${h.props.scope}`,
+				props: {
+					open: model.open,
+					inputValue: model.query,
+					label: h.props.label,
+					placeholder: h.props.placeholder ?? `${h.props.label}…`,
+					emptyLabel: model.query.trim()
+						? 'No matching items'
+						: 'Type to search',
+					value: '',
+					values: multiple ? model.selected : undefined,
+					items: [...new Set([...matches, ...model.selected])].map(entry),
+					filteredItems: matches.map(entry),
+				},
+				icon: Icon(Search),
+				onType: (text, reason) =>
+					multiple && reason === 'input-clear'
+						? undefined
+						: ItemPickerMessage.Typed({ text }),
+				onOpenChange: (open, reason) =>
+					open
+						? ItemPickerMessage.Opened()
+						: reason === 'escape-key'
+							? ItemPickerMessage.Cancelled()
+							: ItemPickerMessage.Closed(),
+				onChange: (items) => ItemPickerMessage.Selected({ items }),
+				onPick: (item) =>
+					item ? ItemPickerMessage.Picked({ item }) : undefined,
+				footer: multiple
+					? h.div
+							.class(
+								'flex shrink-0 items-center justify-between gap-2 border-t border-border p-2'
+							)
+							.children(
+								h.span
+									.class('text-xs text-muted-foreground')
+									.children(`${model.selected.length} selected`),
+								h.div.class('flex gap-2').children(
+									Button(h, {
+										children: 'Cancel',
+										variant: 'tertiary',
+										onPress: ItemPickerMessage.Cancelled(),
+									}),
+									Button(h, {
+										children: 'Add',
+										disabled: model.selected.length === 0,
+										onPress: ItemPickerMessage.Added(),
+									})
 								)
-								.children(
-									h.span
-										.class('text-xs text-muted-foreground')
-										.children(`${model.selected.length} selected`),
-									h.div.class('flex gap-2').children(
-										Button(h, {
-											children: 'Cancel',
-											variant: 'tertiary',
-											onPress: ItemPickerMessage.Cancelled(),
-										}),
-										Button(h, {
-											children: 'Add',
-											disabled: model.selected.length === 0,
-											onPress: ItemPickerMessage.Added(),
-										})
-									)
-								)
-						: undefined,
-				})
-			),
-			h.props.scope === 'craftable' &&
-				h.span.class('w-24 shrink-0').children(
-					Input(h, {
-						id: 'item-picker-qty',
-						type: 'number',
-						min: 1,
-						ariaLabel: 'Quantity',
-						value: String(model.qty),
-						onInput: (value) => ItemPickerMessage.UpdatedQty({ value }),
-					})
-				)
+							)
+					: undefined,
+			})
 		)
 	},
 })
