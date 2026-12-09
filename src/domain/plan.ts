@@ -1,6 +1,6 @@
-import { groupMembers } from './ingredients.ts'
 import type { Catalog } from './planning/catalog.ts'
 import { expandPlan } from './planning/expand.ts'
+import { hasCraftableShortfall, reservationsOf } from './planning/groups.ts'
 import type { PlanChoices } from './planning/policy.ts'
 import type { Recipe, Stack } from './Recipe.ts'
 
@@ -63,15 +63,13 @@ export function planCrafting(
 	targets: ReadonlyArray<Stack>,
 	options: PlanOptions
 ): Plan {
-	const stockPlan = expandPlan(catalog, targets, options)
-	return stockPlan.nodes.some(
-		(node) =>
-			node.gather > 0 &&
-			!options.gather.includes(node.item) &&
-			groupMembers(catalog.groups[node.item]).some((item) =>
-				catalog.recipes.has(item)
+	const stockRound = expandPlan(catalog, targets, options)
+	return hasCraftableShortfall(stockRound, catalog, options)
+		? expandPlan(
+				catalog,
+				targets,
+				options,
+				reservationsOf(stockRound, catalog.groups)
 			)
-	)
-		? expandPlan(catalog, targets, options, stockPlan)
-		: stockPlan
+		: stockRound
 }

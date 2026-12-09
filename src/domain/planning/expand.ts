@@ -1,32 +1,36 @@
-import { allocateIngredients, type IngredientNeed } from '../ingredients.ts'
+import type { IngredientNeed } from '../ingredients.ts'
 import type { Plan, PlanEdge, PlanNode, PlanOptions } from '../plan.ts'
 import type { Stack } from '../Recipe.ts'
 import type { Catalog } from './catalog.ts'
+import {
+	allocateGroups,
+	groupCraftInputs,
+	resolveGroup,
+	type StockReservations,
+} from './groups.ts'
 import { stockLedger } from './ledger.ts'
 import { craftingOrder } from './order.ts'
 import { recipePolicy } from './policy.ts'
-import { groupUnits } from './units.ts'
 
-/** Reserve exact and shared stock before adding recipes for group shortfalls. */
+/**
+ * One planning round. Without reservations it is the stock round: exact
+ * requirements take owned stock, then all groups share what is left. With the
+ * stock round's reservations it is the craft round: that stock stays reserved
+ * and recipes are added for group shortfalls.
+ */
 export function expandPlan(
 	catalog: Catalog,
 	targets: ReadonlyArray<Stack>,
 	options: PlanOptions,
-	stockPlan?: Plan
+	reservations?: StockReservations
 ): Plan {
 	const { groups } = catalog
-	const { recipeFor, craftOption } = recipePolicy(catalog, options)
+	const policy = recipePolicy(catalog, options)
 	const inputsFor = (item: string): ReadonlyArray<Stack> => {
 		const group = groups[item]
-		if (!stockPlan || !group) return recipeFor(item)?.inputs ?? []
-		const costs =
-			group.mode === 'batches' ? Object.keys(group.costs).map(Number) : [1]
-		return costs.flatMap((qty) => {
-			const option = craftOption({ item, qty })
-			return option ? [option] : []
-		})
+		if (!reservations || !group) return policy.recipeFor(item)?.inputs ?? []
+		return groupCraftInputs(item, group, policy)
 	}
-
 	const { order, isCyclic } = craftingOrder(targets, inputsFor)
 
 	const needed = new Map<string, number>()
@@ -34,20 +38,24 @@ export function expandPlan(
 	const add = (map: Map<string, number>, item: string, qty: number) =>
 		map.set(item, (map.get(item) ?? 0) + qty)
 	for (const target of targets) add(needed, target.item, target.qty)
+	// A cycle's ingredient is gathered where it loops, not crafted again.
+	const demand = (consumer: string, item: string, qty: number) =>
+		add(isCyclic(consumer, item) ? extraGather : needed, item, qty)
+	const groupTargets = (item?: string): IngredientNeed[] =>
+		targets
+			.filter((target) =>
+				item === undefined
+					? Object.hasOwn(groups, target.item)
+					: target.item === item
+			)
+			.map((target) => ({ ...target, consumer: '' }))
 
 	const nodes: PlanNode[] = []
 	const edges: PlanEdge[] = []
 	const stock = stockLedger(options.inventory)
-	// Preserve the first pass's exact requirements and global group allocation.
-	// Newly discovered group inputs may only claim stock left after those needs.
-	const reservedGroups = new Map<string, PlanNode>()
-	for (const node of stockPlan?.nodes ?? []) {
-		if (!groups[node.item]) stock.hold(node.item, node.fromInventory)
-		else {
-			reservedGroups.set(node.item, node)
-			stock.remove(node.inventoryUsed ?? [])
-		}
-	}
+	for (const [item, qty] of reservations?.exact ?? []) stock.hold(item, qty)
+	for (const reserved of reservations?.groups.values() ?? [])
+		stock.remove(reserved.stock)
 	const groupNodes: PlanNode[] = []
 	const groupNeeds: IngredientNeed[] = []
 	for (const item of order) {
@@ -59,7 +67,7 @@ export function expandPlan(
 			? 0
 			: Math.min(options.inProgress?.[item] ?? 0, need - fromInventory)
 		const missing = need - fromInventory - fromInProgress
-		const recipe = recipeFor(item)
+		const recipe = policy.recipeFor(item)
 		if (!recipe) {
 			const node: PlanNode = {
 				item,
@@ -72,70 +80,34 @@ export function expandPlan(
 			}
 			nodes.push(node)
 			if (isGroup) groupNodes.push(node)
-			if (isGroup && stockPlan) {
-				const reserved = reservedGroups.get(item)
-				// The empty consumer key tracks group targets alongside recipe inputs.
-				const needs: IngredientNeed[] = [
-					...groupNeeds.filter((input) => input.item === item),
-					...targets
-						.filter((target) => target.item === item)
-						.map((target) => ({ ...target, consumer: '' })),
-				].filter((input) => input.qty > 0)
-				const stocksFor = (input: IngredientNeed) =>
-					reserved?.inventoryByConsumer?.[input.consumer ?? ''] ?? []
-				const covered = (input: IngredientNeed, stocks: ReadonlyArray<Stack>) =>
-					groupUnits(item, input.qty / (input.batches ?? 1), stocks, groups)
-				const outstanding = needs
-					.map((input) => {
-						const qty = input.qty - covered(input, stocksFor(input))
-						return {
-							...input,
-							qty,
-							batches: ((input.batches ?? 1) * qty) / input.qty,
-						}
-					})
-					.filter((input) => input.qty > 0)
-				const allocated = allocateIngredients(
-					outstanding,
+			if (isGroup && reservations) {
+				const resolved = resolveGroup(
+					item,
+					[
+						...groupNeeds.filter((input) => input.item === item),
+						...groupTargets(item),
+					].filter((input) => input.qty > 0),
+					reservations.groups.get(item),
 					stock.free(),
-					groups
-				).get(item)
-				node.inventoryUsed = [
-					...(reserved?.inventoryUsed ?? []),
-					...(allocated?.stocks ?? []),
-				]
-				node.inventoryByConsumer = Object.fromEntries(
-					needs.map((input) => [
-						input.consumer ?? '',
-						[
-							...stocksFor(input),
-							...(allocated?.consumers.get(input.consumer ?? '') ?? []),
-						],
-					])
+					groups,
+					policy
 				)
-				node.fromInventory =
-					(reserved?.fromInventory ?? 0) + (allocated?.qty ?? 0)
+				stock.remove(resolved.added)
+				node.inventoryUsed = resolved.reserved.stock
+				node.inventoryByConsumer = resolved.reserved.byConsumer
+				node.fromInventory = resolved.reserved.fromInventory
 				node.gather = need - node.fromInventory
 				node.fromCrafting = 0
-				stock.remove(allocated?.stocks ?? [])
-				for (const input of outstanding) {
-					const stocks = allocated?.consumers.get(input.consumer ?? '') ?? []
-					const missing = input.qty - covered(input, stocks)
-					if (missing <= 0) continue
-					const perBatch = input.qty / (input.batches ?? 1)
-					const option = craftOption({ item, qty: perBatch })
-					if (!option) continue
-					const qty = (missing / perBatch) * option.qty
+				for (const craft of resolved.crafts) {
 					edges.push({
-						from: option.item,
+						from: craft.item,
 						to: item,
-						qty,
-						...(input.consumer ? { consumer: input.consumer } : {}),
+						qty: craft.qty,
+						...(craft.consumer ? { consumer: craft.consumer } : {}),
 					})
-					if (isCyclic(item, option.item)) add(extraGather, option.item, qty)
-					else add(needed, option.item, qty)
-					node.fromCrafting += missing
-					node.gather -= missing
+					demand(item, craft.item, craft.qty)
+					node.fromCrafting += craft.units
+					node.gather -= craft.units
 				}
 			}
 			continue
@@ -146,8 +118,7 @@ export function expandPlan(
 			if (Object.hasOwn(groups, input.item))
 				groupNeeds.push({ ...input, qty, batches: crafts, consumer: item })
 			edges.push({ from: input.item, to: item, qty })
-			if (isCyclic(item, input.item)) add(extraGather, input.item, qty)
-			else add(needed, input.item, qty)
+			demand(item, input.item, qty)
 		}
 		nodes.push({
 			item,
@@ -161,23 +132,17 @@ export function expandPlan(
 		})
 	}
 
-	if (!stockPlan) {
-		const allocated = allocateIngredients(
-			[
-				...groupNeeds,
-				...targets
-					.filter((target) => Object.hasOwn(groups, target.item))
-					.map((target) => ({ ...target, consumer: '' })),
-			],
+	if (!reservations) {
+		const reservedFor = allocateGroups(
+			[...groupNeeds, ...groupTargets()],
 			stock.free(),
 			groups
 		)
 		for (const node of groupNodes) {
-			node.inventoryUsed = allocated.get(node.item)?.stocks ?? []
-			node.inventoryByConsumer = Object.fromEntries(
-				allocated.get(node.item)?.consumers ?? []
-			)
-			node.fromInventory = allocated.get(node.item)?.qty ?? 0
+			const reserved = reservedFor(node.item)
+			node.inventoryUsed = reserved.stock
+			node.inventoryByConsumer = reserved.byConsumer
+			node.fromInventory = reserved.fromInventory
 			node.gather = node.needed - node.fromInventory
 		}
 	}
