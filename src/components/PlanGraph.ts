@@ -41,7 +41,7 @@ import {
 	type VisibleGraph,
 	visibleItems,
 } from './graphPlan.ts'
-import { EdgeLabel, type GraphLayout, LayoutGraph } from './LayoutGraph.ts'
+import { EdgeLabel, GraphLayout, LayoutGraph } from './LayoutGraph.ts'
 import { NodePanel, nodePanelCases, subtitle } from './NodePanel.ts'
 import { catalogFor, kindsFor, planArgs } from './plans.ts'
 import { TrackViewport } from './TrackViewport.ts'
@@ -224,8 +224,8 @@ export const PlanGraph = Html.component({
 		selected: Schema.NullOr(Schema.String),
 		/** Presentation only; the crafting plan and its totals stay unchanged. */
 		collapsed: Schema.Array(Schema.String),
-		/** Last applied placement, before a query replaces its coordinates. */
-		layoutPositions: Schema.Record(Schema.String, Point),
+		/** Last applied layout supplies both the anchor and the next visual order. */
+		previousLayout: Schema.NullOr(GraphLayout),
 		/** Keep the toggled card under the pointer after ELK moves it. */
 		layoutAnchor: Schema.NullOr(
 			Schema.Struct({ item: Schema.String, position: Point })
@@ -259,10 +259,20 @@ export const PlanGraph = Html.component({
 		},
 		layout: {
 			query: LayoutGraph,
-			args: ({ queries }) =>
-				AsyncResult.isSuccess(queries.visible)
-					? { graph: queries.visible.value.layout }
-					: undefined,
+			args: ({ queries, model }) => {
+				if (!AsyncResult.isSuccess(queries.visible)) return undefined
+				const graph = queries.visible.value.layout
+				const previous = model.previousLayout
+				if (!previous) return { graph, order: [] }
+				// Keep the request stable when its result is saved to the model.
+				if (Equal.equals(previous.graph, graph))
+					return { graph, order: previous.order }
+				const known = new Set(previous.order)
+				const added = Object.keys(previous.positions)
+					.filter((item) => !known.has(item))
+					.sort((a, b) => previous.positions[a]!.y - previous.positions[b]!.y)
+				return { graph, order: [...previous.order, ...added] }
+			},
 			onChange: () => PlanGraphMessage.LayoutChanged(),
 		},
 	},
@@ -276,7 +286,7 @@ export const PlanGraph = Html.component({
 		pressedNode: null,
 		hovered: null,
 		collapsed: $.props.initialCollapsed ?? [],
-		layoutPositions: {},
+		previousLayout: null,
 		layoutAnchor: null,
 		layoutGlide: false,
 		selected: $.props.focus?.item ?? null,
@@ -355,10 +365,10 @@ export const PlanGraph = Html.component({
 					result.waiting
 				)
 					return $.model
-				const layoutPositions = result.value.positions
-				if (!box) return $.evolve({ layoutPositions })
+				const previousLayout = result.value
+				if (!box) return $.evolve({ previousLayout })
 				const selected = $.model.selected
-				const position = selected && $.model.layoutPositions[selected]
+				const position = selected && $.model.previousLayout?.positions[selected]
 				const anchor =
 					$.model.layoutAnchor ??
 					(!$.model.pending && selected && position
@@ -372,13 +382,13 @@ export const PlanGraph = Html.component({
 							x: camera.x + (anchor.position.x - node.x) * camera.scale,
 							y: camera.y + (anchor.position.y - node.y) * camera.scale,
 						},
-						layoutPositions,
+						previousLayout,
 						layoutAnchor: null,
 						layoutGlide: Object.keys($.model.pointers).length === 0,
 						fitted: false,
 					})
 				if (Object.keys($.model.pointers).length > 0)
-					return $.evolve({ layoutPositions, layoutAnchor: null })
+					return $.evolve({ previousLayout, layoutAnchor: null })
 				const centred = $.model.pending
 					? centreOn(box, placement(current, $.model.pending), camera)
 					: undefined
@@ -387,16 +397,16 @@ export const PlanGraph = Html.component({
 							camera: centred,
 							fitted: false,
 							pending: null,
-							layoutPositions,
+							previousLayout,
 							layoutAnchor: null,
 						})
 					: $.model.fitted
 						? $.evolve({
 								camera: fitCamera(box, current),
-								layoutPositions,
+								previousLayout,
 								layoutAnchor: null,
 							})
-						: $.evolve({ layoutPositions, layoutAnchor: null })
+						: $.evolve({ previousLayout, layoutAnchor: null })
 			},
 			Resized: ({ box }) => {
 				const current = laid()

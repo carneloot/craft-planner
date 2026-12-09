@@ -29,8 +29,8 @@ const pointsOf = (path: string) => {
 layer(
 	Layer.merge(
 		uiLayer(helmetPlan),
-		LayoutGraph.toLayer(({ graph }) =>
-			Effect.promise(() => layoutGraph(new ELK(), graph)).pipe(
+		LayoutGraph.toLayer(({ graph, order }) =>
+			Effect.promise(() => layoutGraph(new ELK(), graph, order)).pipe(
 				Effect.delay('1 second')
 			)
 		)
@@ -409,6 +409,58 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				yield* p.expect(selected).toExist()
 				yield* p.expect(graph).toHaveAttribute('aria-busy', 'false')
 				expect(p.root.get(camera).attrs!.transform).toBe(beforeRemoval)
+			})
+	)
+
+	it.effect(
+		'preserves branch order through completion, further edits, and undo',
+		() =>
+			Effect.gen(function* () {
+				const registry = yield* AtomRegistry.AtomRegistry
+				const saved = {
+					...helmetPlan,
+					targets: ['Helmet', 'Barstool', 'A Bar'].map((item) => ({
+						item: itemId(item),
+						qty: 1,
+					})),
+				}
+				registry.set(SavedPlans.family(game.id), saved)
+				const p = yield* HtmlPlay.make(PlanGraph, {
+					gameId: game.id,
+					targets: saved.targets.map(({ item }) => item),
+				})
+				const positions = () =>
+					p.root.all(Locator.attr('style', /^translate:/)).flatMap((node) => {
+						if (node.attrs?.role !== 'button') return []
+						const [x, y] = node
+							.attrs!.style!.match(/-?\d+(?:\.\d+)?/g)!
+							.map(Number)
+						return [{ item: node.attrs!['aria-label']!.split(',')[0], x, y }]
+					})
+				const before = positions()
+				expect(before).toHaveLength(6)
+				for (const inventory of [
+					{ [itemId('Bars')]: 4 },
+					{ [itemId('Helmet')]: 1 },
+					{},
+				]) {
+					registry.set(SavedPlans.family(game.id), { ...saved, inventory })
+					yield* p.expect(graph).toHaveAttribute('aria-busy', 'false')
+					const after = positions()
+					for (const a of before)
+						for (const b of before) {
+							const nextA = after.find(({ item }) => item === a.item)
+							const nextB = after.find(({ item }) => item === b.item)
+							if (
+								a.x === b.x &&
+								a.y! < b.y! &&
+								nextA &&
+								nextB &&
+								nextA.x === nextB.x
+							)
+								expect(nextA.y).toBeLessThan(nextB.y!)
+						}
+				}
 			})
 	)
 

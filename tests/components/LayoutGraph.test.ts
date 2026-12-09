@@ -60,6 +60,48 @@ it('keeps ELK routes and labels attached to their edges across branches and long
 	}
 })
 
+it('compacts remaining branches without reversing their visual order and restores that order on undo', async () => {
+	const graph: LayoutInput = {
+		nodes: ['A', 'B', 'C', 'X', 'Y', 'Z'],
+		edges: [
+			{ from: 'A', to: 'Z', label: '4' },
+			{ from: 'B', to: 'Y', label: '2' },
+			{ from: 'C', to: 'X', label: '7' },
+		],
+	}
+	// The visual order differs from both the item IDs and the edge order.
+	const order = ['C', 'X', 'B', 'Y', 'A', 'Z']
+	const elk = new ELK()
+	const before = await layoutGraph(elk, graph, order)
+	const smaller = await layoutGraph(
+		elk,
+		{
+			nodes: graph.nodes.filter((item) => item !== 'B' && item !== 'Y'),
+			edges: graph.edges.filter((edge) => edge.from !== 'B'),
+		},
+		order
+	)
+	const restored = await layoutGraph(elk, graph, order)
+	for (const result of [before, smaller, restored]) {
+		expect(result.positions.C!.y).toBeLessThan(result.positions.A!.y)
+		expect(result.positions.X!.y).toBeLessThan(result.positions.Z!.y)
+		if (result.positions.B) {
+			expect(result.positions.C!.y).toBeLessThan(result.positions.B.y)
+			expect(result.positions.B.y).toBeLessThan(result.positions.A!.y)
+			expect(result.positions.X!.y).toBeLessThan(result.positions.Y!.y)
+			expect(result.positions.Y!.y).toBeLessThan(result.positions.Z!.y)
+		}
+		for (const [i, edge] of result.edges.entries()) {
+			const input = result.graph.edges[i]!
+			expect(edge.points[0]!.x).toBe(result.positions[input.from]!.x + 220)
+			expect(edge.points.at(-1)!.x).toBe(result.positions[input.to]!.x)
+		}
+	}
+	expect(smaller.positions.A!.y - smaller.positions.C!.y).toBeLessThan(
+		before.positions.A!.y - before.positions.C!.y
+	)
+})
+
 it('lays out an empty plan without invented nodes or connections', async () => {
 	const result = await layoutGraph(new ELK(), { nodes: [], edges: [] })
 	expect(result.positions).toEqual({})

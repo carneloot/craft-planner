@@ -92,8 +92,8 @@ export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/', data = game) =>
 			Layer.provideMerge(GetPlan.layer),
 			Layer.provideMerge(GetGame.toLayer(() => Effect.succeed(data)))
 		),
-		LayoutGraph.toLayer(({ graph }) =>
-			Effect.promise(() => layoutGraph(new ELK(), graph))
+		LayoutGraph.toLayer(({ graph, order }) =>
+			Effect.promise(() => layoutGraph(new ELK(), graph, order))
 		),
 		ReadInventory.toLayer(({ file, gameId, request }) =>
 			readInventoryFile(file, gameId).pipe(

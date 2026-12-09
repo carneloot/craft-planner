@@ -29,6 +29,8 @@ export const GraphLayout = Schema.Struct({
 	/** The whole drawing, from the origin, with padding and labels. */
 	width: Schema.Number,
 	height: Schema.Number,
+	/** Previous visual order, including temporarily hidden nodes. */
+	order: Schema.Array(Schema.String),
 	positions: Schema.Record(Schema.String, Point),
 	edges: Schema.Array(
 		Schema.Struct({
@@ -42,9 +44,14 @@ export type GraphLayout = typeof GraphLayout.Type
 /** ELK owns automatic placement, orthogonal routing, and label clearance. */
 export async function layoutGraph(
 	elk: Elk,
-	graph: LayoutInput
+	graph: LayoutInput,
+	order: ReadonlyArray<string> = []
 ): Promise<GraphLayout> {
 	const sources = new Set(graph.edges.map((edge) => edge.from))
+	const ranks = new Map(order.map((item, i) => [item, i]))
+	const nodes = [...graph.nodes].sort(
+		(a, b) => (ranks.get(a) ?? order.length) - (ranks.get(b) ?? order.length)
+	)
 	const result = await elk.layout<ElkNode>({
 		id: 'crafting-plan',
 		layoutOptions: {
@@ -56,8 +63,15 @@ export async function layoutGraph(
 			'elk.spacing.nodeNode': '14',
 			'elk.layered.spacing.nodeNodeBetweenLayers': '80',
 			'elk.separateConnectedComponents': 'false',
+			...(order.length > 0
+				? {
+						'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+						'elk.layered.crossingMinimization.forceNodeModelOrder': 'true',
+						'elk.layered.crossingMinimization.greedySwitch.type': 'OFF',
+					}
+				: {}),
 		},
-		children: graph.nodes.map((item) => ({
+		children: nodes.map((item) => ({
 			id: item,
 			width: NODE_WIDTH,
 			height: NODE_HEIGHT,
@@ -87,6 +101,7 @@ export async function layoutGraph(
 		graph,
 		width: result.width!,
 		height: result.height!,
+		order,
 		positions: Object.fromEntries(
 			result.children!.map(({ id, x, y }) => [id, { x: x!, y: y! }])
 		),
@@ -112,14 +127,14 @@ export async function layoutGraph(
 	}
 }
 
-/** Cache each visible topology and its labels, independently of pan and zoom. */
+/** Cache each visible topology, labels, and order, independently of pan and zoom. */
 export class LayoutGraph extends Query.Service<LayoutGraph>()('graph/Layout', {
-	args: { graph: LayoutInput },
+	args: { graph: LayoutInput, order: Schema.Array(Schema.String) },
 	success: GraphLayout,
 	error: Schema.String,
 	staleTime: 'Infinity',
 }) {
-	static readonly layer = this.toLayer(({ graph }) =>
+	static readonly layer = this.toLayer(({ graph, order }) =>
 		Effect.acquireUseRelease(
 			Effect.try({
 				try: () => new ELK({ workerFactory: () => new ELKWorker() }),
@@ -127,7 +142,7 @@ export class LayoutGraph extends Query.Service<LayoutGraph>()('graph/Layout', {
 			}),
 			(elk) =>
 				Effect.tryPromise({
-					try: () => layoutGraph(elk, graph),
+					try: () => layoutGraph(elk, graph, order),
 					catch: () => 'Could not lay out crafting graph',
 				}).pipe(
 					Effect.timeout('10 seconds'),
