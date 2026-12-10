@@ -1,5 +1,6 @@
 import type { IngredientNeed } from '../ingredients.ts'
 import type {
+	GatherShare,
 	GroupNode,
 	Plan,
 	PlanEdge,
@@ -17,9 +18,9 @@ import {
 	resolveGroup,
 	type StockReservations,
 } from './groups.ts'
-import { stockLedger } from './ledger.ts'
+import { type StockLedger, stockLedger } from './ledger.ts'
 import { craftingOrder } from './order.ts'
-import { recipePolicy } from './policy.ts'
+import { type RecipePolicy, recipePolicy } from './policy.ts'
 
 /**
  * One planning round. Without reservations it is the stock round: exact
@@ -198,8 +199,11 @@ export function expandPlan(
 				groups
 			),
 		}
-		nodes[draft.index] = node
-		groupNodes.push(node)
+		// The stock round's group reservations leave the ledger here.
+		if (!draft.reserved) stock.remove(reserved.stock)
+		const split = gatherSplit(node, policy.gatherAs(item), stock)
+		nodes[draft.index] = split
+		groupNodes.push(split)
 	}
 	for (const [index, node] of nodes.entries())
 		if (node.kind === 'craft')
@@ -212,9 +216,19 @@ export function expandPlan(
 			}
 
 	const raw = new Map<ItemId, number>()
-	for (const node of nodes)
-		if (node.kind !== 'craft' && node.gather > 0)
-			add(raw, node.item, node.gather)
+	for (const node of nodes) {
+		if (node.kind === 'craft' || node.gather <= 0) continue
+		// A group gathers as the members chosen for each consumer.
+		const split = node.kind === 'group' && node.uses.some((use) => use.gatherAs)
+		if (!split) add(raw, node.item, node.gather)
+		else
+			for (const use of node.uses)
+				for (const share of use.gatherAs ?? [
+					{ item: node.item, qty: use.gather, owned: 0 },
+				])
+					if (share.qty > share.owned)
+						add(raw, share.item, share.qty - share.owned)
+	}
 	for (const [item, qty] of extraGather) add(raw, item, qty)
 
 	return {
@@ -223,5 +237,41 @@ export function expandPlan(
 		raw: [...raw]
 			.map(([item, qty]) => ({ item, qty }))
 			.sort((a, b) => b.qty - a.qty || a.item.localeCompare(b.item)),
+	}
+}
+
+/**
+ * Pours a group's gather into the members chosen for it, consumer by
+ * consumer: shares first, never past the gather, then the rest member.
+ * Owned stock of a chosen member that is still free pays first.
+ */
+function gatherSplit(
+	node: GroupNode,
+	{ shares, rest }: ReturnType<RecipePolicy['gatherAs']>,
+	stock: StockLedger
+): GroupNode {
+	if (shares.length === 0 && rest === node.item) return node
+	const left = shares.map((share) => ({ ...share }))
+	return {
+		...node,
+		uses: node.uses.map((use) => {
+			let open = use.gather
+			const gatherAs: GatherShare[] = []
+			const supply = (item: ItemId, qty: number) =>
+				gatherAs.push({
+					item,
+					qty,
+					owned: item === node.item ? 0 : stock.take(item, qty),
+				})
+			for (const share of left) {
+				const qty = Math.min(share.qty, open)
+				if (qty <= 0) continue
+				share.qty -= qty
+				open -= qty
+				supply(share.item, qty)
+			}
+			if (open > 0) supply(rest, open)
+			return use.gather > 0 ? { ...use, gatherAs } : use
+		}),
 	}
 }

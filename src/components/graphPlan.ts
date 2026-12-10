@@ -36,6 +36,8 @@ export const Choice = Schema.Struct({
 	/** Native costs per batch. */
 	options: Schema.Array(Stack),
 	coveredBatches: Schema.Number,
+	/** The gather by chosen member; the group's own ID gathers any kind. */
+	gatherAs: GroupJunction.fields.gatherAs,
 })
 export type Choice = typeof Choice.Type
 
@@ -242,13 +244,24 @@ export function choiceGraph(
 		const id = choiceId(edge.from, edge.to)
 		const qtyOf = (stacks: ReadonlyArray<Stack>, item: string) =>
 			stacks.find((stack) => stack.item === item)?.qty ?? 0
-		const showOptions = junction.fromInventory === 0 && junction.needed > 0
+		// Chosen members are gathered; the other options show only while any kind will do.
+		const gathered = (junction.gatherAs ?? []).filter(
+			(stack) => stack.item !== edge.from
+		)
+		const showOptions =
+			junction.fromInventory === 0 &&
+			junction.needed > 0 &&
+			gathered.length === 0
 		for (const item of [
 			edge.from,
 			...junction.options.map((option) => option.item),
 		]) {
 			const used = qtyOf(junction.stock, item)
-			const planned = qtyOf(junction.crafted, item)
+			const share = gathered.find((share) => share.item === item)
+			const planned = qtyOf(junction.crafted, item) + (share?.qty ?? 0)
+			// Free stock of a chosen member pays first; the rest is gathered.
+			const ownedShare = share?.owned ?? 0
+			const gather = (share?.qty ?? 0) - ownedShare
 			const owned = (inventory[item] ?? 0) > 0
 			if (used + planned === 0 && (!showOptions || item === edge.from)) continue
 			const option = junction.options.find((option) => option.item === item)
@@ -277,18 +290,21 @@ export function choiceGraph(
 				known
 					? {
 							...known,
-							needed: known.needed + used,
-							fromInventory: known.fromInventory + used,
+							needed: known.needed + used + gather + ownedShare,
+							fromInventory: known.fromInventory + used + ownedShare,
+							gather: known.gather + gather,
 							...(used + planned > 0 ? { spare: undefined } : {}),
 						}
 					: {
 							item,
-							needed: used,
-							fromInventory: used,
+							needed: used + gather + ownedShare,
+							fromInventory: used + ownedShare,
 							crafts: 0,
 							surplus: 0,
-							gather: 0,
-							...(used === 0 ? { spare: owned ? 'owned' : 'missing' } : {}),
+							gather,
+							...(used + gather + ownedShare === 0
+								? { spare: owned ? 'owned' : 'missing' }
+								: {}),
 						}
 			)
 		}
@@ -309,6 +325,7 @@ export function choiceGraph(
 				perBatch: junction.perBatch,
 				options: junction.options,
 				coveredBatches: junction.coveredBatches,
+				...(junction.gatherAs ? { gatherAs: junction.gatherAs } : {}),
 			},
 		})
 		edges.push({ from: id, to: edge.to, qty: edge.qty })
@@ -455,10 +472,13 @@ export class GetPlanGraph extends Query.Service<GetPlanGraph>()(
 					item: choice.group,
 					qty: choice.perBatch,
 				})
+				// A member chosen to gather leaves every craftable option to preview.
+				const picked = request.ingredientChoice?.[choice.group]
 				const chosen =
-					craftable.find(
-						(option) => option.item === request.ingredientChoice?.[choice.group]
-					) ?? craftable[0]
+					picked && !gameCatalog(game).recipes.has(picked)
+						? undefined
+						: (craftable.find((option) => option.item === picked) ??
+							craftable[0])
 				for (const option of craftable) {
 					if (option === chosen) continue
 					const plan = yield* GetPlan.get({

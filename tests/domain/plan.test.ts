@@ -3,6 +3,7 @@ import {
 	type PlanOptions,
 } from '#domain/plan'
 import { catalogOf } from '#domain/planning/catalog'
+import { gatherDemand, materials } from '#domain/planning/views'
 import type { IngredientGroups, ItemId, Recipe } from '#domain/Recipe'
 import { Result } from 'effect'
 import { describe, expect, it } from 'vitest'
@@ -307,6 +308,34 @@ describe('planCrafting', () => {
 				],
 			})
 		}
+	})
+
+	it('gathers a group shortfall as the chosen members, paying with their free stock first', () => {
+		const list = [recipe('dust', ['Dust', 1], [['Parts', 2]])]
+		const options = (split: number) => ({
+			// 2 Bones pay 1 batch; the third Bone and the 1 Scale cannot.
+			inventory: { [itemId('Bones')]: 3, [itemId('Scales')]: 1 },
+			ingredientGroups: {
+				[itemId('Parts')]: {
+					mode: 'oneKind' as const,
+					members: [itemId('Bones'), itemId('Scales'), itemId('Shells')],
+				},
+			},
+			ingredientChoice: { [itemId('Parts')]: itemId('Bones') },
+			ingredientSplit: {
+				[itemId('Parts')]: [{ item: itemId('Scales'), qty: split }],
+			},
+		})
+		// 4 batches, 1 owned: Scales take 1 batch, Bones the other 2.
+		const result = plan([['Dust', 4]], options(2), list)
+		expect(raw(result)).toEqual({ Bones: 3, Scales: 1 })
+		expect(gatherDemand(result, itemId('Bones'))).toEqual({
+			needed: 6,
+			fromInventory: 3,
+		})
+		expect(materials(result).map((stack) => stack.item)).not.toContain('Parts')
+		// A share never takes more than the shortfall.
+		expect(raw(plan([['Dust', 4]], options(100), list))).toEqual({ Scales: 5 })
 	})
 
 	it('crafts missing group alternatives after reserving stock and combines shared batches', () => {

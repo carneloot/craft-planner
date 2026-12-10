@@ -53,6 +53,17 @@ export const GatherNode = Schema.Struct({
 export type GatherNode = typeof GatherNode.Type
 
 /** One recipe's share of a group requirement; consumer '' is a group target. */
+/**
+ * Requirement units one member supplies for a group's gather. `owned` of
+ * them come from stock the group could not reserve, such as a partial batch.
+ */
+export const GatherShare = Schema.Struct({
+	item: ItemId,
+	qty: Schema.Number,
+	owned: Schema.Number,
+})
+export type GatherShare = typeof GatherShare.Type
+
 export const GroupUse = Schema.Struct({
 	consumer: Consumer,
 	/** Requirement units the consumer asks for. */
@@ -67,6 +78,11 @@ export const GroupUse = Schema.Struct({
 	fromCrafting: Schema.Number,
 	/** Requirement units still to gather in any member. */
 	gather: Schema.Number,
+	/**
+	 * The gather by member chosen for it; the group's own ID gathers any kind.
+	 * Absent when it all gathers as any kind.
+	 */
+	gatherAs: Schema.optionalKey(Schema.Array(GatherShare)),
 })
 export type GroupUse = typeof GroupUse.Type
 

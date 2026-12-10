@@ -65,7 +65,19 @@ export const nodePanelCases = {
 		crafts: Schema.NullOr(Schema.Number),
 		menu: Schema.optionalKey(Schema.Boolean),
 	},
-	PickedIngredient: { group: ItemId, item: IngredientChoice },
+	/** `menu` when picked in a junction's menu, which keeps focus. */
+	PickedIngredient: {
+		group: ItemId,
+		item: IngredientChoice,
+		menu: Schema.optionalKey(Schema.Boolean),
+	},
+	/** Units of a group's shortfall one member gathers; null removes it. */
+	ChangedIngredientShare: {
+		group: ItemId,
+		item: ItemId,
+		qty: Schema.NullOr(Schema.Number),
+		menu: Schema.optionalKey(Schema.Boolean),
+	},
 	ClickedSeeUses: { item: ItemId },
 	ClosedRecipeMenu: {},
 	TypedRecipeQuery: { value: Schema.String },
@@ -85,6 +97,9 @@ export function subtitle(node: GraphNode, catalog: Catalog): string {
 				? 'Craftable alternative'
 				: 'Not owned'
 	const choice = node.choice
+	const kinds = choice?.gatherAs?.filter((stack) => stack.qty > 0).length ?? 0
+	if (choice && node.needed > 0 && node.gather > 0 && kinds > 1)
+		return `Split · ${kinds} kinds`
 	if (choice && node.needed > 0 && node.gather > 0)
 		return choice.mode === 'units'
 			? `${formatQty(node.gather)} short`
@@ -574,6 +589,248 @@ const canSplit = (recipe: Recipe, catalog: Catalog) =>
 /** Where focus lands when the recipe menu opens: the search, or the menu itself. */
 export const RecipeSearch = Html.ref('RecipeSearch', 'input')
 export const RecipeMenuBox = Html.ref('RecipeMenuBox', 'div')
+
+/**
+ * A junction's group members, opened from its chip on the graph: the kind
+ * gathering the rest and the kinds split off, then every other kind to use
+ * for the rest or to split off. One-kind groups count whole batches.
+ */
+export function GroupMenu<M>(
+	h: Html.H<M>,
+	node: GraphNode,
+	catalog: Catalog,
+	saved: SavedPlan,
+	game: GameData,
+	query: string
+) {
+	const message = (value: NodePanelMessage) => value as M
+	const choice = node.choice!
+	const group = choice.group
+	const name = (item: ItemId) => itemName(game, item)
+	const members = groupMembers(catalog.groups[group])
+	const chosen = saved.ingredientChoice?.[group] || undefined
+	const craftable = members.filter((item) => catalog.recipes.has(item))
+	// Shares only split a gathered shortfall, never a crafted one.
+	const mainCrafts = chosen
+		? catalog.recipes.has(chosen)
+		: craftable.length > 0 && !saved.gather.includes(group)
+	const shares = (saved.ingredientSplit?.[group] ?? []).filter(
+		(share) => share.item !== chosen
+	)
+	const rest =
+		choice.gatherAs?.find((stack) => stack.item === (chosen ?? group))?.qty ??
+		node.gather
+	const batched = choice.mode === 'oneKind'
+	const step = batched ? choice.perBatch : 1
+	const amount = (qty: number) =>
+		batched
+			? `${formatQty(qty / step)} batch${qty === step ? '' : 'es'}`
+			: formatQty(qty)
+	const have = (item: ItemId) =>
+		`have ${formatQty(saved.inventory[item] ?? 0)}${catalog.recipes.has(item) ? ' · craftable' : ''}`
+	const anyLabel = craftable.length > 0 ? 'Automatic' : 'Any kind'
+	const search = query.trim().toLowerCase()
+	const others = members.filter(
+		(item) =>
+			item !== chosen &&
+			!shares.some((share) => share.item === item) &&
+			(!search || name(item).toLowerCase().includes(search))
+	)
+	const heading = (text: string) =>
+		h.p
+			.class('px-2 pt-2 pb-0.5 text-[11px] text-muted-foreground')
+			.children(text)
+	const row = (
+		key: string,
+		label: string,
+		detail: string,
+		...end: ReadonlyArray<unknown>
+	) =>
+		h.div
+			.key(key)
+			.class('flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-hover')
+			.children(
+				h.span
+					.class('min-w-0 flex-1')
+					.children(
+						h.span.class('block').children(label),
+						h.span
+							.class('block text-[11px] text-muted-foreground')
+							.children(detail)
+					),
+				...(end as ReadonlyArray<never>)
+			)
+	const action = (label: string, target: string, value: NodePanelMessage) =>
+		h.button
+			.attrs({ type: 'button', 'aria-label': `${label} ${target}` })
+			.on('click', message(value))
+			.class(
+				'h-7 shrink-0 cursor-pointer rounded border border-border px-2 text-[11px] hover:border-muted-foreground focus-visible:outline-2 focus-visible:outline-ember'
+			)
+			.children(label)
+	const consumer = choice.consumers.map(name).join(', ')
+	return h.div
+		.ref(RecipeMenuBox)
+		.attrs({
+			role: 'dialog',
+			'aria-label': `${name(group)} for ${consumer}`,
+			tabindex: '-1',
+		})
+		.on('keydown', ({ key }) =>
+			key === 'Escape'
+				? message(NodePanelMessage.ClosedRecipeMenu())
+				: undefined
+		)
+		.class(
+			'flex max-h-80 min-h-0 w-75 max-w-[calc(100%-1rem)] flex-col rounded-lg border border-border bg-surface-3 text-xs shadow-xl outline-none'
+		)
+		.children(
+			h.div
+				.class('flex items-center justify-between gap-2 pt-1.5 pr-1.5 pl-3')
+				.children(
+					h.span
+						.class('font-medium')
+						.children(
+							`${name(group)} for ${consumer} `,
+							h.span
+								.class('font-normal text-muted-foreground')
+								.children(`${members.length} kinds`)
+						),
+					h.button
+						.attrs({ type: 'button', 'aria-label': 'Close' })
+						.on('click', message(NodePanelMessage.ClosedRecipeMenu()))
+						.class(
+							'grid size-7 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
+						)
+						.children(Icon(X, { className: 'size-4' }))
+				),
+			h.p
+				.class('px-3 pb-1.5 text-[11px] text-muted-foreground')
+				.children(
+					batched
+						? `${formatQty(choice.batches)} batches · each uses ${formatQty(step)} of one kind`
+						: `${formatQty(node.needed)} needed · kinds can mix`
+				),
+			members.length > 8 &&
+				h.input
+					.ref(RecipeSearch)
+					.attrs({
+						type: 'search',
+						placeholder: `Search ${members.length} kinds…`,
+						'aria-label': `Search ${name(group)} kinds`,
+						value: query,
+					})
+					.on('input', ({ value }) =>
+						message(NodePanelMessage.TypedRecipeQuery({ value }))
+					)
+					.class(
+						'mx-3 mb-1.5 h-8 rounded-md border border-border bg-transparent px-2 text-base outline-none focus-visible:border-ember sm:text-xs'
+					),
+			h.div.class('min-h-0 overflow-y-auto px-1 pb-1.5').children(
+				heading('In use'),
+				row(
+					'main',
+					chosen ? name(chosen) : anyLabel,
+					chosen
+						? have(chosen)
+						: mainCrafts
+							? 'craft the first craftable kind'
+							: 'decide in game',
+					h.span.class('shrink-0 text-[10px] text-ember').children('main'),
+					h.span
+						.class('shrink-0 text-muted-foreground tabular-nums')
+						.children(
+							mainCrafts
+								? 'crafts the rest'
+								: `${shares.length ? 'rest · ' : ''}${amount(rest)}`
+						)
+				),
+				...shares.map((share) =>
+					row(
+						share.item,
+						name(share.item),
+						have(share.item),
+						QtyInput(h, {
+							label: `${name(share.item)} ${batched ? 'batches' : 'items'} for ${name(group)}`,
+							value: share.qty / step,
+							onInput: (value) =>
+								message(
+									NodePanelMessage.ChangedIngredientShare({
+										group,
+										item: share.item,
+										qty: Math.max(0, Math.floor(Number(value) || 0)) * step,
+										menu: true,
+									})
+								),
+						}),
+						h.button
+							.attrs({
+								type: 'button',
+								'aria-label': `Stop using ${name(share.item)}`,
+							})
+							.on(
+								'click',
+								message(
+									NodePanelMessage.ChangedIngredientShare({
+										group,
+										item: share.item,
+										qty: null,
+										menu: true,
+									})
+								)
+							)
+							.class(
+								'grid size-7 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
+							)
+							.children(Icon(X, { className: 'size-3.5' }))
+					)
+				),
+				(chosen || others.length > 0) && heading('Other kinds'),
+				chosen &&
+					row(
+						'any',
+						anyLabel,
+						craftable.length > 0
+							? 'craft the first craftable kind'
+							: 'decide in game',
+						action(
+							'Use',
+							anyLabel,
+							NodePanelMessage.PickedIngredient({ group, item: '', menu: true })
+						)
+					),
+				search &&
+					others.length === 0 &&
+					h.p
+						.class('px-2 py-2 text-muted-foreground')
+						.children(`No kind matches “${query.trim()}”.`),
+				...others.map((item) =>
+					row(
+						item,
+						name(item),
+						have(item),
+						action(
+							'Use',
+							name(item),
+							NodePanelMessage.PickedIngredient({ group, item, menu: true })
+						),
+						!mainCrafts &&
+							!catalog.recipes.has(item) &&
+							action(
+								'Split',
+								name(item),
+								NodePanelMessage.ChangedIngredientShare({
+									group,
+									item,
+									qty: Math.max(1, Math.floor(rest / step / 2)) * step,
+									menu: true,
+								})
+							)
+					)
+				)
+			)
+		)
+}
 
 /**
  * A card's recipes, opened from its chip on the graph: the ones in use, then

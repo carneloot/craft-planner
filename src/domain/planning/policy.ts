@@ -15,6 +15,13 @@ export const RecipeShare = Schema.Struct({
 })
 export type RecipeShare = typeof RecipeShare.Type
 
+/** Group units of a shortfall gathered as one member instead of any kind. */
+export const IngredientShare = Schema.Struct({
+	item: ItemId,
+	qty: Schema.Number,
+})
+export type IngredientShare = typeof IngredientShare.Type
+
 export const PlanChoices = Schema.Struct({
 	/** Recipe ID to use per item; the first non-explicit recipe otherwise. */
 	recipeChoice: Schema.Record(ItemId, RecipeId),
@@ -24,6 +31,13 @@ export const PlanChoices = Schema.Struct({
 	),
 	/** Native item to craft for a group shortfall, opting into its recipe if needed. */
 	ingredientChoice: Schema.optionalKey(Schema.Record(ItemId, IngredientChoice)),
+	/**
+	 * Members that gather part of a group's shortfall, used in order; the
+	 * chosen member, or any kind, gathers the rest. Absent in older plans.
+	 */
+	ingredientSplit: Schema.optionalKey(
+		Schema.Record(ItemId, Schema.Array(IngredientShare))
+	),
 	/** Items to gather even though they have a recipe. */
 	gather: Schema.Array(ItemId),
 })
@@ -41,8 +55,20 @@ export interface RecipePolicy {
 	) => ReadonlyArray<{ readonly recipe: Recipe; readonly crafts: number }>
 	/** A group requirement's native options that have a usable recipe, in group order. */
 	readonly craftOptions: (input: Stack) => ReadonlyArray<Stack>
-	/** The option to craft for a group shortfall: the chosen one, or the first. */
+	/**
+	 * The option to craft for a group shortfall: the chosen one, or the first.
+	 * None when the chosen member is one to gather.
+	 */
 	readonly craftOption: (input: Stack) => Stack | undefined
+	/**
+	 * How a group's shortfall is gathered: members in `shares` take their
+	 * units first, and `rest` gathers what is left; `rest` is the group
+	 * itself when any kind will do.
+	 */
+	readonly gatherAs: (group: ItemId) => {
+		readonly shares: ReadonlyArray<IngredientShare>
+		readonly rest: ItemId
+	}
 }
 
 /** Every rule for which recipe or group option the plan uses. */
@@ -97,11 +123,19 @@ export function recipePolicy(
 		craftOption: (input) => {
 			if (gather.has(input.item)) return undefined
 			const craftable = craftOptions(input)
-			return (
-				craftable.find(
-					(option) => option.item === choices.ingredientChoice?.[input.item]
-				) ?? craftable[0]
-			)
+			const chosen = choices.ingredientChoice?.[input.item]
+			// A chosen member without a recipe is gathered, never swapped for a craft.
+			if (chosen && !recipes.has(chosen)) return undefined
+			return craftable.find((option) => option.item === chosen) ?? craftable[0]
+		},
+		gatherAs: (group) => {
+			const chosen = choices.ingredientChoice?.[group]
+			return {
+				shares: (choices.ingredientSplit?.[group] ?? []).filter(
+					(share) => share.item !== chosen && share.qty > 0
+				),
+				rest: chosen || group,
+			}
 		},
 	}
 }

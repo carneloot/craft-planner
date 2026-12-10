@@ -18,6 +18,8 @@ export const SavedPlan = Schema.Struct({
 	recipeSplit: PlanChoices.fields.recipeSplit,
 	/** Native item to craft per ingredient group; absent in older plans. Shared by every tab of a game. */
 	ingredientChoice: Schema.optionalKey(Schema.Record(ItemId, IngredientChoice)),
+	/** Members gathering part of a group's shortfall; absent in older plans. Shared by every tab of a game. */
+	ingredientSplit: PlanChoices.fields.ingredientSplit,
 	/** Items gathered even though they have a recipe. Shared by every tab of a game. */
 	gather: Schema.Array(ItemId),
 	/** Items already owned. */
@@ -36,6 +38,7 @@ export const SharedPlan = Schema.Struct({
 	recipeChoice: SavedPlan.fields.recipeChoice,
 	recipeSplit: SavedPlan.fields.recipeSplit,
 	ingredientChoice: SavedPlan.fields.ingredientChoice,
+	ingredientSplit: SavedPlan.fields.ingredientSplit,
 	gather: SavedPlan.fields.gather,
 	inventory: SavedPlan.fields.inventory,
 })
@@ -193,6 +196,7 @@ export const SavedPlans = UiAtom.family(
 					shared.recipeChoice !== local.recipeChoice ||
 					shared.recipeSplit !== local.recipeSplit ||
 					shared.ingredientChoice !== local.ingredientChoice ||
+					shared.ingredientSplit !== local.ingredientSplit ||
 					shared.gather !== local.gather ||
 					inventory !== local.inventory
 				)

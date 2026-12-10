@@ -9,6 +9,7 @@ import type { Catalog } from '#domain/planning/catalog'
 import { IngredientChoice } from '#domain/planning/policy'
 import {
 	craftSteps,
+	gatherDemand,
 	materials as planMaterials,
 	recipeShares,
 } from '#domain/planning/views'
@@ -142,6 +143,12 @@ const PlannerMessage = UiSchema.TaggedEnum({
 		crafts: Schema.NullOr(Schema.Number),
 	},
 	PickedIngredient: { group: ItemId, item: IngredientChoice },
+	ChangedIngredientShare: {
+		group: ItemId,
+		item: ItemId,
+		/** null stops gathering the member for the group. */
+		qty: Schema.NullOr(Schema.Number),
+	},
 	ClickedTab: { tab: Tab },
 	PickedUsesItem: { item: ItemId },
 	ClickedCopyLink: {},
@@ -279,17 +286,53 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 			)
 		case 'ChangedRecipeShare':
 			return withShare(saved, message.item, message.recipeId, message.crafts)
+		case 'ChangedIngredientShare':
+			return withIngredientShare(
+				saved,
+				message.group,
+				message.item,
+				message.qty
+			)
 		case 'PickedIngredient':
-			return {
-				...saved,
-				ingredientChoice: {
-					...saved.ingredientChoice,
-					[message.group]: message.item,
+			return withIngredientShare(
+				{
+					...saved,
+					ingredientChoice: {
+						...saved.ingredientChoice,
+						[message.group]: message.item,
+					},
+					gather: saved.gather.filter(
+						(item) => item !== message.group && item !== message.item
+					),
 				},
-				gather: saved.gather.filter(
-					(item) => item !== message.group && item !== message.item
-				),
-			}
+				message.group,
+				// The picked member gathers the rest, so it leaves the shares.
+				message.item || message.group,
+				null
+			)
+	}
+}
+
+/** Sets the units a member gathers for a group, keeping its place; null removes it. */
+function withIngredientShare(
+	saved: SavedPlan,
+	group: ItemId,
+	item: ItemId,
+	qty: number | null
+): SavedPlan {
+	const current = saved.ingredientSplit?.[group] ?? []
+	const shares =
+		qty !== null
+			? current.some((share) => share.item === item)
+				? current.map((share) => (share.item === item ? { item, qty } : share))
+				: [...current, { item, qty }]
+			: current.filter((share) => share.item !== item)
+	if (qty === null && shares.length === current.length) return saved
+	const { [group]: _, ...others } = saved.ingredientSplit ?? {}
+	return {
+		...saved,
+		ingredientSplit:
+			shares.length > 0 ? { ...others, [group]: shares } : others,
 	}
 }
 type PlannerMessage = typeof PlannerMessage.Type
@@ -687,13 +730,10 @@ export const Planner = Html.component({
 						size: 'icon-compact',
 						onPress: PlannerMessage.ClickedShow({ item }),
 					})
-				const needed = (item: ItemId) =>
-					plan.nodes.find((node) => node.item === item)?.needed ?? 0
+				const needed = (item: ItemId) => gatherDemand(plan, item).needed
 				const done = (item: ItemId) =>
-					isDone(
-						plan.nodes.find((node) => node.item === item)?.fromInventory ?? 0,
-						needed(item)
-					) || needed(item) === 0
+					isDone(gatherDemand(plan, item).fromInventory, needed(item)) ||
+					needed(item) === 0
 				/** A count edited in place: plain text until hovered or focused. */
 				const Count = (options: {
 					readonly label: string
@@ -1157,6 +1197,12 @@ export const Planner = Html.component({
 													}),
 												RequestedIngredient: ({ group, item }) =>
 													PlannerMessage.PickedIngredient({ group, item }),
+												RequestedIngredientShare: ({ group, item, qty }) =>
+													PlannerMessage.ChangedIngredientShare({
+														group,
+														item,
+														qty,
+													}),
 												RequestedUses: ({ item }) =>
 													PlannerMessage.RequestedUsesInGraph({ item }),
 												RequestedShowFinished: ({ show }) =>

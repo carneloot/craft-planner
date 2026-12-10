@@ -1,3 +1,4 @@
+import { groupMembers } from '#domain/ingredients'
 import { IngredientChoice } from '#domain/planning/policy'
 import { GameId, ItemId, itemName, RecipeId } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
@@ -45,6 +46,7 @@ import {
 import { EdgeLabel, GraphLayout, LayoutGraph } from './LayoutGraph.ts'
 import {
 	NodePanel,
+	GroupMenu,
 	nodePanelCases,
 	RecipeMenu,
 	RecipeMenuBox,
@@ -217,6 +219,12 @@ export const PlanGraphEvents = UiSchema.TaggedEnum({
 		crafts: Schema.NullOr(Schema.Number),
 	},
 	RequestedIngredient: { group: ItemId, item: IngredientChoice },
+	RequestedIngredientShare: {
+		group: ItemId,
+		item: ItemId,
+		/** null stops gathering the member for the group. */
+		qty: Schema.NullOr(Schema.Number),
+	},
 	RequestedUses: { item: ItemId },
 	RequestedShowFinished: { show: Schema.Boolean },
 	RequestedClearTargets: {},
@@ -326,9 +334,10 @@ export const PlanGraph = Html.component({
 			query: GetVisibleGraph,
 			args: ({ props, reads }) => {
 				const args = planArgs(props.gameId, reads.saved)
-				// Which recipes share an item shapes the graph; their counts do
-				// not, so editing a count keeps the layout and its panel.
+				// Which recipes or kinds share an item shapes the graph; their
+				// counts do not, so editing a count keeps the layout and its panel.
 				const recipeSplit = args.request.recipeSplit
+				const ingredientSplit = args.request.ingredientSplit
 				return {
 					...args,
 					request: {
@@ -340,6 +349,16 @@ export const PlanGraph = Html.component({
 										Object.entries(recipeSplit).map(([item, shares]) => [
 											item,
 											shares.map((share) => ({ ...share, crafts: 1 })),
+										])
+									),
+								}
+							: {}),
+						...(ingredientSplit
+							? {
+									ingredientSplit: Object.fromEntries(
+										Object.entries(ingredientSplit).map(([group, shares]) => [
+											group,
+											shares.map((share) => ({ ...share, qty: 1 })),
 										])
 									),
 								}
@@ -736,17 +755,24 @@ export const PlanGraph = Html.component({
 				).emit(
 					PlanGraphEvents.RequestedRecipeShare({ item, recipeId, crafts })
 				),
-			PickedIngredient: ({ group, item }) =>
-				$.evolve({
-					selected:
-						AsyncResult.isSuccess(visible) &&
-						visible.value.graph.nodes.find(
-							(node) => node.item === $.model.selected
-						)?.alternative
-							? null
-							: $.model.selected,
-					hovered: null,
-				}).emit(PlanGraphEvents.RequestedIngredient({ group, item })),
+			PickedIngredient: ({ group, item, menu }) =>
+				edit(
+					{
+						selected:
+							AsyncResult.isSuccess(visible) &&
+							visible.value.graph.nodes.find(
+								(node) => node.item === $.model.selected
+							)?.alternative
+								? null
+								: $.model.selected,
+						hovered: null,
+					},
+					menu
+				).emit(PlanGraphEvents.RequestedIngredient({ group, item })),
+			ChangedIngredientShare: ({ group, item, qty, menu }) =>
+				edit({}, menu).emit(
+					PlanGraphEvents.RequestedIngredientShare({ group, item, qty })
+				),
 			ClickedSeeUses: ({ item }) =>
 				$.emit(PlanGraphEvents.RequestedUses({ item })),
 			ClickedShowFinished: () =>
@@ -806,7 +832,18 @@ export const PlanGraph = Html.component({
 		)
 		const itemKind = kindsFor(catalog, planned.value, h.reads.saved.targets)
 		const kindOf = (item: string) => itemKind(rootItem(item))
-		// Cards that make one item one way can switch or split recipes from a chip.
+		// Cards that make one item one way can switch or split recipes from a
+		// chip; a group's junction can pick or split the kinds it gathers.
+		const kindCount = (node: GraphNode) =>
+			node.choice &&
+			!node.alternative &&
+			node.needed > node.fromInventory &&
+			catalog.groups[node.choice.group]?.mode !== 'batches'
+				? groupMembers(catalog.groups[node.choice.group]).length
+				: 0
+		const menuCount = (node: GraphNode) => kindCount(node) || recipeCount(node)
+		const menuLabel = (node: GraphNode) =>
+			`${menuCount(node)} ${kindCount(node) ? 'kinds' : 'recipes'}`
 		const recipeCount = (node: GraphNode) =>
 			node.recipeOf ||
 			node.choice ||
@@ -1030,7 +1067,7 @@ export const PlanGraph = Html.component({
 										// The bottom row leaves room for the recipe chip.
 										const barWidth =
 											WIDTH -
-											(recipeCount(node) > 1 ? 120 : canCollapse ? 64 : 24)
+											(menuCount(node) > 1 ? 120 : canCollapse ? 64 : 24)
 										const owned = node.inventoryUsed
 											? node.fromInventory
 											: (h.reads.saved.inventory[
@@ -1325,9 +1362,9 @@ export const PlanGraph = Html.component({
 								),
 								h.g.children(
 									cards
-										.filter(({ node }) => recipeCount(node) > 1)
+										.filter(({ node }) => menuCount(node) > 1)
 										.map(({ node, x, y, folded }) => {
-											const count = recipeCount(node)
+											const count = menuCount(node)
 											const open = model.recipeMenu === node.item
 											// Moves and folds with its card, drawn above every card.
 											return h.g
@@ -1357,7 +1394,7 @@ export const PlanGraph = Html.component({
 																		.ref(RecipeChip.at(node.item))
 																		.attrs({
 																			type: 'button',
-																			'aria-label': `${count} recipes for ${nameOf(node.item)}`,
+																			'aria-label': `${menuLabel(node)} for ${nameOf(node.item)}`,
 																			'aria-haspopup': 'dialog',
 																			'aria-expanded': open ? 'true' : 'false',
 																			...(folded ? { tabindex: '-1' } : {}),
@@ -1377,7 +1414,7 @@ export const PlanGraph = Html.component({
 																				search: count > 8,
 																			})
 																		)
-																		.children(`${count} recipes`)
+																		.children(menuLabel(node))
 																)
 														)
 												)
@@ -1392,7 +1429,7 @@ export const PlanGraph = Html.component({
 						.class('absolute z-10 flex flex-col')
 						.style(menuPosition(menuCard, model.camera, model.box))
 						.children(
-							RecipeMenu(
+							(menuCard.node.choice ? GroupMenu : RecipeMenu)(
 								h,
 								menuCard.node,
 								catalog,

@@ -6,7 +6,12 @@ import {
 	ingredientOptions,
 	recipeIngredients,
 } from '../ingredients.ts'
-import type { CraftNode, Plan, PlanNode } from '../plan.ts'
+import {
+	type CraftNode,
+	GatherShare,
+	type Plan,
+	type PlanNode,
+} from '../plan.ts'
 import { type IngredientGroups, ItemId, type Recipe, Stack } from '../Recipe.ts'
 
 /** The plan's crafting steps, each ingredient's step after its consumers. */
@@ -25,11 +30,46 @@ export function materials(plan: Plan): ReadonlyArray<Stack> {
 			.filter(
 				(node) =>
 					node.kind !== 'craft' &&
-					!(node.kind === 'group' && node.fromCrafting) &&
+					!(node.kind === 'group' && (node.fromCrafting || node.gather > 0)) &&
 					!raw.has(node.item)
 			)
 			.map((node) => ({ item: node.item, qty: 0 })),
 	]
+}
+
+/**
+ * What the plan asks of an item to gather, and how much owned stock covers:
+ * its own node, plus any group gathering it as a chosen member, counting the
+ * member stock the group reserved.
+ */
+export function gatherDemand(
+	plan: Plan,
+	item: ItemId
+): { readonly needed: number; readonly fromInventory: number } {
+	let needed = 0
+	let fromInventory = 0
+	for (const node of plan.nodes) {
+		if (node.item === item) {
+			needed += node.needed
+			fromInventory += node.fromInventory
+		}
+		// A group's own "any kind" remainder is already in its needed.
+		if (node.kind !== 'group' || node.item === item) continue
+		const shares = node.uses.flatMap(
+			(use) => use.gatherAs?.filter((share) => share.item === item) ?? []
+		)
+		if (shares.length === 0) continue
+		const reserved = node.inventoryUsed
+			.filter((stack) => stack.item === item)
+			.reduce((sum, stack) => sum + stack.qty, 0)
+		for (const share of shares) {
+			needed += share.qty
+			fromInventory += share.owned
+		}
+		needed += reserved
+		fromInventory += reserved
+	}
+	return { needed, fromInventory }
 }
 
 /** Every recipe a craft node uses, the main one first, with its crafts. */
@@ -130,6 +170,8 @@ export const GroupJunction = Schema.Struct({
 	/** Reserved stock and planned crafts, one stack per native item. */
 	stock: Schema.Array(Stack),
 	crafted: Schema.Array(Stack),
+	/** The gather by chosen member; absent when any kind will do. */
+	gatherAs: Schema.optionalKey(Schema.Array(GatherShare)),
 })
 export type GroupJunction = typeof GroupJunction.Type
 
@@ -173,5 +215,6 @@ export function groupJunction(
 		coveredBatches: fromInventory / input.qty,
 		stock: byItem(use?.stock ?? []),
 		crafted: byItem(use?.crafted ?? []),
+		...(use?.gatherAs ? { gatherAs: use.gatherAs } : {}),
 	}
 }

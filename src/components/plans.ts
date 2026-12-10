@@ -58,6 +58,9 @@ export function planArgs(
 			...(saved.ingredientChoice
 				? { ingredientChoice: saved.ingredientChoice }
 				: {}),
+			...(saved.ingredientSplit
+				? { ingredientSplit: saved.ingredientSplit }
+				: {}),
 			gather: saved.gather,
 			inventory: saved.inventory,
 		},
