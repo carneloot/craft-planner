@@ -7358,24 +7358,6 @@
 	},
 	"recipes": [
 		{
-			"id": "wiki:Fiber Bandage",
-			"output": {
-				"item": "wiki:Fiber Bandage",
-				"qty": 1
-			},
-			"inputs": [
-				{
-					"item": "wiki:Plant Fiber",
-					"qty": 1
-				},
-				{
-					"item": "wiki:Sap",
-					"qty": 1
-				}
-			],
-			"stations": ["Crafted by Hand"]
-		},
-		{
 			"id": "wiki:Blueberry Bandage",
 			"output": {
 				"item": "wiki:Blueberry Bandage",

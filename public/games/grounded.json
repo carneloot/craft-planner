@@ -19163,24 +19163,6 @@
 			"stations": ["Crafted by Hand"]
 		},
 		{
-			"id": "wiki:Fiber Bandage",
-			"output": {
-				"item": "wiki:Fiber Bandage",
-				"qty": 1
-			},
-			"inputs": [
-				{
-					"item": "wiki:Plant Fiber",
-					"qty": 3
-				},
-				{
-					"item": "wiki:Sap",
-					"qty": 2
-				}
-			],
-			"stations": ["Crafted by Hand"]
-		},
-		{
 			"id": "wiki:Canteen",
 			"output": {
 				"item": "wiki:Canteen",
