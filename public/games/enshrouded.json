@@ -4,9 +4,19 @@
 	"source": {
 		"name": "Official Enshrouded Wiki",
 		"url": "https://enshrouded.wiki.gg/",
-		"license": "CC BY-SA 4.0"
+		"license": "CC BY-SA 4.0",
+		"inputs": [
+			{
+				"name": "Kiln item catalog, build 1287369",
+				"url": "https://github.com/frostdev-ops/frostdev.io/blob/83860e4aaaa8d2172ce0cd2e41f13ed15f2583a0/public/projects/kiln/datapack-index.json"
+			},
+			{
+				"name": "Kiln English labels, build 1287369",
+				"url": "https://assets.kiln.nexus/v1/names/1287369/en-us.json"
+			}
+		]
 	},
-	"importedAt": "2026-12-07",
+	"importedAt": "2026-12-10",
 	"items": {
 		"3087876": {
 			"name": "Superior Mana Potion"
