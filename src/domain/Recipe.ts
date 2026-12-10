@@ -75,6 +75,10 @@ export const GameData = Schema.Struct({
 		name: Schema.String,
 		url: Schema.String,
 		license: Schema.String,
+		/** Other sources the importer combined, each at the version it read. */
+		inputs: Schema.optionalKey(
+			Schema.Array(Schema.Struct({ name: Schema.String, url: Schema.String }))
+		),
 	}),
 	importedAt: Schema.String,
 	/** Stable item IDs mapped to display labels, independent of recipe references. */

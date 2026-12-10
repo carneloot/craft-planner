@@ -1,18 +1,32 @@
-import { Console, DateTime, Effect, Schema } from 'effect'
+import { Console, Effect, Schema } from 'effect'
 
 import { GameData, type IngredientGroup } from '../src/domain/Recipe.ts'
 import {
+	githubClient,
 	ImportError,
+	latestCommit,
 	readText,
 	runProcess,
 	sourceClient,
 	writeJson,
 } from './lib/importer.ts'
 
-// Pin the game-script mirror so refreshes are reviewable and reproducible.
-const REVISION = '7694d4153717dcda97d4eb8ce59726c1f8fff0a0'
-const SOURCE = `https://github.com/LetsStarveTogether/dst-scripts/tree/${REVISION}`
-const RAW = `https://raw.githubusercontent.com/LetsStarveTogether/dst-scripts/${REVISION}`
+// Follow the game-script mirror's main branch. Each import records the commit
+// it read, so updates arrive as reviewable catalog diffs.
+const REPO = 'LetsStarveTogether/dst-scripts'
+const BRANCH = 'main'
+const USER_AGENT = "craft-planner/0.1 (Don't Starve Together importer)"
+const FILES = [
+	'recipes.lua',
+	'strings.lua',
+	'tuning.lua',
+	'preparedfoods.lua',
+	'preparedfoods_warly.lua',
+	'preparednonfoods.lua',
+	'cooking.lua',
+	'yotb_costumes.lua',
+	'constants.lua',
+] as const
 
 // Lua evaluates loops, aliases and arithmetic without a partial Lua parser.
 // The downloaded code only sees this data-only environment, with no IO or require.
@@ -171,7 +185,7 @@ local function extract(recipe_source, string_source, effigy_cost)
     return names
 end
 
--- Curated fixed cookable/dryable products from prefabs at REVISION above.
+-- Curated fixed cookable/dryable products, checked against prefabs at 7694d41.
 -- Keep native inputs separate so the planner can choose alternate sources.
 local function extract_processing(names, json, tuning_source, num_trinkets)
     local function recipe(method, input, output, technology, explicit, qty)
@@ -496,11 +510,17 @@ type Row = [
 	number?,
 ]
 
-/** Imports Don't Starve Together's catalog from the pinned game scripts. */
+/** Imports Don't Starve Together's catalog from the mirror's latest scripts. */
 export const importDontStarveTogether = Effect.gen(function* () {
+	const head = yield* latestCommit(
+		yield* githubClient(USER_AGENT),
+		REPO,
+		BRANCH,
+		FILES
+	)
 	const client = yield* sourceClient(
-		RAW,
-		"craft-planner/0.1 (Don't Starve Together importer)"
+		`https://raw.githubusercontent.com/${REPO}/${head.sha}`,
+		USER_AGENT
 	)
 	const download = (file: string) =>
 		client.get(file).pipe(Effect.flatMap((response) => response.text))
@@ -515,21 +535,7 @@ export const importDontStarveTogether = Effect.gen(function* () {
 		cooking,
 		costumes,
 		constants,
-	] = yield* Effect.forEach(
-		[
-			'recipes.lua',
-			'strings.lua',
-			'tuning.lua',
-			'preparedfoods.lua',
-			'preparedfoods_warly.lua',
-			'preparednonfoods.lua',
-			'cooking.lua',
-			'yotb_costumes.lua',
-			'constants.lua',
-		],
-		download,
-		{ concurrency: 'unbounded' }
-	)
+	] = yield* Effect.forEach(FILES, download, { concurrency: 'unbounded' })
 	if (
 		!recipes ||
 		!strings ||
@@ -656,10 +662,11 @@ end`
 		name: "Don't Starve Together",
 		source: {
 			name: "Don't Starve Together game scripts (Klei Entertainment)",
-			url: SOURCE,
+			url: `https://github.com/${REPO}/tree/${head.sha}`,
 			license: 'Game data © Klei Entertainment. Unofficial fan project.',
 		},
-		importedAt: DateTime.formatIso(yield* DateTime.now),
+		// The commit date keeps the file unchanged until the scripts change.
+		importedAt: head.date,
 		items: byId(items),
 		ingredientGroups: byId(ingredientGroups),
 		recipes: gameRecipes,

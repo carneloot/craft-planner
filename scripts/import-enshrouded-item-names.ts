@@ -1,5 +1,4 @@
-import { Console, Effect, Option, Schema } from 'effect'
-import { createHash } from 'node:crypto'
+import { Console, Effect, Schema } from 'effect'
 
 import {
 	EngineRecipeId,
@@ -15,6 +14,8 @@ import {
 	wikiWeaponVariants,
 } from './enshrouded-item-mapping.ts'
 import {
+	latestCommit,
+	githubClient,
 	ImportError,
 	readText,
 	sourceClient,
@@ -22,14 +23,18 @@ import {
 } from './lib/importer.ts'
 
 // Join Kiln's internal-name catalog with its English game labels by numeric ID.
-// Pinned sources make this reproducible. See README.md for attribution.
-const BUILD = '1287369'
-const REVISION = '0baad56e7a150d0adb8ce415fe1bfe9dafe8f7ea'
+// The catalog follows its repository's main branch and names the game build,
+// which selects the labels. The output records both. See README.md.
+const CATALOG_BRANCH = 'main'
+const CATALOG_REPO = 'frostdev-ops/frostdev.io'
+const CATALOG_PATH = 'public/projects/kiln/datapack-index.json'
 const OUTPUT = new URL('../public/games/enshrouded.json', import.meta.url)
 const Catalog = Schema.Struct({
 	format: Schema.Literal(1),
 	kind: Schema.Literal('kiln.catalog'),
-	game: Schema.Struct({ build: Schema.Literal(BUILD) }),
+	game: Schema.Struct({
+		build: Schema.String.check(Schema.isPattern(/^\d+$/)),
+	}),
 	sections: Schema.Struct({
 		items: Schema.Array(
 			Schema.Struct({ name: Schema.NonEmptyString, id: Schema.String })
@@ -47,7 +52,7 @@ const Catalog = Schema.Struct({
 const Names = Schema.Struct({
 	format: Schema.Literal(1),
 	kind: Schema.Literal('names'),
-	build: Schema.Literal(BUILD),
+	build: Schema.String,
 	language: Schema.Literal('en-us'),
 	names: Schema.Struct({
 		items: Schema.Record(Schema.String, Schema.NonEmptyString),
@@ -64,59 +69,40 @@ const ImportedGame = Schema.Struct({
 })
 
 /**
- * Resolves the staging file's wiki labels against the pinned game catalog.
- * `catalog` and `names` read local copies of the sources instead.
+ * Resolves the staging file's wiki labels against the latest Kiln catalog and
+ * the English labels for the game build it names.
  */
-export const importEnshroudedNames = Effect.fnUntraced(function* (values: {
-	readonly catalog: Option.Option<string>
-	readonly names: Option.Option<string>
-}) {
-	const sources = [
-		{
-			host: 'https://raw.githubusercontent.com',
-			path: `/frostdev-ops/frostdev.io/${REVISION}/public/projects/kiln/datapack-index.json`,
-			file: Option.getOrUndefined(values.catalog),
-			hash: '3a3c39098de5fe86d9d786309e4179dada1b0eaf',
-			algorithm: 'sha1',
-		},
-		{
-			host: 'https://assets.kiln.nexus',
-			path: `/v1/names/${BUILD}/en-us.json`,
-			file: Option.getOrUndefined(values.names),
-			hash: 'f779e4f1925f81fd6da57fcf6e52376e1b9883f5a61a8c03cbb990321639f304',
-			algorithm: 'sha256',
-		},
-	]
-	const [catalogText, namesText] = yield* Effect.forEach(
-		sources,
-		Effect.fnUntraced(function* ({ host, path, file, hash, algorithm }) {
-			const url = `${host}${path}`
-			const client = yield* sourceClient(
-				host,
-				'craft-planner/0.1 (recipe importer)'
-			)
-			const text = file
-				? yield* readText(file)
-				: yield* client
-						.get(path)
-						.pipe(Effect.flatMap((response) => response.text))
-			const digest = createHash(algorithm)
-			if (algorithm === 'sha1')
-				digest.update(`blob ${Buffer.byteLength(text)}\0`)
-			if (digest.update(text).digest('hex') !== hash)
-				return yield* new ImportError({
-					message: `${url}: source checksum changed`,
-				})
-			return text
-		}),
-		{ concurrency: 'unbounded' }
+export const importEnshroudedNames = Effect.gen(function* () {
+	const userAgent = 'craft-planner/0.1 (recipe importer)'
+	const head = yield* latestCommit(
+		yield* githubClient(userAgent),
+		CATALOG_REPO,
+		CATALOG_BRANCH,
+		[CATALOG_PATH]
 	)
-	const catalog = yield* Schema.decodeUnknownEffect(
-		Schema.fromJsonString(Catalog)
-	)(catalogText ?? '')
-	const names = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Names))(
-		namesText ?? ''
-	)
+	const catalog = yield* (yield* sourceClient(
+		'https://raw.githubusercontent.com',
+		userAgent
+	))
+		.get(`/${CATALOG_REPO}/${head.sha}/${CATALOG_PATH}`)
+		.pipe(
+			Effect.flatMap((response) => response.text),
+			Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Catalog)))
+		)
+	const BUILD = catalog.game.build
+	const labels = 'https://assets.kiln.nexus'
+	const namesPath = `/v1/names/${BUILD}/en-us.json`
+	const namesUrl = `${labels}${namesPath}`
+	const names = yield* (yield* sourceClient(labels, userAgent))
+		.get(namesPath)
+		.pipe(
+			Effect.flatMap((response) => response.text),
+			Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(Names)))
+		)
+	if (names.build !== BUILD)
+		return yield* new ImportError({
+			message: `${namesUrl}: labels are for build ${names.build}, not ${BUILD}`,
+		})
 	const game = yield* Schema.decodeUnknownEffect(
 		Schema.fromJsonString(ImportedGame)
 	)(yield* readText(OUTPUT))
@@ -384,7 +370,23 @@ export const importEnshroudedNames = Effect.fnUntraced(function* (values: {
 			recipeOutputs[EngineRecipeId.make(String(Number(recipe.id)))] =
 				yield* nativeId(output.item)
 	}
-	const resolved = { ...game, recipes, items, recipeOutputs, ingredientGroups }
+	const resolved = {
+		...game,
+		source: {
+			...game.source,
+			inputs: [
+				{
+					name: `Kiln item catalog, build ${BUILD}`,
+					url: `https://github.com/${CATALOG_REPO}/blob/${head.sha}/${CATALOG_PATH}`,
+				},
+				{ name: `Kiln English labels, build ${BUILD}`, url: namesUrl },
+			],
+		},
+		recipes,
+		items,
+		recipeOutputs,
+		ingredientGroups,
+	}
 	yield* writeJson(OUTPUT, GameData, resolved)
 	for (const decision of [...decisions.values()].sort())
 		yield* Console.log(`Resolved: ${decision}`)

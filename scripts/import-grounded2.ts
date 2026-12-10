@@ -3,6 +3,7 @@ import { Console, Effect, Schema } from 'effect'
 import { GameData } from '../src/domain/Recipe.ts'
 import {
 	ImportError,
+	newerWikiRevisions,
 	sourceClient,
 	wikiRevision,
 	writeJson,
@@ -23,6 +24,7 @@ const REVISIONS = {
 	'Template:Armor Piece/Head/G2': 59322,
 	'Template:Armor Piece/Legs/G2': 58245,
 } as const
+const USER_AGENT = 'craft-planner/0.1 (Grounded 2 recipe importer)'
 type Cost = { name: string; qty: number }
 
 // The source pads some names with doubled spaces.
@@ -81,10 +83,7 @@ const paths = Effect.fnUntraced(function* (text: string) {
 
 /** Imports Grounded 2's catalog from pinned Grounded Wiki revisions. */
 export const importGrounded2 = Effect.gen(function* () {
-	const client = yield* sourceClient(
-		WIKI,
-		'craft-planner/0.1 (Grounded 2 recipe importer)'
-	)
+	const client = yield* sourceClient(WIKI, USER_AGENT)
 	const download = (title: keyof typeof REVISIONS) =>
 		wikiRevision(client, title, REVISIONS[title])
 	const [source, smoothie, smoothieStation] = yield* Effect.all(
@@ -425,4 +424,10 @@ export const importGrounded2 = Effect.gen(function* () {
 	yield* Console.log(
 		`Imported ${recipes.length} Grounded 2 recipes (${recipes.length - upgrades} crafts, ${upgrades} upgrade steps) and ${Object.keys(items).length} items`
 	)
+})
+
+/** Pinned wiki pages that have changed since the pin. */
+export const outdatedGrounded2 = Effect.gen(function* () {
+	const client = yield* sourceClient(WIKI, USER_AGENT)
+	return yield* newerWikiRevisions(client, WIKI, REVISIONS)
 })

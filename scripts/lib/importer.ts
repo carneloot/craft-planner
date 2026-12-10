@@ -1,5 +1,14 @@
 import { BunRuntime, BunServices } from '@effect/platform-bun'
-import { Effect, FileSystem, Layer, Schema, Stream } from 'effect'
+import {
+	Config,
+	Effect,
+	FileSystem,
+	Layer,
+	Option,
+	Redacted,
+	Schema,
+	Stream,
+} from 'effect'
 import {
 	FetchHttpClient,
 	HttpClient,
@@ -141,6 +150,128 @@ export const wikiRevision = Effect.fn('wikiRevision')(function* (
 			message: `${title}: missing pinned revision`,
 		})
 	return revision
+})
+
+const LatestRevisions = Schema.Struct({
+	query: Schema.Struct({
+		pages: Schema.Array(
+			Schema.Struct({
+				title: Schema.String,
+				revisions: Schema.optionalKey(
+					Schema.Tuple([Schema.Struct({ revid: Schema.Number })])
+				),
+			})
+		),
+	}),
+})
+
+/**
+ * Lists the pinned MediaWiki pages that have newer revisions, as Markdown
+ * lines linking each change since the pin. `client` is a `sourceClient` for
+ * the wiki's host at `wiki`.
+ */
+export const newerWikiRevisions = Effect.fn('newerWikiRevisions')(function* (
+	client: HttpClient.HttpClient,
+	wiki: string,
+	pins: Readonly<Record<string, number>>
+) {
+	const titles = Object.keys(pins)
+	const lines: string[] = []
+	// The API accepts up to 50 titles per request.
+	for (let start = 0; start < titles.length; start += 50) {
+		const body = yield* client
+			.get('/api.php', {
+				urlParams: {
+					action: 'query',
+					prop: 'revisions',
+					rvprop: 'ids',
+					titles: titles.slice(start, start + 50).join('|'),
+					format: 'json',
+					formatversion: '2',
+				},
+			})
+			.pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(LatestRevisions)))
+		for (const page of body.query.pages) {
+			const pinned = pins[page.title]
+			const latest = page.revisions?.[0].revid
+			if (pinned === undefined)
+				return yield* new ImportError({
+					message: `${page.title}: not a pinned page`,
+				})
+			if (latest === undefined)
+				lines.push(`- ${page.title}: the page no longer exists`)
+			else if (latest > pinned)
+				lines.push(
+					`- [${page.title}](${wiki}/index.php?${new URLSearchParams({ title: page.title, diff: String(latest), oldid: String(pinned) })}): revision ${pinned} → ${latest}`
+				)
+		}
+	}
+	return lines
+})
+
+/**
+ * A client for the GitHub API. It uses `GITHUB_TOKEN` when set, since
+ * anonymous requests share a small hourly limit.
+ */
+export const githubClient = (userAgent: string) =>
+	Effect.gen(function* () {
+		const client = yield* sourceClient('https://api.github.com', userAgent)
+		const token = yield* Config.option(Config.Redacted('GITHUB_TOKEN'))
+		return Option.match(token, {
+			onNone: () => client,
+			onSome: (token) =>
+				client.pipe(
+					HttpClient.mapRequest(
+						HttpClientRequest.bearerToken(Redacted.value(token))
+					)
+				),
+		})
+	})
+
+const Commits = Schema.Array(
+	Schema.Struct({
+		sha: Schema.String,
+		commit: Schema.Struct({
+			committer: Schema.Struct({ date: Schema.String }),
+		}),
+	})
+)
+
+/**
+ * The newest commit on `branch` of `repo` that changed any of `paths`. The
+ * files read the same there as at the branch head, and the commit only moves
+ * when they change. Importers download from it and record it, so a catalog
+ * names the exact version it came from. `client` is a `githubClient`.
+ */
+export const latestCommit = Effect.fn('latestCommit')(function* (
+	client: HttpClient.HttpClient,
+	repo: string,
+	branch: string,
+	paths: ReadonlyArray<string>
+) {
+	const newest = yield* Effect.forEach(
+		paths,
+		(path) =>
+			client
+				.get(`/repos/${repo}/commits`, {
+					urlParams: { sha: branch, path, per_page: '1' },
+				})
+				.pipe(
+					Effect.flatMap(HttpClientResponse.schemaBodyJson(Commits)),
+					Effect.flatMap(([commit]) =>
+						commit
+							? Effect.succeed(commit)
+							: new ImportError({
+									message: `${repo}: ${path} is not on ${branch}`,
+								})
+					)
+				),
+		{ concurrency: 'unbounded' }
+	)
+	const [latest] = newest.sort((a, b) =>
+		b.commit.committer.date.localeCompare(a.commit.committer.date)
+	)
+	return { sha: latest!.sha, date: latest!.commit.committer.date }
 })
 
 /** Runs a command with Bun's file system, child processes, and fetch. */

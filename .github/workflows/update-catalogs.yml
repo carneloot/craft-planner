@@ -1,0 +1,88 @@
+name: Update catalogs
+
+on:
+  schedule:
+    # Mondays at 06:00 UTC.
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - game: grounded
+            name: Grounded
+            file: public/games/grounded.json
+            pinned: true
+          - game: grounded-2
+            name: Grounded 2
+            file: public/games/grounded-2.json
+            pinned: true
+          - game: dst
+            name: Don't Starve Together
+            file: public/games/dont-starve-together.json
+          - game: enshrouded
+            name: Enshrouded
+            file: public/games/enshrouded.json
+    env:
+      # Raises the GitHub API limit for resolving the GitHub sources' commits.
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      # Bun and Lua from mise.toml.
+      - uses: jdx/mise-action@v5
+      - run: bun install --frozen-lockfile
+
+      - name: Import
+        run: bun scripts/import.ts ${{ matrix.game }}
+
+      # GitHub sources follow main, so an unchanged commit leaves the file as
+      # is. Enshrouded's wiki has no version, so its date changes every run.
+      - name: Ignore a changed import date alone
+        run: |
+          if git diff --quiet -I '"importedAt"' -- '${{ matrix.file }}'; then
+            git checkout -- '${{ matrix.file }}'
+          fi
+
+      - name: Describe the update
+        run: |
+          # Every source URL the catalog records, one per line.
+          urls() { jq -r '.source | .url, (.inputs // [] | .[].url)'; }
+          {
+            echo 'Weekly import of ${{ matrix.name }} from its sources. Review the data changes before merging, since main deploys on push.'
+            echo
+            echo '### Sources'
+            echo
+            changed=$(diff <(git show 'HEAD:${{ matrix.file }}' | urls) <(urls < '${{ matrix.file }}') | sed -n 's/^> /- Now /p')
+            echo "${changed:-Unchanged.}"
+            if [ '${{ matrix.pinned }}' = true ]; then
+              echo
+              echo '### Newer pinned wiki pages'
+              echo
+              report=$(bun scripts/import.ts outdated ${{ matrix.game }})
+              echo "${report:-All pinned pages are current.}"
+              echo
+              echo 'Newer pages are listed, not imported. Bump their pins in a reviewed change.'
+            fi
+          } > "$RUNNER_TEMP/body.md"
+          cat "$RUNNER_TEMP/body.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # Opens or updates this game's pull request when its data changed, and
+      # closes it when the data matches main again.
+      - uses: peter-evans/create-pull-request@v8
+        with:
+          # A pull request opened with the default token does not run CI.
+          token: ${{ secrets.CATALOG_PR_TOKEN || github.token }}
+          branch: catalog/${{ matrix.game }}
+          delete-branch: true
+          add-paths: ${{ matrix.file }}
+          commit-message: 'chore(${{ matrix.game }}): update the catalog from its sources'
+          title: 'chore(${{ matrix.game }}): update the ${{ matrix.name }} catalog'
+          body-path: ${{ runner.temp }}/body.md
