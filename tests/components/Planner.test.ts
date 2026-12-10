@@ -1251,7 +1251,6 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 					expect(registry.get(SavedPlans.family(game.id))).toEqual({
 						...saved,
 						targets: [],
-						gather: [],
 					})
 					yield* p
 						.expect(HtmlLocator.role('button', { name: 'Clear targets' }))

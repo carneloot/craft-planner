@@ -264,7 +264,7 @@ export const PlanWorkspace = Html.component({
 							{
 								id: message.id,
 								name: `Plan ${n}`,
-								plan: { targets: [], gather: [] },
+								plan: { targets: [] },
 							},
 						],
 					})

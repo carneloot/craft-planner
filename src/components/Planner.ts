@@ -226,19 +226,12 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 			return {
 				...saved,
 				targets: [],
-				gather: [],
 			}
 		case 'ClickedRemoveTarget': {
 			const targets = saved.targets.filter(
 				(target) => target.item !== message.item
 			)
-			return targets.length === 0
-				? {
-						...saved,
-						targets,
-						gather: [],
-					}
-				: { ...saved, targets }
+			return { ...saved, targets }
 		}
 		case 'UpdatedOwned':
 			return {

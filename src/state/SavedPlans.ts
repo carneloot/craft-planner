@@ -16,7 +16,7 @@ export const SavedPlan = Schema.Struct({
 	recipeChoice: Schema.Record(ItemId, RecipeId),
 	/** Native item to craft per ingredient group; absent in older plans. Shared by every tab of a game. */
 	ingredientChoice: Schema.optionalKey(Schema.Record(ItemId, IngredientChoice)),
-	/** Items gathered even though they have a recipe. */
+	/** Items gathered even though they have a recipe. Shared by every tab of a game. */
 	gather: Schema.Array(ItemId),
 	/** Items already owned. */
 	inventory: Schema.Record(ItemId, Schema.Number),
@@ -26,7 +26,6 @@ export type SavedPlan = Schema.Schema.Type<typeof SavedPlan>
 /** What one plan tab keeps on its own. */
 export const TabPlan = Schema.Struct({
 	targets: SavedPlan.fields.targets,
-	gather: SavedPlan.fields.gather,
 })
 export type TabPlan = typeof TabPlan.Type
 
@@ -34,18 +33,18 @@ export type TabPlan = typeof TabPlan.Type
 export const SharedPlan = Schema.Struct({
 	recipeChoice: SavedPlan.fields.recipeChoice,
 	ingredientChoice: SavedPlan.fields.ingredientChoice,
+	gather: SavedPlan.fields.gather,
 	inventory: SavedPlan.fields.inventory,
 })
 export type SharedPlan = typeof SharedPlan.Type
 
-const emptyTabPlan: TabPlan = { targets: [], gather: [] }
+const emptyTabPlan: TabPlan = { targets: [] }
 
 /** Splits a plan into what its tab keeps and what every tab shares. */
 export const splitPlan = ({
 	targets,
-	gather,
 	...shared
-}: SavedPlan): [TabPlan, SharedPlan] => [{ targets, gather }, shared]
+}: SavedPlan): [TabPlan, SharedPlan] => [{ targets }, shared]
 
 export const PlanTabId = Schema.String.pipe(Schema.brand('PlanTabId'))
 export type PlanTabId = typeof PlanTabId.Type
@@ -136,11 +135,15 @@ export const localPlans = Atom.family((gameId: GameId) =>
 		runtime: browserStorage,
 		key: `craft-planner:2:${gameId}`,
 		schema: SharedPlan,
-		defaultValue: (): SharedPlan => ({ recipeChoice: {}, inventory: {} }),
+		defaultValue: (): SharedPlan => ({
+			recipeChoice: {},
+			gather: [],
+			inventory: {},
+		}),
 	}).pipe(Atom.keepAlive)
 )
 
-/** Each tab's own targets and gather list; everything else stays in localPlans. */
+/** Each tab's own targets; everything else stays in localPlans. */
 export const PlanTabs = UiAtom.family(
 	Atom.family((gameId: GameId) =>
 		Atom.kvs({
@@ -186,6 +189,7 @@ export const SavedPlans = UiAtom.family(
 				if (
 					shared.recipeChoice !== local.recipeChoice ||
 					shared.ingredientChoice !== local.ingredientChoice ||
+					shared.gather !== local.gather ||
 					inventory !== local.inventory
 				)
 					ctx.set(localPlans(gameId), { ...shared, inventory })

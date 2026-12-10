@@ -7,7 +7,7 @@ import { emptyPlan } from '../fixtures.ts'
 import { asGameId, itemId, planTabId, recipeId } from '../ids.ts'
 
 it.effect(
-	'recipe and ingredient choices are shared by every plan tab of a game',
+	'recipe choices, ingredient choices and the gather list are shared by every plan tab of a game',
 	() =>
 		Effect.gen(function* () {
 			const registry = yield* AtomRegistry.AtomRegistry
@@ -20,23 +20,26 @@ it.effect(
 				targets: helmet,
 				recipeChoice: { [itemId('Bars')]: recipeId('bars') },
 				ingredientChoice: { [itemId('Parts')]: itemId('Bones') },
+				gather: [itemId('Wood')],
 			})
 			const second = planTabId('second')
 			registry.set(tabs, {
 				activeId: second,
 				tabs: [
 					...registry.get(tabs).tabs,
-					{ id: second, name: 'Plan 2', plan: { targets: [], gather: [] } },
+					{ id: second, name: 'Plan 2', plan: { targets: [] } },
 				],
 			})
 			expect(registry.get(saved).targets).toEqual([])
 			expect(registry.get(saved).recipeChoice).toEqual({ Bars: 'bars' })
 			expect(registry.get(saved).ingredientChoice).toEqual({ Parts: 'Bones' })
+			expect(registry.get(saved).gather).toEqual(['Wood'])
 
 			registry.set(saved, {
 				...registry.get(saved),
 				recipeChoice: { [itemId('Bars')]: recipeId('bars-furnace') },
 				ingredientChoice: { [itemId('Parts')]: itemId('Ore') },
+				gather: [itemId('Ore')],
 			})
 			registry.set(tabs, {
 				...registry.get(tabs),
@@ -47,6 +50,7 @@ it.effect(
 				targets: helmet,
 				recipeChoice: { Bars: 'bars-furnace' },
 				ingredientChoice: { Parts: 'Ore' },
+				gather: ['Ore'],
 			})
 		}).pipe(Effect.provide(AtomRegistry.layer))
 )
@@ -61,7 +65,7 @@ it('moves Plan 1 out of the old plan key and leaves only shared data', () => {
 		getItem: (key: string) => storage.get(key) ?? null,
 		setItem: (key: string, value: string) => void storage.set(key, value),
 	} as Storage
-	const plan2 = { targets: [{ item: 'Barstool', qty: 6 }], gather: [] }
+	const plan2 = { targets: [{ item: 'Barstool', qty: 6 }] }
 	storage.set(
 		'craft-planner:2:enshrouded',
 		JSON.stringify({
@@ -84,6 +88,7 @@ it('moves Plan 1 out of the old plan key and leaves only shared data', () => {
 						...plan2,
 						recipeChoice: {},
 						ingredientChoice: { Parts: 'Ore' },
+						gather: ['Ore'],
 						inventory: {},
 					},
 				},
@@ -105,6 +110,7 @@ it('moves Plan 1 out of the old plan key and leaves only shared data', () => {
 	expect(JSON.parse(storage.get('craft-planner:2:enshrouded')!)).toEqual({
 		recipeChoice: { Bars: 'bars-furnace' },
 		ingredientChoice: { Parts: 'Bones' },
+		gather: ['Wood'],
 		inventory: { Ore: 3 },
 	})
 	expect(JSON.parse(storage.get('craft-planner:2:enshrouded:tabs')!)).toEqual({
@@ -114,7 +120,7 @@ it('moves Plan 1 out of the old plan key and leaves only shared data', () => {
 			{
 				id: 'default',
 				name: 'Plan 1',
-				plan: { targets: [{ item: 'Helmet', qty: 2 }], gather: ['Wood'] },
+				plan: { targets: [{ item: 'Helmet', qty: 2 }] },
 			},
 		],
 	})
@@ -126,7 +132,7 @@ it('moves Plan 1 out of the old plan key and leaves only shared data', () => {
 			{
 				id: 'default',
 				name: 'Plan 1',
-				plan: { targets: [{ item: 'axe', qty: 1 }], gather: [] },
+				plan: { targets: [{ item: 'axe', qty: 1 }] },
 			},
 		],
 	})

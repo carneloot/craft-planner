@@ -370,6 +370,7 @@ it.effect(
 			registry.set(SavedPlans.family(gameId), solo)
 			registry.set(localPlans(asGameId('other-game')), {
 				recipeChoice: {},
+				gather: [],
 				inventory: { Ore: 99 },
 			})
 			const idle = registry.get(roomState(gameId))
@@ -401,6 +402,7 @@ it.effect(
 			})
 			expect(registry.get(localPlans(gameId))).toEqual({
 				recipeChoice: {},
+				gather: [],
 				inventory: solo.inventory,
 			})
 			expect(registry.get(SavedPlans.family(gameId)).targets).toEqual([
