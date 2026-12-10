@@ -2,16 +2,10 @@ import { GameId } from '#domain/Recipe'
 import { RoomId } from '#domain/room'
 import { GetGame } from '#queries/GetGame'
 import { GetPlan } from '#queries/GetPlan'
-import {
-	localPlans,
-	PlanTabId,
-	PlanTabs,
-	SavedPlan,
-	SavedPlans,
-} from '#state/SavedPlans'
+import { PlanTabId, PlanTabs, SavedPlan, SavedPlans } from '#state/SavedPlans'
 import { Effect, Equal, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, Mount, UiAtom, UiSchema } from 'effect/ui'
+import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
 import { AlertDialog, Sortable, SortableList, Tabs } from 'effect/ui/kit'
 import { Pencil, Plus, X } from 'lucide'
@@ -178,13 +172,6 @@ export const PlanWorkspace = Html.component({
 	message: Message,
 	reads: {
 		plans: { provider: PlanTabs, select: (_model, props) => props.gameId },
-		local: {
-			provider: UiAtom.family(localPlans, {
-				name: 'LocalPlans',
-				schema: SavedPlan,
-			}),
-			select: (_model, props) => props.gameId,
-		},
 		saved: {
 			provider: SavedPlans,
 			select: (_model, props) => props.gameId,
@@ -234,8 +221,9 @@ export const PlanWorkspace = Html.component({
 								tabs: compared.map((tab) => ({
 									id: tab.id,
 									plan: {
-										...(tab.plan ?? $.reads.local),
-										recipeChoice: $.reads.local.recipeChoice,
+										...tab.plan,
+										recipeChoice: $.reads.saved.recipeChoice,
+										inventory: $.reads.saved.inventory,
 									},
 								})),
 								previous,
@@ -280,12 +268,7 @@ export const PlanWorkspace = Html.component({
 							{
 								id: message.id,
 								name: `Plan ${n}`,
-								plan: {
-									targets: [],
-									recipeChoice: {},
-									gather: [],
-									inventory: {},
-								},
+								plan: { targets: [], gather: [] },
 							},
 						],
 					})

@@ -34,7 +34,11 @@ layer(
 				registry.set(PlanTabs.family(game.id), {
 					activeId: planTabId('third'),
 					tabs: [
-						{ id: planTabId('default'), name: 'Plan 1' },
+						{
+							id: planTabId('default'),
+							name: 'Plan 1',
+							plan: registry.get(PlanTabs.family(game.id)).tabs[0]!.plan,
+						},
 						{
 							id: planTabId('second'),
 							name: 'Plan 2',

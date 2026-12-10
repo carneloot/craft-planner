@@ -2,7 +2,7 @@ import { emptyInventorySync, type InventorySnapshot } from '#domain/inventory'
 import { GetGame } from '#queries/GetGame'
 import { readLiveInventory, type InventoryFolder } from '#state/inventoryLive'
 import { emptyRoom, roomLiveSync, roomState, roomWriter } from '#state/Rooms'
-import { localPlans, SavedPlans } from '#state/SavedPlans'
+import { localPlans, SavedPlans, splitPlan } from '#state/SavedPlans'
 import { afterEach, expect, it, layer, vi } from '@effect/vitest'
 import { DateTime, Deferred, Effect, Exit, Scope } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
@@ -565,7 +565,9 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					).toBe(1)
 					if (mode === 'room') {
 						expect(registry.get(roomState(game.id)).hosting).toBe(true)
-						expect(registry.get(localPlans(game.id))).toEqual(saved)
+						expect(registry.get(localPlans(game.id))).toEqual(
+							splitPlan(saved)[1]
+						)
 					}
 				})
 		)
@@ -1188,7 +1190,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* p
 						.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
 						.toBeDisabled()
-					expect(registry.get(localPlans(game.id))).toEqual(saved)
+					expect(registry.get(localPlans(game.id))).toEqual(splitPlan(saved)[1])
 					const backpack = HtmlLocator.role('checkbox', {
 						name: 'Include backpack',
 					})
@@ -1214,7 +1216,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					expect(
 						registry.get(roomState(game.id)).inventory[itemId('Ore')]
 					).toBe(11)
-					expect(registry.get(localPlans(game.id))).toEqual(saved)
+					expect(registry.get(localPlans(game.id))).toEqual(splitPlan(saved)[1])
 					const complete = current
 					current = {
 						...current,

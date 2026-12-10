@@ -367,9 +367,9 @@ it.effect(
 				inventory: { Ore: 17, Coal: 4 },
 			}
 			const gameId = asGameId('future-game')
-			registry.set(localPlans(gameId), solo)
+			registry.set(SavedPlans.family(gameId), solo)
 			registry.set(localPlans(asGameId('other-game')), {
-				...emptyPlan,
+				recipeChoice: {},
 				inventory: { Ore: 99 },
 			})
 			const idle = registry.get(roomState(gameId))
@@ -400,9 +400,12 @@ it.effect(
 				Wood: 21,
 			})
 			expect(registry.get(localPlans(gameId))).toEqual({
-				...solo,
-				targets: [{ item: 'Helmet', qty: 8 }],
+				recipeChoice: {},
+				inventory: solo.inventory,
 			})
+			expect(registry.get(SavedPlans.family(gameId)).targets).toEqual([
+				{ item: 'Helmet', qty: 8 },
+			])
 			registry.set(SavedPlans.family(gameId), {
 				...registry.get(SavedPlans.family(gameId)),
 				inventory: { Ore: 2, Wood: 21, Ash: 0 },
@@ -432,7 +435,7 @@ it.effect(
 				Wood: 21,
 				Ash: 0,
 			})
-			expect(registry.get(localPlans(gameId)).targets).toEqual([
+			expect(registry.get(SavedPlans.family(gameId)).targets).toEqual([
 				{ item: 'Helmet', qty: 11 },
 			])
 			registry.set(roomState(gameId), {

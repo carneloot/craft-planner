@@ -1,7 +1,12 @@
 import type { GameData } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { GetPlan } from '#queries/GetPlan'
-import { localPlans, type SavedPlan } from '#state/SavedPlans'
+import {
+	localPlans,
+	PlanTabs,
+	type SavedPlan,
+	splitPlan,
+} from '#state/SavedPlans'
 import { Settings, Theme } from '#state/Settings'
 import { Duration, Effect, Layer } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
@@ -15,7 +20,7 @@ import { layoutGraph, LayoutGraph } from '../src/components/LayoutGraph.ts'
 import { ComparePlans } from '../src/components/PlanWorkspace.ts'
 import { readInventoryFile } from '../src/domain/inventory.ts'
 import { AppRoute } from '../src/routes.ts'
-import { asGameId, itemId, recipeId } from './ids.ts'
+import { asGameId, itemId, planTabId, recipeId } from './ids.ts'
 
 export const game: GameData = {
 	id: asGameId('enshrouded'),
@@ -83,6 +88,14 @@ export const helmetPlan: SavedPlan = {
 	targets: [{ item: itemId('Helmet'), qty: 2 }],
 }
 
+/** Plan 1 holding the plan's targets, as a fresh browser would store them. */
+export const singleTab = (saved: SavedPlan) => ({
+	activeId: planTabId('default'),
+	tabs: [
+		{ id: planTabId('default'), name: 'Plan 1', plan: splitPlan(saved)[0] },
+	],
+})
+
 export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/', data = game) =>
 	Layer.mergeAll(
 		Layer.mergeAll(
@@ -115,7 +128,8 @@ export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/', data = game) =>
 		),
 		AtomRegistry.layerOptions({
 			initialValues: [
-				[localPlans(game.id), saved],
+				[localPlans(game.id), splitPlan(saved)[1]],
+				[PlanTabs.family(game.id), singleTab(saved)],
 				[Settings.family(game.id), { productionSpeed: 100 }],
 				[Theme.atom, 'dark'],
 			],
@@ -128,7 +142,11 @@ export const uiLayer = (saved: SavedPlan = emptyPlan, url = '/', data = game) =>
 					localStorage.clear()
 					localStorage.setItem(
 						`craft-planner:2:${game.id}`,
-						JSON.stringify(saved)
+						JSON.stringify(splitPlan(saved)[1])
+					)
+					localStorage.setItem(
+						`craft-planner:2:${game.id}:tabs`,
+						JSON.stringify(singleTab(saved))
 					)
 					localStorage.setItem(
 						`craft-planner:${game.id}:settings`,

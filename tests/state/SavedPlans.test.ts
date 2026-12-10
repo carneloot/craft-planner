@@ -1,4 +1,4 @@
-import { PlanTabs, SavedPlans } from '#state/SavedPlans'
+import { migrateLegacyPlans, PlanTabs, SavedPlans } from '#state/SavedPlans'
 import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
@@ -44,3 +44,84 @@ it.effect('recipe choices are shared by every plan tab of a game', () =>
 		})
 	}).pipe(Effect.provide(AtomRegistry.layer))
 )
+
+it('moves Plan 1 out of the old plan key and leaves only shared data', () => {
+	const storage = new Map<string, string>()
+	const fake = {
+		get length() {
+			return storage.size
+		},
+		key: (i: number) => [...storage.keys()][i] ?? null,
+		getItem: (key: string) => storage.get(key) ?? null,
+		setItem: (key: string, value: string) => void storage.set(key, value),
+	} as Storage
+	const plan2 = {
+		targets: [{ item: 'Barstool', qty: 6 }],
+		ingredientChoice: { Parts: 'Bones' },
+		gather: [],
+	}
+	storage.set(
+		'craft-planner:2:enshrouded',
+		JSON.stringify({
+			targets: [{ item: 'Helmet', qty: 2 }],
+			recipeChoice: { Bars: 'bars-furnace' },
+			gather: ['Wood'],
+			inventory: { Ore: 3 },
+		})
+	)
+	storage.set(
+		'craft-planner:2:enshrouded:tabs',
+		JSON.stringify({
+			activeId: 'second',
+			tabs: [
+				{
+					id: 'second',
+					name: 'Plan 2',
+					plan: { ...plan2, recipeChoice: {}, inventory: {} },
+				},
+				{ id: 'default', name: 'Plan 1' },
+			],
+		})
+	)
+	storage.set(
+		'craft-planner:2:dont-starve-together',
+		JSON.stringify({ ...emptyPlan, targets: [{ item: 'axe', qty: 1 }] })
+	)
+	storage.set('craft-planner:enshrouded:settings', '{"productionSpeed":200}')
+
+	migrateLegacyPlans(fake)
+	const migrated = new Map(storage)
+	migrateLegacyPlans(fake)
+
+	expect(storage).toEqual(migrated)
+	expect(JSON.parse(storage.get('craft-planner:2:enshrouded')!)).toEqual({
+		recipeChoice: { Bars: 'bars-furnace' },
+		inventory: { Ore: 3 },
+	})
+	expect(JSON.parse(storage.get('craft-planner:2:enshrouded:tabs')!)).toEqual({
+		activeId: 'second',
+		tabs: [
+			{ id: 'second', name: 'Plan 2', plan: plan2 },
+			{
+				id: 'default',
+				name: 'Plan 1',
+				plan: { targets: [{ item: 'Helmet', qty: 2 }], gather: ['Wood'] },
+			},
+		],
+	})
+	expect(
+		JSON.parse(storage.get('craft-planner:2:dont-starve-together:tabs')!)
+	).toEqual({
+		activeId: 'default',
+		tabs: [
+			{
+				id: 'default',
+				name: 'Plan 1',
+				plan: { targets: [{ item: 'axe', qty: 1 }], gather: [] },
+			},
+		],
+	})
+	expect(storage.get('craft-planner:enshrouded:settings')).toBe(
+		'{"productionSpeed":200}'
+	)
+})

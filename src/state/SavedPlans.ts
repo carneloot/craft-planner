@@ -2,7 +2,7 @@ import { InventorySync } from '#domain/inventory'
 import { IngredientChoice } from '#domain/planning/policy'
 import { GameId, ItemId, RecipeId, Stack } from '#domain/Recipe'
 import { RoomId } from '#domain/room'
-import { Effect, Equal, Schema } from 'effect'
+import { Effect, Equal, Option, Schema } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Atom, AtomRegistry } from 'effect/reactivity'
 import { Command, UiAtom } from 'effect/ui'
@@ -23,55 +23,133 @@ export const SavedPlan = Schema.Struct({
 })
 export type SavedPlan = Schema.Schema.Type<typeof SavedPlan>
 
-const emptyPlan: SavedPlan = {
-	targets: [],
-	recipeChoice: {},
-	gather: [],
-	inventory: {},
-}
+/** What one plan tab keeps on its own. */
+export const TabPlan = Schema.Struct({
+	targets: SavedPlan.fields.targets,
+	ingredientChoice: SavedPlan.fields.ingredientChoice,
+	gather: SavedPlan.fields.gather,
+})
+export type TabPlan = typeof TabPlan.Type
 
-export const browserStorage = Atom.runtime(
-	KeyValueStore.layerStorage(() => localStorage)
-)
+/** What every plan tab of a game shares. */
+export const SharedPlan = Schema.Struct({
+	recipeChoice: SavedPlan.fields.recipeChoice,
+	inventory: SavedPlan.fields.inventory,
+})
+export type SharedPlan = typeof SharedPlan.Type
 
-/** Solo inventory stays in this browser, even while a room is open. */
-export const localPlans = Atom.family((gameId: GameId) =>
-	Atom.kvs({
-		runtime: browserStorage,
-		key: `craft-planner:2:${gameId}`,
-		schema: SavedPlan,
-		defaultValue: () => emptyPlan,
-	}).pipe(Atom.keepAlive)
-)
+const emptyTabPlan: TabPlan = { targets: [], gather: [] }
+
+/** Splits a plan into what its tab keeps and what every tab shares. */
+export const splitPlan = ({
+	recipeChoice,
+	inventory,
+	...plan
+}: SavedPlan): [TabPlan, SharedPlan] => [plan, { recipeChoice, inventory }]
 
 export const PlanTabId = Schema.String.pipe(Schema.brand('PlanTabId'))
 export type PlanTabId = typeof PlanTabId.Type
 
-/** The first tab, which keeps using the existing saved plan storage. */
 const defaultTab = PlanTabId.make('default')
 
-const SavedPlanTabs = Schema.Struct({
+const SavedPlanTab = Schema.Struct({
+	id: PlanTabId,
+	name: Schema.String,
+	plan: TabPlan,
+})
+
+export const SavedPlanTabs = Schema.Struct({
 	activeId: PlanTabId,
+	tabs: Schema.Array(SavedPlanTab),
+})
+export type SavedPlanTabs = typeof SavedPlanTabs.Type
+
+/** Tab lists saved before Plan 1 moved into them, when Plan 1 had no `plan`. */
+const LegacyPlanTabs = Schema.Struct({
+	...SavedPlanTabs.fields,
 	tabs: Schema.Array(
 		Schema.Struct({
-			id: PlanTabId,
-			name: Schema.String,
-			/** The original tab keeps using the existing saved plan storage. */
-			plan: Schema.optionalKey(SavedPlan),
+			...SavedPlanTab.fields,
+			plan: Schema.optionalKey(TabPlan),
 		})
 	),
 })
 
-/** Inventory and recipe choices remain in localPlans, independently of the selected plan tab. */
+const legacyPlanKey = /^craft-planner:2:[^:]+$/
+
+const readJson = <A>(
+	storage: Storage,
+	key: string,
+	decode: (input: unknown) => Option.Option<A>
+): Option.Option<A> => {
+	try {
+		return decode(JSON.parse(storage.getItem(key) ?? 'null'))
+	} catch {
+		return Option.none()
+	}
+}
+
+/**
+ * Plan 1 used to keep its whole plan in `craft-planner:2:<gameId>`. Moves its
+ * tab part into `craft-planner:2:<gameId>:tabs` and leaves only the shared part.
+ */
+export function migrateLegacyPlans(storage: Storage) {
+	const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i))
+	for (const key of keys) {
+		if (!key || !legacyPlanKey.test(key)) continue
+		const legacy = readJson(storage, key, Schema.decodeUnknownOption(SavedPlan))
+		if (Option.isNone(legacy)) continue
+		const [plan, shared] = splitPlan(legacy.value)
+		const tabs = Option.getOrElse(
+			readJson(
+				storage,
+				`${key}:tabs`,
+				Schema.decodeUnknownOption(LegacyPlanTabs)
+			),
+			(): typeof LegacyPlanTabs.Type => ({
+				activeId: defaultTab,
+				tabs: [{ id: defaultTab, name: 'Plan 1' }],
+			})
+		)
+		const migrated: SavedPlanTabs = {
+			...tabs,
+			tabs: tabs.tabs.map((tab) => ({ ...tab, plan: tab.plan ?? plan })),
+		}
+		storage.setItem(
+			`${key}:tabs`,
+			JSON.stringify(Schema.encodeSync(SavedPlanTabs)(migrated))
+		)
+		storage.setItem(key, JSON.stringify(Schema.encodeSync(SharedPlan)(shared)))
+	}
+}
+
+export const browserStorage = Atom.runtime(
+	KeyValueStore.layerStorage(() => {
+		migrateLegacyPlans(localStorage)
+		return localStorage
+	})
+)
+
+/** Recipe choices and solo inventory, shared by every plan tab of a game. Solo inventory stays in this browser, even while a room is open. */
+export const localPlans = Atom.family((gameId: GameId) =>
+	Atom.kvs({
+		runtime: browserStorage,
+		key: `craft-planner:2:${gameId}`,
+		schema: SharedPlan,
+		defaultValue: (): SharedPlan => ({ recipeChoice: {}, inventory: {} }),
+	}).pipe(Atom.keepAlive)
+)
+
+/** Each tab's own plan; recipe choices and inventory stay in localPlans. */
 export const PlanTabs = UiAtom.family(
 	Atom.family((gameId: GameId) =>
 		Atom.kvs({
 			runtime: browserStorage,
 			key: `craft-planner:2:${gameId}:tabs`,
 			schema: SavedPlanTabs,
-			defaultValue: () => ({
+			defaultValue: (): SavedPlanTabs => ({
 				activeId: defaultTab,
-				tabs: [{ id: defaultTab, name: 'Plan 1' }],
+				tabs: [{ id: defaultTab, name: 'Plan 1', plan: emptyTabPlan }],
 			}),
 		}).pipe(Atom.keepAlive)
 	),
@@ -88,7 +166,7 @@ export const SavedPlans = UiAtom.family(
 				const plan = tabs.tabs.find((tab) => tab.id === tabs.activeId)?.plan
 				const room = get(roomState(gameId))
 				return {
-					...(plan ?? local),
+					...(plan ?? emptyTabPlan),
 					recipeChoice: local.recipeChoice,
 					inventory: room.id === null ? local.inventory : room.inventory,
 				}
@@ -97,31 +175,19 @@ export const SavedPlans = UiAtom.family(
 				const room = ctx.get(roomState(gameId))
 				const local = ctx.get(localPlans(gameId))
 				const tabs = ctx.get(PlanTabs.family(gameId))
-				if (tabs.activeId === defaultTab) {
-					ctx.set(localPlans(gameId), {
-						...next,
-						inventory: room.id === null ? next.inventory : local.inventory,
-					})
-				} else {
-					ctx.set(PlanTabs.family(gameId), {
-						...tabs,
-						tabs: tabs.tabs.map((tab) =>
-							tab.id === tabs.activeId
-								? { ...tab, plan: { ...next, recipeChoice: {}, inventory: {} } }
-								: tab
-						),
-					})
-					const inventory = room.id === null ? next.inventory : local.inventory
-					if (
-						next.recipeChoice !== local.recipeChoice ||
-						inventory !== local.inventory
-					)
-						ctx.set(localPlans(gameId), {
-							...local,
-							recipeChoice: next.recipeChoice,
-							inventory,
-						})
-				}
+				const [plan, shared] = splitPlan(next)
+				ctx.set(PlanTabs.family(gameId), {
+					...tabs,
+					tabs: tabs.tabs.map((tab) =>
+						tab.id === tabs.activeId ? { ...tab, plan } : tab
+					),
+				})
+				const inventory = room.id === null ? shared.inventory : local.inventory
+				if (
+					shared.recipeChoice !== local.recipeChoice ||
+					inventory !== local.inventory
+				)
+					ctx.set(localPlans(gameId), { ...shared, inventory })
 				const changes = inventoryChanges(room.inventory, next.inventory)
 				if (
 					room.id !== null &&
