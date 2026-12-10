@@ -3,13 +3,18 @@ import type { Plan, PlanNode } from '#domain/plan'
 import { gameCatalog } from '#domain/planning/catalog'
 import { recipePolicy } from '#domain/planning/policy'
 import { PlanRequest } from '#domain/planning/request'
-import { GroupJunction, groupJunction } from '#domain/planning/views'
+import {
+	GroupJunction,
+	groupJunction,
+	recipeShares,
+} from '#domain/planning/views'
 import {
 	GameData,
 	GameNotFound,
 	type IngredientGroups,
 	ItemId,
 	Recipe,
+	RecipeId,
 	Stack,
 } from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
@@ -90,6 +95,12 @@ export const GraphNode = Schema.Struct({
 	),
 	/** A group option this plan does not use, owned or still to gather. */
 	spare: Schema.optionalKey(Schema.Literals(['owned', 'missing'])),
+	/** Extra recipes that make part of the item; `recipe` and `crafts` make the rest. */
+	shares: Schema.optionalKey(
+		Schema.Array(Schema.Struct({ recipe: Recipe, crafts: Schema.Number }))
+	),
+	/** Set on a split item's per-recipe node: the item it makes. */
+	recipeOf: Schema.optionalKey(ItemId),
 })
 export type GraphNode = typeof GraphNode.Type
 
@@ -99,6 +110,8 @@ export const GraphEdge = Schema.Struct({
 	qty: Schema.Number,
 	/** Shown instead of a quantity on an unused alternative. */
 	note: Schema.optionalKey(Schema.String),
+	/** Set when an extra recipe, not the item's main one, uses the ingredient. */
+	recipe: Schema.optionalKey(RecipeId),
 })
 export type GraphEdge = typeof GraphEdge.Type
 
@@ -120,6 +133,60 @@ export const rootItem = (key: string) => ItemId.make(key.split('\u0000')[0]!)
 
 export const choiceId = (group: string, consumer: string) =>
 	`${group}\u0000${consumer}`
+
+/** The graph key of one recipe's share of a split item. */
+export const recipeNodeId = (item: string, recipe: string) =>
+	`${item}\u0000recipe\u0000${recipe}`
+
+/**
+ * Gives each recipe of a split item its own node between its ingredients and
+ * the item, so the item's card keeps the total and consumers keep one edge.
+ */
+function splitRecipes(graph: GraphPlan): GraphPlan {
+	const split = graph.nodes.filter((node) => node.shares?.length)
+	if (split.length === 0) return graph
+	const nodes = [...graph.nodes]
+	const edges = graph.edges.filter(
+		(edge) => !split.some((node) => node.item === edge.to)
+	)
+	for (const node of split) {
+		const parts = recipeShares({ ...node, recipe: node.recipe! })
+		for (const part of parts) {
+			const id = recipeNodeId(node.item, part.recipe.id)
+			const made = part.crafts * part.recipe.output.qty
+			nodes.push({
+				item: id,
+				recipeOf: ItemId.make(node.item),
+				needed: made,
+				fromInventory: 0,
+				recipe: part.recipe,
+				crafts: part.crafts,
+				surplus: 0,
+				gather: 0,
+			})
+			for (const edge of graph.edges)
+				if (
+					edge.to === node.item &&
+					(edge.recipe ?? node.recipe!.id) === part.recipe.id
+				) {
+					const { recipe: _, ...rest } = edge
+					edges.push({ ...rest, to: id })
+				}
+			edges.push({ from: id, to: node.item, qty: made })
+		}
+	}
+	// An unused main recipe's ingredients need nothing and now feed nothing.
+	const linked = new Set(edges.flatMap((edge) => [edge.from, edge.to]))
+	return {
+		nodes: nodes.filter(
+			(node) =>
+				linked.has(node.item) ||
+				node.needed > 0 ||
+				!graph.edges.some((edge) => edge.from === node.item)
+		),
+		edges,
+	}
+}
 
 const graphs = new WeakMap<Plan, GraphPlan>()
 
@@ -254,7 +321,7 @@ export function choiceGraph(
 			(node) => !byItem.has(node.item) || replaced.has(node.item)
 		),
 	]
-	const graph = { nodes, edges }
+	const graph = splitRecipes({ nodes, edges })
 	graphs.set(plan, graph)
 	return graph
 }

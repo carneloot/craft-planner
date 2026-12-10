@@ -37,7 +37,11 @@ export function expandPlan(
 	const policy = recipePolicy(catalog, options)
 	const inputsFor = (item: ItemId): ReadonlyArray<Stack> => {
 		const group = groups[item]
-		if (!reservations || !group) return policy.recipeFor(item)?.inputs ?? []
+		if (!reservations || !group)
+			return [
+				...(policy.recipeFor(item)?.inputs ?? []),
+				...policy.sharesFor(item).flatMap((share) => share.recipe.inputs),
+			]
 		return groupCraftInputs(item, group, policy)
 	}
 	const { order, isCyclic } = craftingOrder(targets, inputsFor)
@@ -134,7 +138,23 @@ export function expandPlan(
 			nodes.push({ kind: 'gather', ...supply, gather: missing })
 			continue
 		}
-		const crafts = Math.ceil(missing / recipe.output.qty)
+		// Extra recipes go first, never past the demand; the main recipe makes the rest.
+		let rest = missing
+		const shares = policy.sharesFor(item).flatMap((share) => {
+			const crafts = Math.min(
+				share.crafts,
+				Math.ceil(Math.max(0, rest) / share.recipe.output.qty)
+			)
+			rest -= crafts * share.recipe.output.qty
+			return crafts > 0 ? [{ recipe: share.recipe, crafts }] : []
+		})
+		for (const share of shares)
+			for (const input of share.recipe.inputs) {
+				const qty = share.crafts * input.qty
+				edges.push({ from: input.item, to: item, qty, recipe: share.recipe.id })
+				demand(item, input.item, qty)
+			}
+		const crafts = Math.ceil(Math.max(0, rest) / recipe.output.qty)
 		for (const input of recipe.inputs) {
 			const qty = crafts * input.qty
 			if (Object.hasOwn(groups, input.item))
@@ -147,8 +167,9 @@ export function expandPlan(
 			...supply,
 			recipe,
 			crafts,
-			surplus: crafts * recipe.output.qty - missing,
+			surplus: crafts * recipe.output.qty - rest,
 			groupInventory: [],
+			...(shares.length > 0 ? { shares } : {}),
 		})
 	}
 

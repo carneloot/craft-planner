@@ -1,5 +1,5 @@
 import { InventorySync } from '#domain/inventory'
-import { IngredientChoice } from '#domain/planning/policy'
+import { IngredientChoice, PlanChoices } from '#domain/planning/policy'
 import { GameId, ItemId, RecipeId, Stack } from '#domain/Recipe'
 import { RoomId } from '#domain/room'
 import { Effect, Equal, Option, Schema } from 'effect'
@@ -14,6 +14,8 @@ export const SavedPlan = Schema.Struct({
 	targets: Schema.Array(Stack),
 	/** Recipe ID per item, for items with several recipes. Shared by every tab of a game. */
 	recipeChoice: Schema.Record(ItemId, RecipeId),
+	/** Extra recipes per item and their crafts; absent in older plans. Shared by every tab of a game. */
+	recipeSplit: PlanChoices.fields.recipeSplit,
 	/** Native item to craft per ingredient group; absent in older plans. Shared by every tab of a game. */
 	ingredientChoice: Schema.optionalKey(Schema.Record(ItemId, IngredientChoice)),
 	/** Items gathered even though they have a recipe. Shared by every tab of a game. */
@@ -32,6 +34,7 @@ export type TabPlan = typeof TabPlan.Type
 /** What every plan tab of a game shares. */
 export const SharedPlan = Schema.Struct({
 	recipeChoice: SavedPlan.fields.recipeChoice,
+	recipeSplit: SavedPlan.fields.recipeSplit,
 	ingredientChoice: SavedPlan.fields.ingredientChoice,
 	gather: SavedPlan.fields.gather,
 	inventory: SavedPlan.fields.inventory,
@@ -188,6 +191,7 @@ export const SavedPlans = UiAtom.family(
 				const inventory = room.id === null ? shared.inventory : local.inventory
 				if (
 					shared.recipeChoice !== local.recipeChoice ||
+					shared.recipeSplit !== local.recipeSplit ||
 					shared.ingredientChoice !== local.ingredientChoice ||
 					shared.gather !== local.gather ||
 					inventory !== local.inventory

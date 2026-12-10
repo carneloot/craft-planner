@@ -5,7 +5,7 @@ import type { Catalog } from './planning/catalog.ts'
 import { expandPlan } from './planning/expand.ts'
 import { hasCraftableShortfall, reservationsOf } from './planning/groups.ts'
 import { PlanChoices } from './planning/policy.ts'
-import { ItemId, Recipe, Stack } from './Recipe.ts'
+import { ItemId, Recipe, RecipeId, Stack } from './Recipe.ts'
 
 export const PlanOptions = Schema.Struct({
 	...PlanChoices.fields,
@@ -36,6 +36,10 @@ export const CraftNode = Schema.Struct({
 	surplus: Schema.Number,
 	/** Native group members reserved for this recipe's batches. */
 	groupInventory: Schema.Array(Stack),
+	/** Extra recipes that make part of the item; `recipe` and `crafts` make the rest. */
+	shares: Schema.optionalKey(
+		Schema.Array(Schema.Struct({ recipe: Recipe, crafts: Schema.Number }))
+	),
 })
 export type CraftNode = typeof CraftNode.Type
 
@@ -92,6 +96,8 @@ export const PlanEdge = Schema.Struct({
 	qty: Schema.Number,
 	/** For a crafted group option, the recipe whose requirement it supplies. */
 	consumer: Schema.optionalKey(ItemId),
+	/** Set when an extra recipe, not the item's main one, uses the ingredient. */
+	recipe: Schema.optionalKey(RecipeId),
 })
 export type PlanEdge = typeof PlanEdge.Type
 

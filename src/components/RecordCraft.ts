@@ -5,8 +5,14 @@ import {
 	recipeIngredients,
 } from '#domain/ingredients'
 import type { Plan } from '#domain/plan'
-import { stockForCraft } from '#domain/planning/views'
-import { type GameData, GameId, ItemId, itemName } from '#domain/Recipe'
+import { recipeShares, stockForCraft } from '#domain/planning/views'
+import {
+	type GameData,
+	GameId,
+	ItemId,
+	itemName,
+	RecipeId,
+} from '#domain/Recipe'
 import { GetGame } from '#queries/GetGame'
 import { GetPlan } from '#queries/GetPlan'
 import { Rooms } from '#state/Rooms'
@@ -50,6 +56,8 @@ export const RecordCraft = Html.component({
 	props: Schema.Struct({
 		gameId: GameId,
 		item: ItemId,
+		/** One recipe of a split item; the item's main recipe otherwise. */
+		recipe: Schema.optionalKey(RecipeId),
 		cancellable: Schema.Boolean,
 		disabled: Schema.optionalKey(Schema.Boolean),
 	}),
@@ -91,7 +99,7 @@ export const RecordCraft = Html.component({
 					$.queries.game,
 					$.queries.plan,
 					$.reads.saved,
-					$.props.item,
+					$.props,
 					$.model
 				)
 				return form && form.qty > 0
@@ -116,7 +124,7 @@ export const RecordCraft = Html.component({
 			h.queries.game,
 			h.queries.plan,
 			h.reads.saved,
-			h.props.item,
+			h.props,
 			model
 		)
 		if (!form) return h.div
@@ -229,7 +237,10 @@ function formFor(
 	game: AsyncResult.AsyncResult<GameData, unknown>,
 	planned: AsyncResult.AsyncResult<Plan, unknown>,
 	saved: SavedPlan,
-	item: ItemId,
+	{
+		item,
+		recipe: recipeId,
+	}: { readonly item: ItemId; readonly recipe?: RecipeId },
 	model: { readonly amount: string | null; readonly unit: 'crafts' | 'items' }
 ) {
 	if (!AsyncResult.isSuccess(game) || !AsyncResult.isSuccess(planned))
@@ -237,10 +248,14 @@ function formFor(
 	const plan = planned.value
 	const node = plan.nodes.find((node) => node.item === item)
 	if (node?.kind !== 'craft') return undefined
-	const recipe = node.recipe
+	const share = recipeShares(node).find(
+		(share) => share.recipe.id === (recipeId ?? node.recipe.id)
+	)
+	if (!share) return undefined
+	const recipe = share.recipe
 	const perCraft = recipe.output.qty
 	const inCrafts = model.unit === 'crafts' || perCraft === 1
-	const crafts = Math.max(1, node.crafts)
+	const crafts = Math.max(1, share.crafts)
 	const amount = inCrafts ? crafts : crafts * perCraft
 	const typed =
 		model.amount === null ? amount : Math.floor(Number(model.amount) || 0)

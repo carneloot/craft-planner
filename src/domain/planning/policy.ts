@@ -8,9 +8,20 @@ import type { Catalog } from './catalog.ts'
 export const IngredientChoice = Schema.Union([ItemId, Schema.Literal('')])
 export type IngredientChoice = typeof IngredientChoice.Type
 
+/** Crafts of one extra recipe for an item; its main recipe crafts the rest. */
+export const RecipeShare = Schema.Struct({
+	recipe: RecipeId,
+	crafts: Schema.Number,
+})
+export type RecipeShare = typeof RecipeShare.Type
+
 export const PlanChoices = Schema.Struct({
 	/** Recipe ID to use per item; the first non-explicit recipe otherwise. */
 	recipeChoice: Schema.Record(ItemId, RecipeId),
+	/** Extra recipes per item, used in order before the main recipe; absent in older plans. */
+	recipeSplit: Schema.optionalKey(
+		Schema.Record(ItemId, Schema.Array(RecipeShare))
+	),
 	/** Native item to craft for a group shortfall, opting into its recipe if needed. */
 	ingredientChoice: Schema.optionalKey(Schema.Record(ItemId, IngredientChoice)),
 	/** Items to gather even though they have a recipe. */
@@ -21,6 +32,13 @@ export type PlanChoices = typeof PlanChoices.Type
 export interface RecipePolicy {
 	/** The recipe the plan crafts the item with, or undefined to gather it. */
 	readonly recipeFor: (item: ItemId) => Recipe | undefined
+	/**
+	 * Extra recipes that make part of an item, with their crafts. Recipes with
+	 * group ingredients stay out, because group stock is planned per item.
+	 */
+	readonly sharesFor: (
+		item: ItemId
+	) => ReadonlyArray<{ readonly recipe: Recipe; readonly crafts: number }>
 	/** A group requirement's native options that have a usable recipe, in group order. */
 	readonly craftOptions: (input: Stack) => ReadonlyArray<Stack>
 	/** The option to craft for a group shortfall: the chosen one, or the first. */
@@ -47,17 +65,33 @@ export function recipePolicy(
 						option.item === choices.ingredientChoice?.[input.item]
 				)
 		)
+	const recipeFor = (item: ItemId) => {
+		if (Object.hasOwn(groups, item)) return undefined
+		if (gather.has(item)) return undefined
+		const options = recipes.get(item)
+		const chosen = choices.recipeChoice[item]
+		return (
+			options?.find((recipe) => recipe.id === chosen) ??
+			options?.find((recipe) => !recipe.explicitOnly) ??
+			(selectedIngredients.has(item) ? options?.[0] : undefined)
+		)
+	}
 	return {
-		recipeFor: (item) => {
-			if (Object.hasOwn(groups, item)) return undefined
-			if (gather.has(item)) return undefined
-			const options = recipes.get(item)
-			const chosen = choices.recipeChoice[item]
-			return (
-				options?.find((recipe) => recipe.id === chosen) ??
-				options?.find((recipe) => !recipe.explicitOnly) ??
-				(selectedIngredients.has(item) ? options?.[0] : undefined)
-			)
+		recipeFor,
+		sharesFor: (item) => {
+			const main = recipeFor(item)
+			if (!main) return []
+			return (choices.recipeSplit?.[item] ?? []).flatMap((share) => {
+				const recipe = recipes
+					.get(item)
+					?.find((recipe) => recipe.id === share.recipe)
+				return recipe &&
+					recipe !== main &&
+					share.crafts > 0 &&
+					!recipe.inputs.some((input) => Object.hasOwn(groups, input.item))
+					? [{ recipe, crafts: share.crafts }]
+					: []
+			})
 		},
 		craftOptions,
 		craftOption: (input) => {

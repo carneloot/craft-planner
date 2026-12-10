@@ -1,6 +1,7 @@
 import { groupMembers, ingredientOptions } from '#domain/ingredients'
 import type { Catalog } from '#domain/planning/catalog'
 import { IngredientChoice } from '#domain/planning/policy'
+import { recipeShares } from '#domain/planning/views'
 import {
 	type GameData,
 	ItemId,
@@ -12,7 +13,7 @@ import { stepDuration } from '#domain/time'
 import type { SavedPlan } from '#state/SavedPlans'
 import { Duration, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
+import { Html } from 'effect/ui/html'
 import { Timer, X } from 'lucide'
 
 import { Icon } from '../fluid/components/icons'
@@ -51,8 +52,17 @@ export const nodePanelCases = {
 	ClickedGatherInstead: { item: ItemId },
 	ClickedCraft: { item: ItemId },
 	PickedRecipe: { item: ItemId, recipeId: RecipeId },
+	/** Crafts of an extra recipe for a split item; 0 removes it. */
+	ChangedRecipeShare: {
+		item: ItemId,
+		recipeId: RecipeId,
+		/** null removes the recipe; 0 keeps it unused. */
+		crafts: Schema.NullOr(Schema.Number),
+	},
 	PickedIngredient: { group: ItemId, item: IngredientChoice },
 	ClickedSeeUses: { item: ItemId },
+	ClosedRecipeMenu: {},
+	TypedRecipeQuery: { value: Schema.String },
 }
 
 const NodePanelMessage = UiSchema.TaggedEnum(nodePanelCases)
@@ -73,7 +83,11 @@ export function subtitle(node: GraphNode, catalog: Catalog): string {
 		return choice.mode === 'units'
 			? `${formatQty(node.gather)} short`
 			: `${formatQty(choice.batches - choice.coveredBatches)} of ${formatQty(choice.batches)} batches short`
+	if (node.recipeOf)
+		return `Craft ${formatQty(node.crafts)}× · ${node.recipe!.stations.join(' + ') || 'By hand'}`
 	if (node.needed === 0) return 'No more needed'
+	if (node.shares?.length)
+		return `Split · ${recipeShares({ ...node, recipe: node.recipe! }).length} recipes`
 	if (node.upgrade) {
 		const start = upgradeStart(node.upgrade)
 		const level = node.recipe!.upgrade!.level
@@ -94,8 +108,17 @@ export function subtitle(node: GraphNode, catalog: Catalog): string {
 		: 'Covered by inventory'
 }
 
-const recipeLabel = (recipe: Recipe) =>
-	`${recipe.stations.join(' + ') || 'By hand'} (makes ${formatQty(recipe.output.qty)})`
+/** What a recipe consumes, where (unless a heading says so), and its yield when above 1. */
+export const recipeLabel = (recipe: Recipe, game: GameData, station = true) =>
+	[
+		recipe.inputs
+			.map((input) => `${formatQty(input.qty)} ${itemName(game, input.item)}`)
+			.join(' + '),
+		station && (recipe.stations.join(' + ') || 'By hand'),
+		recipe.output.qty > 1 ? `makes ${formatQty(recipe.output.qty)}` : '',
+	]
+		.filter(Boolean)
+		.join(' · ')
 
 /** Edits one item: owned count, recipe, and whether to craft or gather it. */
 export function NodePanel<M>(
@@ -160,6 +183,15 @@ export function NodePanel<M>(
 				)
 			)
 	}
+	if (node.recipeOf)
+		return RecipeNodePanel(
+			h,
+			node,
+			node.recipeOf,
+			plan,
+			game,
+			inventoryReadOnly
+		)
 	const choice = node.choice
 	const item = keyItem(node.item)
 	const name = itemName(game, node.upgrade?.base ?? choice?.group ?? item)
@@ -356,30 +388,7 @@ export function NodePanel<M>(
 					),
 			node.recipe &&
 				options.length > 1 &&
-				h.div
-					.class('flex flex-col gap-1 text-xs text-muted-foreground')
-					.children(
-						'Recipe',
-						Select(h, {
-							key: `recipe-${node.item}`,
-							props: {
-								label: `Recipe for ${name}`,
-								value: node.recipe.id,
-								size: 'compact',
-								items: options.map((option) => ({
-									value: option.id,
-									label: recipeLabel(option),
-								})),
-							},
-							onPick: (recipeId) =>
-								message(
-									NodePanelMessage.PickedRecipe({
-										item,
-										recipeId: RecipeId.make(recipeId),
-									})
-								),
-						})
-					),
+				RecipeList(h, node, item, name, options, game, catalog, saved),
 			node.recipe
 				? Button(
 						h,
@@ -408,6 +417,444 @@ export function NodePanel<M>(
 					NodePanelMessage.ClickedSeeUses({ item: choice?.group ?? item })
 				)
 			)
+		)
+}
+
+/**
+ * An item's recipes: extra recipes with their crafts, then the main recipe,
+ * which crafts the rest, and a menu to split off another recipe.
+ */
+function RecipeList<M>(
+	h: Html.H<M>,
+	node: GraphNode,
+	item: ItemId,
+	name: string,
+	options: ReadonlyArray<Recipe>,
+	game: GameData,
+	catalog: Catalog,
+	saved: SavedPlan
+) {
+	const message = (value: NodePanelMessage) => value as M
+	const main = node.recipe!
+	const shares = savedShares(saved, item, options, main)
+	const mainCrafts = node.crafts
+	const splittable = options.filter(
+		(recipe) =>
+			recipe.id !== main.id &&
+			!shares.some((share) => share.recipe.id === recipe.id) &&
+			canSplit(recipe, catalog)
+	)
+	return h.div
+		.class('flex flex-col gap-2 text-xs text-muted-foreground')
+		.children(
+			'Recipes',
+			shares.map((share) =>
+				h.div
+					.key(share.recipe.id)
+					.class('flex flex-col gap-1 border-b border-border pb-2')
+					.children(
+						h.span
+							.class('text-foreground')
+							.children(recipeLabel(share.recipe, game)),
+						h.div.class('flex items-center justify-between gap-2').children(
+							h.button
+								.attrs({
+									type: 'button',
+									'aria-label': `Stop using ${recipeLabel(share.recipe, game)}`,
+								})
+								.on(
+									'click',
+									message(
+										NodePanelMessage.ChangedRecipeShare({
+											item,
+											recipeId: share.recipe.id,
+											crafts: null,
+										})
+									)
+								)
+								.class(
+									'inline-flex cursor-pointer items-center gap-1 rounded px-1 hover:bg-hover hover:text-foreground'
+								)
+								.children(Icon(X, { className: 'size-3' }), 'Remove'),
+							share.recipe.output.qty > 1 &&
+								h.span
+									.class('ml-auto tabular-nums')
+									.children(
+										`makes ${formatQty(share.crafts * share.recipe.output.qty)}`
+									),
+							QtyInput(h, {
+								label: `Crafts with ${recipeLabel(share.recipe, game)}`,
+								value: share.crafts,
+								onInput: (value) =>
+									message(
+										NodePanelMessage.ChangedRecipeShare({
+											item,
+											recipeId: share.recipe.id,
+											crafts: Math.max(0, Math.floor(Number(value) || 0)),
+										})
+									),
+							})
+						)
+					)
+			),
+			Select(h, {
+				key: `recipe-${node.item}`,
+				props: {
+					label: `Recipe for ${name}`,
+					value: main.id,
+					size: 'compact',
+					items: options
+						.filter(
+							(option) => !shares.some((share) => share.recipe.id === option.id)
+						)
+						.map((option) => ({
+							value: option.id,
+							label: recipeLabel(option, game),
+						})),
+				},
+				onPick: (recipeId) =>
+					message(
+						NodePanelMessage.PickedRecipe({
+							item,
+							recipeId: RecipeId.make(recipeId),
+						})
+					),
+			}),
+			shares.length > 0 &&
+				h.span.children(
+					`Crafts the rest: ${formatQty(mainCrafts)}× · ${formatQty(mainCrafts * main.output.qty)} ${name}`
+				),
+			splittable.length > 0 &&
+				Select(h, {
+					key: `split-${node.item}`,
+					props: {
+						label: `Make part of ${name} with another recipe`,
+						placeholder: 'Make part with another recipe…',
+						size: 'compact',
+						items: splittable.map((option) => ({
+							value: option.id,
+							label: recipeLabel(option, game),
+						})),
+					},
+					onPick: (recipeId) =>
+						message(
+							NodePanelMessage.ChangedRecipeShare({
+								item,
+								recipeId: RecipeId.make(recipeId),
+								crafts: Math.max(1, Math.floor(mainCrafts / 2)),
+							})
+						),
+				})
+		)
+}
+
+/** An item's extra recipes as saved, so a recipe set to 0 crafts stays editable. */
+function savedShares(
+	saved: SavedPlan,
+	item: ItemId,
+	options: ReadonlyArray<Recipe>,
+	main: Recipe | undefined
+) {
+	return (saved.recipeSplit?.[item] ?? []).flatMap((share) => {
+		const recipe = options.find((option) => option.id === share.recipe)
+		return recipe && recipe !== main ? [{ recipe, crafts: share.crafts }] : []
+	})
+}
+
+/** Group ingredients are planned per item, so those recipes cannot share. */
+const canSplit = (recipe: Recipe, catalog: Catalog) =>
+	!recipe.inputs.some((input) => Object.hasOwn(catalog.groups, input.item))
+
+/** Where focus lands when the recipe menu opens: the search, or the menu itself. */
+export const RecipeSearch = Html.ref('RecipeSearch', 'input')
+export const RecipeMenuBox = Html.ref('RecipeMenuBox', 'div')
+
+/**
+ * A card's recipes, opened from its chip on the graph: the ones in use, then
+ * the rest by station, each to use as the main recipe or to split off.
+ */
+export function RecipeMenu<M>(
+	h: Html.H<M>,
+	node: GraphNode,
+	catalog: Catalog,
+	saved: SavedPlan,
+	game: GameData,
+	query: string
+) {
+	const message = (value: NodePanelMessage) => value as M
+	const item = keyItem(node.item)
+	const name = itemName(game, item)
+	const options = catalog.recipes.get(item) ?? []
+	const main = node.recipe
+	const shares = savedShares(saved, item, options, main)
+	const inUse = new Set([main?.id, ...shares.map((share) => share.recipe.id)])
+	const search = query.trim().toLowerCase()
+	const others = options.filter(
+		(recipe) =>
+			!inUse.has(recipe.id) &&
+			(!search || recipeLabel(recipe, game).toLowerCase().includes(search))
+	)
+	const stations = [
+		...new Set(
+			others.map((recipe) => recipe.stations.join(' + ') || 'By hand')
+		),
+	]
+	const heading = (text: string) =>
+		h.p
+			.class('px-2 pt-2 pb-0.5 text-[11px] text-muted-foreground')
+			.children(text)
+	const row = (
+		recipe: Recipe,
+		station: boolean,
+		...end: ReadonlyArray<unknown>
+	) =>
+		h.div
+			.key(recipe.id)
+			.class('flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-hover')
+			.children(
+				h.span
+					.class('min-w-0 flex-1 text-pretty')
+					.children(recipeLabel(recipe, game, station)),
+				...(end as ReadonlyArray<never>)
+			)
+	const action = (label: string, recipe: Recipe, value: NodePanelMessage) =>
+		h.button
+			.attrs({
+				type: 'button',
+				'aria-label': `${label} ${recipeLabel(recipe, game)}`,
+			})
+			.on('click', message(value))
+			.class(
+				'h-7 shrink-0 cursor-pointer rounded border border-border px-2 text-[11px] hover:border-muted-foreground focus-visible:outline-2 focus-visible:outline-ember'
+			)
+			.children(label)
+	return h.div
+		.attrs({ role: 'dialog', 'aria-label': `${name} recipes`, tabindex: '-1' })
+		.on('keydown', ({ key }) =>
+			key === 'Escape'
+				? message(NodePanelMessage.ClosedRecipeMenu())
+				: undefined
+		)
+		.ref(RecipeMenuBox)
+		.class(
+			'flex max-h-80 min-h-0 w-75 max-w-[calc(100%-1rem)] flex-col rounded-lg border outline-none border-border bg-surface-3 text-xs shadow-xl'
+		)
+		.children(
+			h.div
+				.class('flex items-center justify-between gap-2 py-1.5 pr-1.5 pl-3')
+				.children(
+					h.span
+						.class('font-medium')
+						.children(
+							`${name} recipes `,
+							h.span
+								.class('font-normal text-muted-foreground')
+								.children(String(options.length))
+						),
+					h.button
+						.attrs({ type: 'button', 'aria-label': 'Close' })
+						.on('click', message(NodePanelMessage.ClosedRecipeMenu()))
+						.class(
+							'grid size-7 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
+						)
+						.children(Icon(X, { className: 'size-4' }))
+				),
+			options.length > 8 &&
+				h.input
+					.attrs({
+						type: 'search',
+						placeholder: `Search ${options.length} recipes…`,
+						'aria-label': `Search ${name} recipes`,
+						value: query,
+					})
+					.ref(RecipeSearch)
+					.on('input', ({ value }) =>
+						message(NodePanelMessage.TypedRecipeQuery({ value }))
+					)
+					.class(
+						'mx-3 mb-1.5 h-8 rounded-md border border-border bg-transparent px-2 text-base outline-none focus-visible:border-ember sm:text-xs'
+					),
+			h.div.class('min-h-0 overflow-y-auto px-1 pb-1.5').children(
+				main && heading('In use'),
+				main &&
+					row(
+						main,
+						true,
+						h.span.class('shrink-0 text-[10px] text-ember').children('main'),
+						h.span
+							.class('shrink-0 text-muted-foreground tabular-nums')
+							.children(
+								`${shares.length ? 'rest · ' : ''}${formatQty(node.crafts)}×`
+							)
+					),
+				...shares.map((share) =>
+					row(
+						share.recipe,
+						true,
+						h.span
+							.class('shrink-0 text-muted-foreground tabular-nums')
+							.children(`${formatQty(share.crafts)}×`),
+						h.button
+							.attrs({
+								type: 'button',
+								'aria-label': `Stop using ${recipeLabel(share.recipe, game)}`,
+							})
+							.on(
+								'click',
+								message(
+									NodePanelMessage.ChangedRecipeShare({
+										item,
+										recipeId: share.recipe.id,
+										crafts: null,
+									})
+								)
+							)
+							.class(
+								'grid size-7 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
+							)
+							.children(Icon(X, { className: 'size-3.5' }))
+					)
+				),
+				search &&
+					others.length === 0 &&
+					h.p
+						.class('px-2 py-2 text-muted-foreground')
+						.children(`No recipe matches “${query.trim()}”.`),
+				...stations.flatMap((station) => [
+					heading(station),
+					...others
+						.filter(
+							(recipe) => (recipe.stations.join(' + ') || 'By hand') === station
+						)
+						.map((recipe) =>
+							row(
+								recipe,
+								false,
+								action(
+									'Use',
+									recipe,
+									NodePanelMessage.PickedRecipe({ item, recipeId: recipe.id })
+								),
+								// Splitting needs a main recipe to craft the rest.
+								main &&
+									canSplit(recipe, catalog) &&
+									action(
+										'Split',
+										recipe,
+										NodePanelMessage.ChangedRecipeShare({
+											item,
+											recipeId: recipe.id,
+											crafts: Math.max(1, Math.floor(node.crafts / 2)),
+										})
+									)
+							)
+						),
+				])
+			)
+		)
+}
+
+/** One recipe's share of a split item: its crafts, recording, and removal. */
+function RecipeNodePanel<M>(
+	h: Html.H<M>,
+	node: GraphNode,
+	item: ItemId,
+	plan: GraphPlan,
+	game: GameData,
+	inventoryReadOnly: boolean
+) {
+	const message = (value: NodePanelMessage) => value as M
+	const recipe = node.recipe!
+	const parent = plan.nodes.find((other) => other.item === item)
+	const share = parent?.shares?.find((share) => share.recipe.id === recipe.id)
+	const name = itemName(game, item)
+	return h.div
+		.attrs({ role: 'dialog', 'aria-label': `${name} recipe` })
+		.on('keydown', ({ key }) =>
+			key === 'Escape'
+				? message(NodePanelMessage.ClickedClosePanel())
+				: undefined
+		)
+		.class(
+			'absolute top-3 right-3 flex max-h-[calc(100%-1.5rem)] w-72 max-w-[calc(100%-1.5rem)] flex-col gap-3 overflow-y-auto rounded-lg border border-border bg-surface-3 p-4 shadow-xl [&>*]:shrink-0'
+		)
+		.children(
+			h.div.class('flex items-start justify-between gap-2').children(
+				h.div.children(
+					h.h3.class('text-sm font-semibold').children(name),
+					h.p
+						.class('text-xs text-muted-foreground')
+						.children(
+							`${formatQty(node.needed)} from ${share ? 'this recipe' : 'the main recipe'} · ${recipeLabel(recipe, game)}`
+						)
+				),
+				h.button
+					.attrs({ type: 'button', 'aria-label': 'Close' })
+					.on('click', message(NodePanelMessage.ClickedClosePanel()))
+					.class(
+						'grid size-7 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-hover hover:text-foreground'
+					)
+					.children(Icon(X, { className: 'size-4' }))
+			),
+			share
+				? h.label
+						.class(
+							'flex items-center justify-between gap-2 text-xs text-muted-foreground'
+						)
+						.children(
+							recipe.output.qty > 1
+								? `Planned crafts · makes ${formatQty(share.crafts * recipe.output.qty)}`
+								: 'Planned crafts',
+							QtyInput(h, {
+								label: `Crafts with ${recipeLabel(recipe, game)}`,
+								value: share.crafts,
+								onInput: (value) =>
+									message(
+										NodePanelMessage.ChangedRecipeShare({
+											item,
+											recipeId: recipe.id,
+											crafts: Math.max(0, Math.floor(Number(value) || 0)),
+										})
+									),
+							})
+						)
+				: h.p
+						.class('text-xs text-muted-foreground')
+						.children(
+							`Crafts what the other recipes leave: ${formatQty(node.crafts)}×.`
+						),
+			share &&
+				Button(
+					h,
+					'Stop using this recipe',
+					message(
+						NodePanelMessage.ChangedRecipeShare({
+							item,
+							recipeId: recipe.id,
+							crafts: null,
+						})
+					)
+				),
+			h.p
+				.class(
+					'border-t border-border pt-3 text-xs font-semibold text-muted-foreground'
+				)
+				.children('Record crafts done in the game'),
+			RecordCraft(h, {
+				key: `record-${node.item}`,
+				props: {
+					gameId: game.id,
+					item,
+					...(share ? { recipe: recipe.id } : {}),
+					cancellable: false,
+					disabled: inventoryReadOnly,
+				},
+				onEmit: {
+					Recorded: ({ item, qty, change }) =>
+						message(NodePanelMessage.RecordedCraft({ item, qty, change })),
+					Cancelled: () => undefined,
+				},
+			})
 		)
 }
 

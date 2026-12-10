@@ -635,7 +635,7 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 					HtmlLocator.role('combobox', { name: 'Recipe for Bars' })
 				)
 				yield* p.click(
-					HtmlLocator.role('option', { name: 'Furnace (makes 10)' })
+					HtmlLocator.role('option', { name: '2 Coal · Furnace · makes 10' })
 				)
 				yield* p.click(
 					HtmlLocator.role('button', { name: 'See what it makes' })
@@ -649,6 +649,45 @@ layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
 				yield* p.keydown(HtmlLocator.role('dialog', { name: 'Bars' }), 'Escape')
 				yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
 			})
+	)
+
+	it.effect('splits or switches recipes from a card’s recipe menu', () =>
+		Effect.gen(function* () {
+			const p = yield* HtmlPlay.make(PlanGraph, {
+				gameId: game.id,
+				targets: [itemId('Helmet')],
+			})
+			yield* p.mounted(TrackViewport, {
+				_tag: 'Resized',
+				left: 0,
+				top: 0,
+				width: 1000,
+				height: 600,
+			})
+			const menu = HtmlLocator.role('dialog', { name: 'Bars recipes' })
+			yield* p.click(HtmlLocator.role('button', { name: '2 recipes for Bars' }))
+			yield* p.expect(menu).toExist()
+			// 8 Bars at 5 per craft is 2 crafts; a split starts with half.
+			yield* p.click(
+				HtmlLocator.role('button', {
+					name: 'Split 2 Coal · Furnace · makes 10',
+				})
+			)
+			yield* p.click(
+				HtmlLocator.role('button', { name: 'Use 2 Coal · Furnace · makes 10' })
+			)
+			expect(p.root.emitted).toEqual([
+				{
+					_tag: 'RequestedRecipeShare',
+					item: 'Bars',
+					recipeId: 'bars-furnace',
+					crafts: 1,
+				},
+				{ _tag: 'RequestedRecipe', item: 'Bars', recipeId: 'bars-furnace' },
+			])
+			yield* p.keydown(menu, 'Escape')
+			yield* p.expect(menu).toBeAbsent()
+		})
 	)
 
 	it.effect('zooms, pans without opening a node, and restores fit', () =>

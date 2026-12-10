@@ -7,13 +7,16 @@ import {
 import type { CraftNode } from '#domain/plan'
 import type { Catalog } from '#domain/planning/catalog'
 import { IngredientChoice } from '#domain/planning/policy'
-import { craftSteps, materials as planMaterials } from '#domain/planning/views'
+import {
+	craftSteps,
+	materials as planMaterials,
+	recipeShares,
+} from '#domain/planning/views'
 import {
 	type GameData,
 	GameId,
 	ItemId,
 	itemName,
-	type Recipe,
 	RecipeId,
 } from '#domain/Recipe'
 import { RoomId } from '#domain/room'
@@ -58,6 +61,7 @@ import {
 } from './CraftingActivity.ts'
 import { LiveStock, pauseReasonFor } from './Inventory.ts'
 import { ItemPicker } from './ItemPicker.ts'
+import { recipeLabel } from './NodePanel.ts'
 import { Focus, PlanGraph } from './PlanGraph.ts'
 import { catalogFor, kindsFor, planArgs } from './plans.ts'
 import { RecordCraft } from './RecordCraft.ts'
@@ -131,6 +135,12 @@ const PlannerMessage = UiSchema.TaggedEnum({
 		recipeId: RecipeId,
 	},
 	PickedRecipe: { item: ItemId, recipeId: RecipeId },
+	ChangedRecipeShare: {
+		item: ItemId,
+		recipeId: RecipeId,
+		/** null removes the recipe; 0 keeps it unused. */
+		crafts: Schema.NullOr(Schema.Number),
+	},
 	PickedIngredient: { group: ItemId, item: IngredientChoice },
 	ClickedTab: { tab: Tab },
 	PickedUsesItem: { item: ItemId },
@@ -253,13 +263,22 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 				},
 			}
 		case 'PickedRecipe':
-			return {
-				...saved,
-				recipeChoice: {
-					...saved.recipeChoice,
-					[message.item]: message.recipeId,
+			return withShare(
+				{
+					...saved,
+					// Picking a recipe crafts the item, even one gathered before.
+					gather: saved.gather.filter((entry) => entry !== message.item),
+					recipeChoice: {
+						...saved.recipeChoice,
+						[message.item]: message.recipeId,
+					},
 				},
-			}
+				message.item,
+				message.recipeId,
+				null
+			)
+		case 'ChangedRecipeShare':
+			return withShare(saved, message.item, message.recipeId, message.crafts)
 		case 'PickedIngredient':
 			return {
 				...saved,
@@ -274,6 +293,30 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 	}
 }
 type PlannerMessage = typeof PlannerMessage.Type
+
+/** Sets an extra recipe's crafts for an item, keeping its place; null removes it. */
+function withShare(
+	saved: SavedPlan,
+	item: ItemId,
+	recipe: RecipeId,
+	crafts: number | null
+): SavedPlan {
+	const current = saved.recipeSplit?.[item] ?? []
+	const shares =
+		crafts !== null
+			? current.some((share) => share.recipe === recipe)
+				? current.map((share) =>
+						share.recipe === recipe ? { recipe, crafts } : share
+					)
+				: [...current, { recipe, crafts }]
+			: current.filter((share) => share.recipe !== recipe)
+	if (crafts === null && shares.length === current.length) return saved
+	const { [item]: _, ...others } = saved.recipeSplit ?? {}
+	return {
+		...saved,
+		recipeSplit: shares.length > 0 ? { ...others, [item]: shares } : others,
+	}
+}
 
 /** The sidebar's way to the inventory page, one quiet row with live sync's state. */
 function InventoryLink<M>(
@@ -351,9 +394,6 @@ function InventoryLink<M>(
 				.children(reason)
 	)
 }
-
-const recipeLabel = (recipe: Recipe) =>
-	`${recipe.stations.join(' + ') || 'By hand'} (makes ${formatQty(recipe.output.qty)})`
 
 /** Targets, the gather list and the plan, for one game. */
 /**
@@ -1109,6 +1149,12 @@ export const Planner = Html.component({
 													}),
 												RequestedRecipe: ({ item, recipeId }) =>
 													PlannerMessage.PickedRecipe({ item, recipeId }),
+												RequestedRecipeShare: ({ item, recipeId, crafts }) =>
+													PlannerMessage.ChangedRecipeShare({
+														item,
+														recipeId,
+														crafts,
+													}),
 												RequestedIngredient: ({ group, item }) =>
 													PlannerMessage.PickedIngredient({ group, item }),
 												RequestedUses: ({ item }) =>
@@ -1204,7 +1250,12 @@ function StepItems<M extends PlannerMessage>(
 		)
 
 	function Step(step: CraftNode, position: number | null) {
-		const recipe = step.recipe
+		const parts = recipeShares(step)
+		const crafts = parts.reduce((sum, part) => sum + part.crafts, 0)
+		const made = parts.reduce(
+			(sum, part) => sum + part.crafts * part.recipe.output.qty,
+			0
+		)
 		const options = catalog.recipes.get(step.item) ?? []
 		const duration = stepDuration(step, speed)
 		const owned = saved.inventory[step.item] ?? 0
@@ -1214,7 +1265,9 @@ function StepItems<M extends PlannerMessage>(
 		const focused =
 			focus !== null &&
 			(step.item === focus ||
-				recipe.inputs.some((input) => input.item === focus))
+				parts.some((part) =>
+					part.recipe.inputs.some((input) => input.item === focus)
+				))
 		return h.li
 			.key(step.item)
 			.attr('aria-current', focused ? 'true' : 'false')
@@ -1229,7 +1282,7 @@ function StepItems<M extends PlannerMessage>(
 					.class('w-6 text-sm text-muted-foreground')
 					.children(position === null ? '' : `${position + 1}.`),
 				h.div.class('min-w-48 flex-1').children(
-					step.crafts === 0
+					crafts === 0
 						? h.p
 								.class('text-sm text-muted-foreground')
 								.children(
@@ -1240,13 +1293,14 @@ function StepItems<M extends PlannerMessage>(
 								.class('text-sm')
 								.children(
 									'Craft ',
-									h.b(`${formatQty(step.crafts)}×`),
+									h.b(`${formatQty(crafts)}×`),
 									' ',
 									ItemName(h, nameOf(step.item), kindOf(step.item)),
 									h.span
 										.class('text-muted-foreground')
 										.children(
-											` → ${formatQty(step.crafts * recipe.output.qty)}`,
+											` → ${formatQty(made)}`,
+											parts.length > 1 ? ` with ${parts.length} recipes` : '',
 											step.surplus > 0
 												? `, ${formatQty(step.surplus)} spare`
 												: ''
@@ -1259,14 +1313,16 @@ function StepItems<M extends PlannerMessage>(
 							.children(
 								`${formatQty(step.fromInProgress!)} already in progress`
 							),
-					step.crafts > 0 &&
+					crafts > 0 &&
 						h.p.class('text-xs text-muted-foreground').children(
 							...StackList(
 								h,
-								recipe.inputs.map((input) => ({
-									item: input.item,
-									qty: input.qty * step.crafts,
-								})),
+								parts.flatMap((part) =>
+									part.recipe.inputs.map((input) => ({
+										item: input.item,
+										qty: input.qty * part.crafts,
+									}))
+								),
 								kindOf,
 								game
 							)
@@ -1325,11 +1381,11 @@ function StepItems<M extends PlannerMessage>(
 										key: `recipe-${step.item}`,
 										props: {
 											label: `Recipe for ${nameOf(step.item)}`,
-											value: recipe.id,
+											value: step.recipe.id,
 											size: 'compact',
 											items: options.map((option) => ({
 												value: option.id,
-												label: recipeLabel(option),
+												label: recipeLabel(option, game),
 											})),
 										},
 										onPick: (recipeId) =>
@@ -1342,7 +1398,7 @@ function StepItems<M extends PlannerMessage>(
 									})
 								: h.span
 										.class('text-sm text-muted-foreground')
-										.children(recipeLabel(recipe)),
+										.children(recipeLabel(step.recipe, game)),
 							h.label
 								.class('flex items-center gap-2 text-xs text-muted-foreground')
 								.children(

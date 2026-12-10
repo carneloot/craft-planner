@@ -1529,7 +1529,7 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 						HtmlLocator.role('combobox', { name: 'Recipe for Bars' })
 					)
 					yield* p.click(
-						HtmlLocator.role('option', { name: 'Furnace (makes 10)' })
+						HtmlLocator.role('option', { name: '2 Coal · Furnace · makes 10' })
 					)
 					expect(registry.get(SavedPlans.family(game.id)).recipeChoice).toEqual(
 						{

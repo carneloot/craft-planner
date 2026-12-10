@@ -54,6 +54,7 @@ export function planArgs(
 		request: {
 			targets: saved.targets,
 			recipeChoice: saved.recipeChoice,
+			...(saved.recipeSplit ? { recipeSplit: saved.recipeSplit } : {}),
 			...(saved.ingredientChoice
 				? { ingredientChoice: saved.ingredientChoice }
 				: {}),

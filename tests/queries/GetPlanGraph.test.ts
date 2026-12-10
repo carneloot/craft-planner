@@ -250,3 +250,66 @@ it('keeps the shared standard chain separate from two upgrade paths', async () =
 		])
 	)
 })
+
+it('splits crafts across recipes with a node per recipe, after owned stock', async () => {
+	const crystal = groundedItem('Fusion Crystal')
+	const mantis = recipeId('wiki:Fusion Crystal (Mantis)')
+	const wasp = recipeId('wiki:Fusion Crystal (Wasp Queen)')
+	const main = recipeId('wiki:Fusion Crystal')
+	const graph = await graphOf(grounded, {
+		targets: [{ item: crystal, qty: 105 }],
+		inventory: { [crystal]: 5 },
+		recipeSplit: {
+			[crystal]: [
+				{ recipe: mantis, crafts: 30 },
+				{ recipe: wasp, crafts: 20 },
+			],
+		},
+	})
+	const recipeNodes = graph.nodes.filter((node) => node.recipeOf === crystal)
+	expect(
+		Object.fromEntries(
+			recipeNodes.map((node) => [node.recipe!.id, node.crafts])
+		)
+	).toEqual({ [main]: 50, [mantis]: 30, [wasp]: 20 })
+	for (const node of recipeNodes)
+		expect(graph.edges).toContainEqual({
+			from: node.item,
+			to: crystal,
+			qty: node.crafts,
+		})
+	const gather = Object.fromEntries(
+		graph.nodes
+			.filter((node) => node.gather > 0)
+			.map((node) => [node.item, node.gather])
+	)
+	expect(gather).toEqual({
+		[groundedItem('Mantis Infused Ooze')]: 60,
+		[groundedItem('Wasp Queen Infused Ooze')]: 40,
+		[groundedItem('Infused Ooze')]: 500,
+		[groundedItem('DeDuper Jelly')]: 400,
+	})
+	// Ingredients feed their own recipe's node, never the item directly.
+	expect(graph.edges.filter((edge) => edge.to === crystal)).toHaveLength(3)
+})
+
+it('caps an extra recipe at the demand and drops the unused main recipe', async () => {
+	const crystal = groundedItem('Fusion Crystal')
+	const graph = await graphOf(grounded, {
+		targets: [{ item: crystal, qty: 10 }],
+		inventory: {},
+		recipeSplit: {
+			[crystal]: [
+				{ recipe: recipeId('wiki:Fusion Crystal (Mantis)'), crafts: 200 },
+			],
+		},
+	})
+	expect(
+		graph.nodes
+			.filter((node) => node.recipeOf === crystal)
+			.map((node) => [node.recipe!.id, node.crafts])
+	).toEqual([['wiki:Fusion Crystal (Mantis)', 10]])
+	expect(
+		graph.nodes.some((node) => node.item === groundedItem('Infused Ooze'))
+	).toBe(false)
+})

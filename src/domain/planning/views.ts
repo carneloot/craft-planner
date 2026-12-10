@@ -7,7 +7,7 @@ import {
 	recipeIngredients,
 } from '../ingredients.ts'
 import type { CraftNode, Plan, PlanNode } from '../plan.ts'
-import { type IngredientGroups, ItemId, Stack } from '../Recipe.ts'
+import { type IngredientGroups, ItemId, type Recipe, Stack } from '../Recipe.ts'
 
 /** The plan's crafting steps, each ingredient's step after its consumers. */
 export const craftSteps = (plan: Plan): ReadonlyArray<CraftNode> =>
@@ -32,13 +32,30 @@ export function materials(plan: Plan): ReadonlyArray<Stack> {
 	]
 }
 
+/** Every recipe a craft node uses, the main one first, with its crafts. */
+export const recipeShares = (node: {
+	readonly recipe: Recipe
+	readonly crafts: number
+	readonly shares?: ReadonlyArray<{
+		readonly recipe: Recipe
+		readonly crafts: number
+	}>
+}) => [
+	...(node.crafts > 0 || !node.shares?.length
+		? [{ recipe: node.recipe, crafts: node.crafts }]
+		: []),
+	...(node.shares ?? []),
+]
+
 /** What a node still has to be paid with: its crafts' ingredients, its consumers' group needs, or itself. */
 export function ingredientNeeds(
 	plan: Plan,
 	node: PlanNode
 ): ReadonlyArray<IngredientNeed> {
-	if (node.kind === 'craft' && node.crafts > 0)
-		return recipeIngredients(node.recipe, node.crafts)
+	if (node.kind === 'craft' && recipeShares(node).some((s) => s.crafts > 0))
+		return recipeShares(node).flatMap((share) =>
+			recipeIngredients(share.recipe, share.crafts)
+		)
 	if (node.kind === 'group')
 		return plan.nodes.flatMap((consumer) =>
 			consumer.kind === 'craft'
@@ -53,7 +70,7 @@ export function ingredientNeeds(
 /** The items whose crafts consume a node's needs. */
 export function needConsumers(plan: Plan, node: PlanNode): ReadonlySet<ItemId> {
 	return new Set(
-		node.kind === 'craft' && node.crafts > 0
+		node.kind === 'craft' && recipeShares(node).some((s) => s.crafts > 0)
 			? [node.item]
 			: plan.edges
 					.filter((edge) => edge.from === node.item)

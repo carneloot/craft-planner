@@ -7,8 +7,8 @@ import { SavedPlans } from '#state/SavedPlans'
 import { Settings } from '#state/Settings'
 import { Equal, HashMap, Order, Schema, String as Str } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Mount, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Component, Mount, UiSchema } from 'effect/ui'
+import { Html, HtmlCommand } from 'effect/ui/html'
 import {
 	Check,
 	ChevronRight,
@@ -43,7 +43,14 @@ import {
 	upgradeStart,
 } from './graphPlan.ts'
 import { EdgeLabel, GraphLayout, LayoutGraph } from './LayoutGraph.ts'
-import { NodePanel, nodePanelCases, subtitle } from './NodePanel.ts'
+import {
+	NodePanel,
+	nodePanelCases,
+	RecipeMenu,
+	RecipeMenuBox,
+	RecipeSearch,
+	subtitle,
+} from './NodePanel.ts'
 import { catalogFor, kindsFor, planArgs } from './plans.ts'
 import { TrackViewport } from './TrackViewport.ts'
 import { Button, formatQty, isDone, kindColor } from './ui.ts'
@@ -67,6 +74,35 @@ const Laid = Schema.Struct({
 	),
 })
 type Laid = typeof Laid.Type
+
+/** The recipe menu's spot: under its card's right edge, or above when the card is low. */
+function menuPosition(
+	card: { readonly x: number; readonly y: number },
+	camera: Camera,
+	box: Box
+) {
+	const MENU = { width: 300, height: 320, margin: 8 }
+	const right = camera.x + (card.x + WIDTH) * camera.scale
+	const top = camera.y + card.y * camera.scale
+	const bottom = camera.y + (card.y + HEIGHT) * camera.scale
+	const left = Math.max(
+		MENU.margin,
+		Math.min(right - MENU.width, box.width - MENU.width - MENU.margin)
+	)
+	const below = box.height - bottom - 6 - MENU.margin
+	const above = top - 6 - MENU.margin
+	return below >= MENU.height || below >= above
+		? {
+				left: `${left}px`,
+				top: `${Math.max(MENU.margin, bottom + 6)}px`,
+				maxHeight: `${Math.max(below, 160)}px`,
+			}
+		: {
+				left: `${left}px`,
+				bottom: `${box.height - top + 6}px`,
+				maxHeight: `${above}px`,
+			}
+}
 
 /** Keep the previous placement visible while a changed plan is being laid out. */
 function layoutPlan(
@@ -120,6 +156,8 @@ const PlanGraphMessage = UiSchema.TaggedEnum({
 	...nodePanelCases,
 	LayoutChanged: {},
 	ClickedToggleIngredients: { item: Schema.String },
+	/** `search` when the menu opens with a search box to focus. */
+	ClickedRecipeChip: { item: Schema.String, search: Schema.Boolean },
 	ClickedExpandAll: {},
 	Resized: { box: Box },
 	Wheeled: {
@@ -166,11 +204,20 @@ export const PlanGraphEvents = UiSchema.TaggedEnum({
 	RequestedGatherInstead: { item: ItemId },
 	RequestedCraft: { item: ItemId },
 	RequestedRecipe: { item: ItemId, recipeId: RecipeId },
+	RequestedRecipeShare: {
+		item: ItemId,
+		recipeId: RecipeId,
+		/** null removes the recipe; 0 keeps it unused. */
+		crafts: Schema.NullOr(Schema.Number),
+	},
 	RequestedIngredient: { group: ItemId, item: IngredientChoice },
 	RequestedUses: { item: ItemId },
 	RequestedShowFinished: { show: Schema.Boolean },
 	RequestedClearTargets: {},
 })
+
+/** A card's recipe chip, by card, to return focus when its menu closes. */
+const RecipeChip = Html.ref('RecipeChip', 'button')
 
 /** The node for an item, or its first junction when the item is a group. */
 function graphItem(nodes: ReadonlyArray<GraphNode>, item: string) {
@@ -238,6 +285,9 @@ export const PlanGraph = Html.component({
 		layoutGlide: Schema.Boolean,
 		/** A node to centre once the box is measured. */
 		pending: Schema.NullOr(Schema.String),
+		/** The card whose recipe menu is open, and the menu's search. */
+		recipeMenu: Schema.NullOr(Schema.String),
+		recipeQuery: Schema.String,
 	}),
 	message: PlanGraphMessage,
 	events: PlanGraphEvents,
@@ -266,9 +316,25 @@ export const PlanGraph = Html.component({
 			query: GetVisibleGraph,
 			args: ({ props, reads }) => {
 				const args = planArgs(props.gameId, reads.saved)
+				// Which recipes share an item shapes the graph; their counts do
+				// not, so editing a count keeps the layout and its panel.
+				const recipeSplit = args.request.recipeSplit
 				return {
 					...args,
-					request: { ...args.request, inventory: {} },
+					request: {
+						...args.request,
+						inventory: {},
+						...(recipeSplit
+							? {
+									recipeSplit: Object.fromEntries(
+										Object.entries(recipeSplit).map(([item, shares]) => [
+											item,
+											shares.map((share) => ({ ...share, crafts: 1 })),
+										])
+									),
+								}
+							: {}),
+					},
 					showFinished: true,
 					collapsed: [],
 				}
@@ -329,6 +395,8 @@ export const PlanGraph = Html.component({
 		layoutGlide: false,
 		selected: $.props.focus?.item ?? null,
 		pending: $.props.focus?.item ?? null,
+		recipeMenu: null,
+		recipeQuery: '',
 	}),
 	onPropsChange: (props, previous) =>
 		props.focus && props.focus.seq !== previous.focus?.seq
@@ -552,7 +620,7 @@ export const PlanGraph = Html.component({
 				return $.evolve({
 					pointers,
 					pressedNode: null,
-					...(click ? { selected: $.model.pressedNode } : {}),
+					...(click ? { selected: $.model.pressedNode, recipeMenu: null } : {}),
 				})
 			},
 			CancelledPointer: ({ pointerId }) => {
@@ -583,6 +651,25 @@ export const PlanGraph = Html.component({
 					: $.model
 			},
 			ClickedClosePanel: () => $.evolve({ selected: null }),
+			ClickedRecipeChip: ({ item, search }) =>
+				$.model.recipeMenu === item
+					? $.evolve({ recipeMenu: null }).run(
+							HtmlCommand.focus(RecipeChip.at(item), () => Component.noop)
+						)
+					: $.evolve({ recipeMenu: item, recipeQuery: '' }).run(
+							search
+								? HtmlCommand.focus(RecipeSearch, () => Component.noop)
+								: HtmlCommand.focus(RecipeMenuBox, () => Component.noop)
+						),
+			ClosedRecipeMenu: () => {
+				const item = $.model.recipeMenu
+				return item
+					? $.evolve({ recipeMenu: null }).run(
+							HtmlCommand.focus(RecipeChip.at(item), () => Component.noop)
+						)
+					: $.model
+			},
+			TypedRecipeQuery: ({ value }) => $.evolve({ recipeQuery: value }),
 			RecordedCraft: ({ item, qty, change }) =>
 				$.emit(PlanGraphEvents.RequestedRecord({ item, qty, change })),
 			UpdatedOwned: ({ item, value }) =>
@@ -593,6 +680,16 @@ export const PlanGraph = Html.component({
 				$.emit(PlanGraphEvents.RequestedCraft({ item })),
 			PickedRecipe: ({ item, recipeId }) =>
 				$.emit(PlanGraphEvents.RequestedRecipe({ item, recipeId })),
+			ChangedRecipeShare: ({ item, recipeId, crafts }) =>
+				$.evolve({
+					// A removed recipe's node disappears; its item stays selected.
+					selected:
+						crafts === null && $.model.selected?.includes('\u0000recipe\u0000')
+							? item
+							: $.model.selected,
+				}).emit(
+					PlanGraphEvents.RequestedRecipeShare({ item, recipeId, crafts })
+				),
 			PickedIngredient: ({ group, item }) =>
 				$.evolve({
 					selected:
@@ -641,7 +738,10 @@ export const PlanGraph = Html.component({
 		const names = new Map(
 			full.nodes.map((node) => [
 				node.item,
-				itemName(game.value, node.upgrade?.base ?? rootItem(node.item)),
+				// A split item's recipe node is named by what sets it apart.
+				node.recipeOf
+					? `via ${itemName(game.value, node.recipe!.inputs[0]!.item)}`
+					: itemName(game.value, node.upgrade?.base ?? rootItem(node.item)),
 			])
 		)
 		const nameOf = (item: string) =>
@@ -660,6 +760,15 @@ export const PlanGraph = Html.component({
 		)
 		const itemKind = kindsFor(catalog, planned.value, h.reads.saved.targets)
 		const kindOf = (item: string) => itemKind(rootItem(item))
+		// Cards that make one item one way can switch or split recipes from a chip.
+		const recipeCount = (node: GraphNode) =>
+			node.recipeOf ||
+			node.choice ||
+			node.spare ||
+			node.alternative ||
+			node.upgrade
+				? 0
+				: (catalog.recipes.get(keyItem(node.item))?.length ?? 0)
 		const laid = layoutPlan(graphed.value, h.queries.layout.value)
 		// Hidden cards stay drawn, invisible, on the nearest shown card they
 		// feed: finishing an item or collapsing a branch shrinks the cards into
@@ -687,6 +796,9 @@ export const PlanGraph = Html.component({
 			...folded,
 			...laid.nodes.map((entry) => ({ ...entry, folded: false })),
 		]
+		const menuCard = model.recipeMenu
+			? laid.nodes.find(({ node }) => node.item === model.recipeMenu)
+			: undefined
 		const finishedCount = full.nodes.filter(
 			(node) => finished.has(node.item) && !node.spare && !node.choice
 		).length
@@ -869,6 +981,10 @@ export const PlanGraph = Html.component({
 									cards.map(({ node, x, y, folded }) => {
 										const isSelected = node.item === selected?.item
 										const canCollapse = collapsible.has(node.item)
+										// The bottom row leaves room for the recipe chip.
+										const barWidth =
+											WIDTH -
+											(recipeCount(node) > 1 ? 120 : canCollapse ? 64 : 24)
 										const owned = node.inventoryUsed
 											? node.fromInventory
 											: (h.reads.saved.inventory[
@@ -1028,8 +1144,7 @@ export const PlanGraph = Html.component({
 															x: '12',
 															y: String(HEIGHT - 9),
 															width: String(
-																(WIDTH - (canCollapse ? 64 : 24)) *
-																	Math.min(owned / node.needed, 1)
+																barWidth * Math.min(owned / node.needed, 1)
 															),
 															height: '3',
 															rx: '1.5',
@@ -1040,9 +1155,7 @@ export const PlanGraph = Html.component({
 																.attrs({
 																	x: '12',
 																	y: '52',
-																	width: String(
-																		WIDTH - (canCollapse ? 64 : 24)
-																	),
+																	width: String(barWidth),
 																	height: '18',
 																})
 																.class('pointer-events-none')
@@ -1163,9 +1276,85 @@ export const PlanGraph = Html.component({
 														)
 												)
 										})
+								),
+								h.g.children(
+									cards
+										.filter(({ node }) => recipeCount(node) > 1)
+										.map(({ node, x, y, folded }) => {
+											const count = recipeCount(node)
+											const open = model.recipeMenu === node.item
+											// Moves and folds with its card, drawn above every card.
+											return h.g
+												.key(node.item)
+												.style({ translate: `${x}px ${y}px` })
+												.attrs(folded ? { 'aria-hidden': 'true' } : {})
+												.class(
+													'graph-node',
+													folded
+														? 'graph-node-folded'
+														: dimmed(node.item) && 'graph-node-dimmed'
+												)
+												.children(
+													h.foreignObject
+														.attrs({
+															x: String(WIDTH - 112),
+															y: String(HEIGHT - 34),
+															width: '104',
+															height: '30',
+														})
+														.class('pointer-events-none')
+														.children(
+															h.div
+																.class('flex h-full items-center justify-end')
+																.children(
+																	h.button
+																		.ref(RecipeChip.at(node.item))
+																		.attrs({
+																			type: 'button',
+																			'aria-label': `${count} recipes for ${nameOf(node.item)}`,
+																			'aria-haspopup': 'dialog',
+																			'aria-expanded': open ? 'true' : 'false',
+																			...(folded ? { tabindex: '-1' } : {}),
+																		})
+																		.class(
+																			'pointer-events-auto h-6 cursor-pointer rounded-full border px-2.5 text-[11px] tabular-nums focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ember',
+																			open
+																				? 'border-ember bg-ember/15 text-ember'
+																				: 'border-border text-muted-foreground hover:border-muted-foreground hover:text-foreground'
+																		)
+																		// Consume the press without starting the canvas pan gesture.
+																		.on('pointerdown', () => undefined)
+																		.on(
+																			'click',
+																			PlanGraphMessage.ClickedRecipeChip({
+																				item: node.item,
+																				search: count > 8,
+																			})
+																		)
+																		.children(`${count} recipes`)
+																)
+														)
+												)
+										})
 								)
 							)
 					),
+				menuCard &&
+					model.box &&
+					h.div
+						.key(`recipes-${menuCard.node.item}`)
+						.class('absolute z-10 flex flex-col')
+						.style(menuPosition(menuCard, model.camera, model.box))
+						.children(
+							RecipeMenu(
+								h,
+								menuCard.node,
+								catalog,
+								h.reads.saved,
+								game.value,
+								model.recipeQuery
+							)
+						),
 				complete &&
 					h.div
 						.attr('role', 'status')
