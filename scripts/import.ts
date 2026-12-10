@@ -27,7 +27,7 @@ const importer = Command.make('import').pipe(
 		),
 		Command.make('dst', {}, () => importDontStarveTogether).pipe(
 			Command.withDescription(
-				"Don't Starve Together, from pinned game scripts. Requires lua5.4."
+				"Don't Starve Together, from pinned game scripts. Requires Lua 5.4 (`mise install`)."
 			)
 		),
 		Command.make('enshrouded', sourceFiles, (files) =>

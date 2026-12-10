@@ -8,6 +8,7 @@ Built with [Effect UI](https://effect.website) (`effect/ui`) and deployed to Clo
 
 ## Commands
 
+- `mise install` installs the pinned Bun and Lua from `mise.toml`. Install [mise](https://mise.jdx.dev) first.
 - `bun install` installs dependencies.
 - `bun run dev` starts the app.
 - `bun run test` runs the planner tests.
@@ -16,7 +17,7 @@ Built with [Effect UI](https://effect.website) (`effect/ui`) and deployed to Clo
 - `bun run check` runs Oxlint and checks Oxfmt formatting.
 - `bun run import <game>` regenerates a game's catalog in `public/games/`. Subcommands are `grounded`, `grounded-2`, `dst`, `enshrouded`, and `enshrouded-names`; `bun run import --help` lists them. Running the app uses the bundled JSON and does not contact any source.
   - `grounded` and `grounded-2` read pinned Grounded Wiki revisions.
-  - `dst` reads pinned game scripts and requires Lua 5.4 (`lua5.4`).
+  - `dst` reads pinned game scripts and runs `lua`, which must be Lua 5.4.
   - `enshrouded` downloads the latest recipes and Flame Altar upgrades from the wiki, then resolves item references against the pinned game catalog.
   - `enshrouded-names` refreshes the item catalog's display names without changing assigned item IDs. The script pins the source build, revision, and checksums. `--catalog` and `--names` read local copies of the sources.
 - `bun run deploy` deploys the stack in `alchemy.run.ts`. It needs Cloudflare credentials in an Alchemy profile or in `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.

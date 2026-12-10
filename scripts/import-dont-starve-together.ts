@@ -583,7 +583,7 @@ for a = 0, 3 do
         end
     end
 end`
-	const stdout = yield* runProcess('lua5.4', ['-'], script)
+	const stdout = yield* runProcess('lua', ['-'], script)
 
 	const items: Record<string, { name: string }> = {
 		'stat:health': { name: 'Health' },

@@ -18,15 +18,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      # Bun and Lua from mise.toml.
+      - uses: jdx/mise-action@v5
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun run test
       - name: Test inventory export mod
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends lua5.4
-          python3 mods/enshrouded-inventory/tests/validate.py
+        run: python3 mods/enshrouded-inventory/tests/validate.py
       - run: bun run build
 
   deploy:
@@ -36,7 +34,10 @@ jobs:
     environment: production
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      # Deploying needs only Bun, so skip building Lua.
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: bun
       - run: bun install --frozen-lockfile
 
       - name: Load secrets from 1Password

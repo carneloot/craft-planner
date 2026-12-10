@@ -1,0 +1,4 @@
+[tools]
+bun = "1.4.4"
+# The Don't Starve Together importer runs its extractor with Lua 5.4.
+lua = "5.4"
