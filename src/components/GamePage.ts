@@ -14,6 +14,7 @@ import { Package, Workflow } from 'lucide'
 import { Button as FluidButton } from '../fluid/components/button'
 import { AppRoute } from '../routes.ts'
 import { AppRail, RailLink } from './AppRail.ts'
+import { DocumentTitle } from './DocumentTitle.ts'
 import { Inventory, LiveStock } from './Inventory.ts'
 import { PlanWorkspace } from './PlanWorkspace.ts'
 import { RoomPanel } from './RoomPanel.ts'
@@ -335,55 +336,58 @@ export const GamePage = Html.component({
 		const params = { gameId: props.gameId }
 		const search = roomId ? { room: roomId } : {}
 		const inventory = route._tag === 'Inventory'
-		return h.div.class('flex min-h-0 flex-1').children(
-			AppRail(h, {
-				home: false,
-				leaving: stakes && `Leaving ${props.name} will ${stakes}`,
-				pages: [
-					RailLink(h, {
-						href: AppRoute.Planner.href({ params, search }),
-						label: 'Planner',
-						current: !inventory,
-						icon: Workflow,
-					}),
-					RailLink(h, {
-						href: AppRoute.Inventory.href({ params, search }),
-						label: 'Inventory',
-						current: inventory,
-						icon: Package,
-					}),
-				],
-				actions: [
-					RoomPanel(h, {
-						key: props.gameId,
-						props: { gameId: props.gameId, roomId },
-						onEmit: {
-							ChangedRoom: ({ id }) => GamePageMessage.ChangedRoom({ id }),
-						},
-					}),
-					SettingsDialog(h, { props: { gameId: props.gameId } }),
-				],
-			}),
-			h.main.class('flex min-w-0 flex-1 flex-col overflow-y-auto').children(
-				h.h1.class('sr-only').children(`Craft Planner · ${props.name}`),
-				// Both stay placed, the other page hidden, so the planner's view-scoped
-				// children, such as the open Planner, keep their state.
-				h.div
-					.key('planner')
-					.attr('hidden', inventory ? '' : undefined)
-					.class('flex min-h-0 flex-1 flex-col')
-					.children(h.children.planner()),
-				h.div
-					.key('inventory')
-					.attr('hidden', inventory ? undefined : '')
-					.children(h.children.inventory())
-			),
-			LeaveDialog(h, {
-				open: model.leaving !== null,
-				game: props.name,
-				stakes: stakes ?? 'leave the room and stop live sync',
-				dontAsk: model.dontAsk,
-			})
-		)
+		return h.div
+			.class('flex min-h-0 flex-1')
+			.onMount(DocumentTitle({ title: `${props.name} · Craft Planner` }))
+			.children(
+				AppRail(h, {
+					home: false,
+					leaving: stakes && `Leaving ${props.name} will ${stakes}`,
+					pages: [
+						RailLink(h, {
+							href: AppRoute.Planner.href({ params, search }),
+							label: 'Planner',
+							current: !inventory,
+							icon: Workflow,
+						}),
+						RailLink(h, {
+							href: AppRoute.Inventory.href({ params, search }),
+							label: 'Inventory',
+							current: inventory,
+							icon: Package,
+						}),
+					],
+					actions: [
+						RoomPanel(h, {
+							key: props.gameId,
+							props: { gameId: props.gameId, roomId },
+							onEmit: {
+								ChangedRoom: ({ id }) => GamePageMessage.ChangedRoom({ id }),
+							},
+						}),
+						SettingsDialog(h, { props: { gameId: props.gameId } }),
+					],
+				}),
+				h.main.class('flex min-w-0 flex-1 flex-col overflow-y-auto').children(
+					h.h1.class('sr-only').children(`Craft Planner · ${props.name}`),
+					// Both stay placed, the other page hidden, so the planner's view-scoped
+					// children, such as the open Planner, keep their state.
+					h.div
+						.key('planner')
+						.attr('hidden', inventory ? '' : undefined)
+						.class('flex min-h-0 flex-1 flex-col')
+						.children(h.children.planner()),
+					h.div
+						.key('inventory')
+						.attr('hidden', inventory ? undefined : '')
+						.children(h.children.inventory())
+				),
+				LeaveDialog(h, {
+					open: model.leaving !== null,
+					game: props.name,
+					stakes: stakes ?? 'leave the room and stop live sync',
+					dontAsk: model.dontAsk,
+				})
+			)
 	},
 })
