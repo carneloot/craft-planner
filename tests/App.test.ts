@@ -283,6 +283,9 @@ layer(uiLayer(), { buildPerTest: true })('App home', (it) => {
 					.expect(HtmlLocator.role('link', { name: 'Open Grounded planner' }))
 					.toHaveAttributes({ href: '/grounded' })
 				yield* p
+					.expect(HtmlLocator.role('link', { name: 'Open Grounded 2 planner' }))
+					.toHaveAttributes({ href: '/grounded-2' })
+				yield* p
 					.expect(
 						HtmlLocator.role('combobox', { name: 'Search an item to craft' })
 					)

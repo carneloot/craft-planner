@@ -17,6 +17,7 @@ export const games = [
 	{ id: GameId.make('enshrouded'), name: 'Enshrouded' },
 	{ id: GameId.make('dont-starve-together'), name: "Don't Starve Together" },
 	{ id: GameId.make('grounded'), name: 'Grounded' },
+	{ id: GameId.make('grounded-2'), name: 'Grounded 2' },
 ] as const
 
 const AppMessage = UiSchema.TaggedEnum({
