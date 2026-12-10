@@ -32,6 +32,12 @@ jobs:
             name: Enshrouded
             file: public/games/enshrouded.json
     env:
+      # Matrix values reach shell steps as variables, since names such as
+      # Don't Starve Together break shell quoting when inlined.
+      GAME: ${{ matrix.game }}
+      NAME: ${{ matrix.name }}
+      FILE: ${{ matrix.file }}
+      PINNED: ${{ matrix.pinned }}
       # Raises the GitHub API limit for resolving the GitHub sources' commits.
       GITHUB_TOKEN: ${{ github.token }}
     steps:
@@ -41,14 +47,14 @@ jobs:
       - run: bun install --frozen-lockfile
 
       - name: Import
-        run: bun scripts/import.ts ${{ matrix.game }}
+        run: bun scripts/import.ts "$GAME"
 
       # GitHub sources follow main, so an unchanged commit leaves the file as
       # is. Enshrouded's wiki has no version, so its date changes every run.
       - name: Ignore a changed import date alone
         run: |
-          if git diff --quiet -I '"importedAt"' -- '${{ matrix.file }}'; then
-            git checkout -- '${{ matrix.file }}'
+          if git diff --quiet -I '"importedAt"' -- "$FILE"; then
+            git checkout -- "$FILE"
           fi
 
       - name: Describe the update
@@ -56,17 +62,17 @@ jobs:
           # Every source URL the catalog records, one per line.
           urls() { jq -r '.source | .url, (.inputs // [] | .[].url)'; }
           {
-            echo 'Weekly import of ${{ matrix.name }} from its sources. Review the data changes before merging, since main deploys on push.'
+            echo "Weekly import of $NAME from its sources. Review the data changes before merging, since main deploys on push."
             echo
             echo '### Sources'
             echo
-            changed=$(diff <(git show 'HEAD:${{ matrix.file }}' | urls) <(urls < '${{ matrix.file }}') | sed -n 's/^> /- Now /p')
+            changed=$(diff <(git show "HEAD:$FILE" | urls) <(urls < "$FILE") | sed -n 's/^> /- Now /p')
             echo "${changed:-Unchanged.}"
-            if [ '${{ matrix.pinned }}' = true ]; then
+            if [ "$PINNED" = true ]; then
               echo
               echo '### Newer pinned wiki pages'
               echo
-              report=$(bun scripts/import.ts outdated ${{ matrix.game }})
+              report=$(bun scripts/import.ts outdated "$GAME")
               echo "${report:-All pinned pages are current.}"
               echo
               echo 'Newer pages are listed, not imported. Bump their pins in a reviewed change.'
