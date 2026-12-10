@@ -51,13 +51,19 @@ export const nodePanelCases = {
 	UpdatedOwned: { item: ItemId, value: Schema.String },
 	ClickedGatherInstead: { item: ItemId },
 	ClickedCraft: { item: ItemId },
-	PickedRecipe: { item: ItemId, recipeId: RecipeId },
+	/** `menu` when picked in a card's recipe menu, which keeps focus. */
+	PickedRecipe: {
+		item: ItemId,
+		recipeId: RecipeId,
+		menu: Schema.optionalKey(Schema.Boolean),
+	},
 	/** Crafts of an extra recipe for a split item; 0 removes it. */
 	ChangedRecipeShare: {
 		item: ItemId,
 		recipeId: RecipeId,
 		/** null removes the recipe; 0 keeps it unused. */
 		crafts: Schema.NullOr(Schema.Number),
+		menu: Schema.optionalKey(Schema.Boolean),
 	},
 	PickedIngredient: { group: ItemId, item: IngredientChoice },
 	ClickedSeeUses: { item: ItemId },
@@ -706,6 +712,7 @@ export function RecipeMenu<M>(
 										item,
 										recipeId: share.recipe.id,
 										crafts: null,
+										menu: true,
 									})
 								)
 							)
@@ -733,7 +740,11 @@ export function RecipeMenu<M>(
 								action(
 									'Use',
 									recipe,
-									NodePanelMessage.PickedRecipe({ item, recipeId: recipe.id })
+									NodePanelMessage.PickedRecipe({
+										item,
+										recipeId: recipe.id,
+										menu: true,
+									})
 								),
 								// Splitting needs a main recipe to craft the rest.
 								main &&
@@ -745,6 +756,7 @@ export function RecipeMenu<M>(
 											item,
 											recipeId: recipe.id,
 											crafts: Math.max(1, Math.floor(node.crafts / 2)),
+											menu: true,
 										})
 									)
 							)

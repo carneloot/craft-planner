@@ -75,6 +75,12 @@ const Laid = Schema.Struct({
 })
 type Laid = typeof Laid.Type
 
+/** Focus the open recipe menu's search box, or the menu when it has none. */
+const focusMenu = (search: boolean) =>
+	search
+		? HtmlCommand.focus(RecipeSearch, () => Component.noop)
+		: HtmlCommand.focus(RecipeMenuBox, () => Component.noop)
+
 /** The recipe menu's spot: under its card's right edge, or above when the card is low. */
 function menuPosition(
 	card: { readonly x: number; readonly y: number },
@@ -288,6 +294,10 @@ export const PlanGraph = Html.component({
 		/** The card whose recipe menu is open, and the menu's search. */
 		recipeMenu: Schema.NullOr(Schema.String),
 		recipeQuery: Schema.String,
+		/** The open menu has a search box, which takes focus. */
+		recipeSearch: Schema.Boolean,
+		/** Refocus the menu once a menu edit's new layout is drawn. */
+		refocusMenu: Schema.Boolean,
 	}),
 	message: PlanGraphMessage,
 	events: PlanGraphEvents,
@@ -397,6 +407,8 @@ export const PlanGraph = Html.component({
 		pending: $.props.focus?.item ?? null,
 		recipeMenu: null,
 		recipeQuery: '',
+		recipeSearch: false,
+		refocusMenu: false,
 	}),
 	onPropsChange: (props, previous) =>
 		props.focus && props.focus.seq !== previous.focus?.seq
@@ -444,6 +456,26 @@ export const PlanGraph = Html.component({
 				selected: kept ? $.model.selected : null,
 			}).emit(PlanGraphEvents.ChangedCollapsed({ items: collapsed }))
 		}
+		// The edited card keeps its place, and focus returns to its menu
+		// now and again once the new layout redraws it.
+		const edit = (fields: Partial<typeof $.model>, menu?: boolean) => {
+			const card = menu ? laidCard($.model.recipeMenu) : undefined
+			return menu
+				? $.evolve({
+						...fields,
+						refocusMenu: true,
+						...(card ? { layoutAnchor: card } : {}),
+					}).run(focusMenu($.model.recipeSearch))
+				: $.evolve(fields)
+		}
+		const laidCard = (item: string | null) => {
+			const card = item
+				? laid()?.nodes.find(({ node }) => node.item === item)
+				: undefined
+			return card
+				? { item: card.node.item, position: { x: card.x, y: card.y } }
+				: undefined
+		}
 		const zoomCentre = (factor: number) =>
 			box
 				? $.evolve({
@@ -472,7 +504,15 @@ export const PlanGraph = Html.component({
 				)
 					return $.model
 				const layoutPositions = result.value.positions
-				if (!box) return $.evolve({ layoutPositions })
+				// After a menu edit, the redrawn menu takes focus back.
+				const refocus = $.model.refocusMenu
+				const done = (fields: Partial<typeof $.model>) =>
+					refocus
+						? $.evolve({ ...fields, refocusMenu: false }).run(
+								focusMenu($.model.recipeSearch)
+							)
+						: $.evolve(fields)
+				if (!box) return done({ layoutPositions })
 				const selected = $.model.selected
 				const position = selected && $.model.layoutPositions[selected]
 				const anchor =
@@ -482,7 +522,7 @@ export const PlanGraph = Html.component({
 						: null)
 				const node = anchor && placement(current, anchor.item)
 				if (anchor && node)
-					return $.evolve({
+					return done({
 						camera: {
 							...camera,
 							x: camera.x + (anchor.position.x - node.x) * camera.scale,
@@ -494,12 +534,12 @@ export const PlanGraph = Html.component({
 						fitted: false,
 					})
 				if (Object.keys($.model.pointers).length > 0)
-					return $.evolve({ layoutPositions, layoutAnchor: null })
+					return done({ layoutPositions, layoutAnchor: null })
 				const centred = $.model.pending
 					? centreOn(box, placement(current, $.model.pending), camera)
 					: undefined
 				return centred
-					? $.evolve({
+					? done({
 							camera: centred,
 							fitted: false,
 							pending: null,
@@ -507,12 +547,12 @@ export const PlanGraph = Html.component({
 							layoutAnchor: null,
 						})
 					: $.model.fitted
-						? $.evolve({
+						? done({
 								camera: fitCamera(box, current),
 								layoutPositions,
 								layoutAnchor: null,
 							})
-						: $.evolve({ layoutPositions, layoutAnchor: null })
+						: done({ layoutPositions, layoutAnchor: null })
 			},
 			Resized: ({ box }) => {
 				const current = laid()
@@ -656,11 +696,11 @@ export const PlanGraph = Html.component({
 					? $.evolve({ recipeMenu: null }).run(
 							HtmlCommand.focus(RecipeChip.at(item), () => Component.noop)
 						)
-					: $.evolve({ recipeMenu: item, recipeQuery: '' }).run(
-							search
-								? HtmlCommand.focus(RecipeSearch, () => Component.noop)
-								: HtmlCommand.focus(RecipeMenuBox, () => Component.noop)
-						),
+					: $.evolve({
+							recipeMenu: item,
+							recipeQuery: '',
+							recipeSearch: search,
+						}).run(focusMenu(search)),
 			ClosedRecipeMenu: () => {
 				const item = $.model.recipeMenu
 				return item
@@ -678,16 +718,22 @@ export const PlanGraph = Html.component({
 				$.emit(PlanGraphEvents.RequestedGatherInstead({ item })),
 			ClickedCraft: ({ item }) =>
 				$.emit(PlanGraphEvents.RequestedCraft({ item })),
-			PickedRecipe: ({ item, recipeId }) =>
-				$.emit(PlanGraphEvents.RequestedRecipe({ item, recipeId })),
-			ChangedRecipeShare: ({ item, recipeId, crafts }) =>
-				$.evolve({
-					// A removed recipe's node disappears; its item stays selected.
-					selected:
-						crafts === null && $.model.selected?.includes('\u0000recipe\u0000')
-							? item
-							: $.model.selected,
-				}).emit(
+			PickedRecipe: ({ item, recipeId, menu }) =>
+				edit({}, menu).emit(
+					PlanGraphEvents.RequestedRecipe({ item, recipeId })
+				),
+			ChangedRecipeShare: ({ item, recipeId, crafts, menu }) =>
+				edit(
+					{
+						// A removed recipe's node disappears; its item stays selected.
+						selected:
+							crafts === null &&
+							$.model.selected?.includes('\u0000recipe\u0000')
+								? item
+								: $.model.selected,
+					},
+					menu
+				).emit(
 					PlanGraphEvents.RequestedRecipeShare({ item, recipeId, crafts })
 				),
 			PickedIngredient: ({ group, item }) =>
