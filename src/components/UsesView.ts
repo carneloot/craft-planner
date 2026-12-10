@@ -31,7 +31,8 @@ export function UsesView<M>(
 	const total =
 		new Set(direct.map((recipe) => recipe.output.item)).size +
 		further.reduce((sum, items) => sum + items.length, 0)
-	const kindOf = kindsFor(catalogFor(options.game))
+	const catalog = catalogFor(options.game)
+	const kindOf = kindsFor(catalog)
 	const ItemLink = (item: ItemId) =>
 		h.button
 			.attrs({ type: 'button', title: `Show what ${nameOf(item)} is used for` })
@@ -45,18 +46,25 @@ export function UsesView<M>(
 	return h.div
 		.class('flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4')
 		.children(
-			h.div.children(
-				h.h2
-					.class('text-lg font-semibold', kindClass(kindOf(options.item)))
-					.children(nameOf(options.item)),
-				h.p
-					.class('text-sm text-muted-foreground')
-					.children(
-						direct.length === 0
-							? 'No recipe uses this item.'
-							: `Used in ${direct.length} ${direct.length === 1 ? 'recipe' : 'recipes'}, leading to ${total} ${total === 1 ? 'item' : 'items'}.`
-					)
-			),
+			h.div
+				.class('flex flex-wrap items-start justify-between gap-x-4 gap-y-2')
+				.children(
+					h.div.children(
+						h.h2
+							.class('text-lg font-semibold', kindClass(kindOf(options.item)))
+							.children(nameOf(options.item)),
+						h.p
+							.class('text-sm text-muted-foreground')
+							.children(
+								direct.length === 0
+									? 'No recipe uses this item.'
+									: `Used in ${direct.length} ${direct.length === 1 ? 'recipe' : 'recipes'}, leading to ${total} ${total === 1 ? 'item' : 'items'}.`
+							)
+					),
+					// The plan only takes items it can craft.
+					catalog.recipes.has(options.item) &&
+						Button(h, 'Add to plan', options.onPlan(options.item), 'secondary')
+				),
 			direct.length > 0 &&
 				h.section.class('flex flex-col gap-2').children(
 					SectionTitle(h).children('Used directly in'),
