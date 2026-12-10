@@ -26,7 +26,7 @@ export type ViewportReport =
 export const TrackViewport = Mount.makeStream(
 	'TrackViewport',
 	{},
-	(node: HTMLElement) =>
+	(node: Element) =>
 		Stream.callback<ViewportReport>(
 			Effect.fnUntraced(function* (queue) {
 				yield* Effect.acquireRelease(
@@ -41,7 +41,8 @@ export const TrackViewport = Mount.makeStream(
 								height: box.height,
 							})
 						}
-						const wheel = (event: WheelEvent) => {
+						const wheel = (event: Event) => {
+							if (!(event instanceof WheelEvent)) return
 							event.preventDefault()
 							const unit =
 								event.deltaMode === 1

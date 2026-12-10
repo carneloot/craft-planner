@@ -280,6 +280,9 @@ layer(uiLayer(), { buildPerTest: true })('App home', (it) => {
 					)
 					.toHaveAttributes({ href: '/dont-starve-together' })
 				yield* p
+					.expect(HtmlLocator.role('link', { name: 'Open Grounded planner' }))
+					.toHaveAttributes({ href: '/grounded' })
+				yield* p
 					.expect(
 						HtmlLocator.role('combobox', { name: 'Search an item to craft' })
 					)

@@ -40,6 +40,7 @@ import {
 	rootItem,
 	type VisibleGraph,
 	visibleItems,
+	upgradeStart,
 } from './graphPlan.ts'
 import { EdgeLabel, GraphLayout, LayoutGraph } from './LayoutGraph.ts'
 import { NodePanel, nodePanelCases, subtitle } from './NodePanel.ts'
@@ -175,6 +176,9 @@ export const PlanGraphEvents = UiSchema.TaggedEnum({
 function graphItem(nodes: ReadonlyArray<GraphNode>, item: string) {
 	return (
 		nodes.find((node) => node.item === item) ??
+		nodes.find((node) =>
+			node.upgrade?.steps.some((step) => step.item === item)
+		) ??
 		nodes.find((node) => node.choice?.group === item)
 	)
 }
@@ -631,10 +635,17 @@ export const PlanGraph = Html.component({
 						? 'Graph layout unavailable. Reload to try again.'
 						: 'Arranging crafting graph…'
 				)
-		const nameOf = (item: string) => itemName(game.value, rootItem(item))
 		const catalog = catalogFor(game.value)
 		const showFinished = h.props.showFinished ?? false
 		const { full, finished, shown, graph: plan } = graphed.value
+		const names = new Map(
+			full.nodes.map((node) => [
+				node.item,
+				itemName(game.value, node.upgrade?.base ?? rootItem(node.item)),
+			])
+		)
+		const nameOf = (item: string) =>
+			names.get(item) ?? itemName(game.value, rootItem(item))
 		const visible = new Set(plan.nodes.map((node) => node.item))
 		// Count and offer only what expanding would show: finished items
 		// stay folded until Show finished.
@@ -692,7 +703,9 @@ export const PlanGraph = Html.component({
 		const routing = h.queries.layout.waiting
 		const targets = new Set<string>(h.props.targets)
 		const focus = model.hovered ?? model.selected
-		const chain = focus ? supplyChain(plan, focus) : undefined
+		const chain = focus
+			? supplyChain(plan, graphItem(plan.nodes, focus)?.item ?? focus)
+			: undefined
 		const dimmed = (item: string) => chain !== undefined && !chain.has(item)
 		const selected = model.selected
 			? graphItem(plan.nodes, model.selected)
@@ -703,29 +716,29 @@ export const PlanGraph = Html.component({
 
 		const canvas = h.div
 			.class('relative min-h-0 flex-1 overflow-hidden')
-			.onMount(
-				TrackViewport().pipe(
-					Mount.map((report) =>
-						report._tag === 'Resized'
-							? PlanGraphMessage.Resized({
-									box: {
-										left: report.left,
-										top: report.top,
-										width: report.width,
-										height: report.height,
-									},
-								})
-							: PlanGraphMessage.Wheeled({
-									x: report.x,
-									y: report.y,
-									deltaY: report.deltaY,
-									pinch: report.pinch,
-								})
-					)
-				)
-			)
 			.children(
 				h.svg
+					.onMount(
+						TrackViewport().pipe(
+							Mount.map((report) =>
+								report._tag === 'Resized'
+									? PlanGraphMessage.Resized({
+											box: {
+												left: report.left,
+												top: report.top,
+												width: report.width,
+												height: report.height,
+											},
+										})
+									: PlanGraphMessage.Wheeled({
+											x: report.x,
+											y: report.y,
+											deltaY: report.deltaY,
+											pinch: report.pinch,
+										})
+							)
+						)
+					)
 					.attrs({
 						role: 'img',
 						'aria-busy': routing ? 'true' : 'false',
@@ -866,6 +879,8 @@ export const PlanGraph = Html.component({
 											h.props.collections?.[
 												node.choice?.group ?? keyItem(node.item)
 											]
+										const upgrade = node.upgrade
+										const startLevel = upgrade ? upgradeStart(upgrade) : 0
 										const done =
 											!node.spare &&
 											!node.alternative &&
@@ -983,7 +998,30 @@ export const PlanGraph = Html.component({
 															fill: 'var(--foreground)',
 														})
 														.children(count),
-													owned > 0 &&
+													upgrade &&
+														h.g.attrs({ 'aria-hidden': 'true' }).children(
+															upgrade.steps.map((step, index) =>
+																h.rect.attrs({
+																	x: String(
+																		12 +
+																			index *
+																				((WIDTH - 24) / upgrade.steps.length)
+																	),
+																	y: '64',
+																	width: String(
+																		(WIDTH - 24) / upgrade.steps.length - 3
+																	),
+																	height: '4',
+																	rx: '2',
+																	fill:
+																		step.recipe.upgrade!.level <= startLevel
+																			? 'var(--color-moss)'
+																			: 'var(--border)',
+																})
+															)
+														),
+													!upgrade &&
+														owned > 0 &&
 														node.needed > 0 &&
 														!done &&
 														h.rect.attrs({

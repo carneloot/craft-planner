@@ -94,13 +94,16 @@ layer(TestHost.layer(), { buildPerTest: true })('DOM mounts', (it) => {
 						] as const) {
 							// happy-dom's WheelEvent extends UIEvent, omitting MouseEvent fields.
 							const wheel = Object.assign(
-								new MouseEvent('wheel', {
+								new WheelEvent('wheel', {
+									deltaMode,
+									deltaY,
+									cancelable: true,
+								}),
+								{
 									clientX: 75,
 									clientY: 40,
 									ctrlKey: pinch,
-									cancelable: true,
-								}),
-								{ deltaMode, deltaY }
+								}
 							)
 							viewport.dispatchEvent(wheel)
 							yield* TestHost.settle

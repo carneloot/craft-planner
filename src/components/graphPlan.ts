@@ -34,6 +34,31 @@ export const Choice = Schema.Struct({
 })
 export type Choice = typeof Choice.Type
 
+const UpgradeStep = Schema.Struct({
+	item: Schema.String,
+	recipe: Recipe,
+	needed: Schema.Number,
+	fromInventory: Schema.Number,
+	fromInProgress: Schema.optionalKey(Schema.Number),
+	crafts: Schema.Number,
+})
+
+export const UpgradeChain = Schema.Struct({
+	base: ItemId,
+	path: Schema.String,
+	steps: Schema.Array(UpgradeStep),
+})
+export type UpgradeChain = typeof UpgradeChain.Type
+
+/** The input level, or the highest level fully supplied by owned equipment. */
+export const upgradeStart = (chain: UpgradeChain) =>
+	Math.max(
+		chain.steps[0]!.recipe.upgrade!.level - 1,
+		...chain.steps
+			.filter((step) => step.needed > 0 && step.fromInventory >= step.needed)
+			.map((step) => step.recipe.upgrade!.level)
+	)
+
 /**
  * A box in the graph: a plan node, a group's per-recipe junction, or an
  * option the plan does not use. Every box has every count; kinds without one
@@ -49,6 +74,7 @@ export const GraphNode = Schema.Struct({
 	/** Set only for groups and junctions: the native stock reserved. */
 	inventoryUsed: Schema.optionalKey(Schema.Array(Stack)),
 	recipe: Schema.optionalKey(Recipe),
+	upgrade: Schema.optionalKey(UpgradeChain),
 	crafts: Schema.Number,
 	surplus: Schema.Number,
 	gather: Schema.Number,
@@ -255,6 +281,73 @@ export function ingredientNodes(
 	return visible
 }
 
+/** Fold only linear upgrade runs; targets and shared intermediates stay separate. */
+function upgradeGraph(
+	plan: GraphPlan,
+	targets: ReadonlySet<string>
+): GraphPlan {
+	if (!plan.nodes.some((node) => node.recipe?.upgrade && !node.alternative))
+		return plan
+	const byItem = new Map(plan.nodes.map((node) => [node.item, node]))
+	const consumers = new Map<string, Set<string>>()
+	for (const edge of plan.edges) {
+		const items = consumers.get(edge.from) ?? new Set<string>()
+		items.add(edge.to)
+		consumers.set(edge.from, items)
+	}
+	const previousOf = (node: GraphNode) => {
+		const upgrade = node.recipe?.upgrade
+		if (!upgrade || node.alternative) return undefined
+		const previous = byItem.get(upgrade.previous)
+		const before = previous?.recipe?.upgrade
+		return previous &&
+			before &&
+			before.base === upgrade.base &&
+			before.level === upgrade.level - 1 &&
+			(before.path === '' || before.path === upgrade.path) &&
+			!targets.has(previous.item) &&
+			consumers.get(previous.item)?.size === 1
+			? previous
+			: undefined
+	}
+	const hidden = new Set(
+		plan.nodes.flatMap((node) => {
+			const previous = previousOf(node)
+			return previous ? [previous.item] : []
+		})
+	)
+	const representative = new Map<string, string>()
+	const nodes = plan.nodes
+		.filter((node) => !hidden.has(node.item))
+		.map((node) => {
+			const upgrade = node.recipe?.upgrade
+			if (!upgrade || node.alternative) return node
+			const steps: Array<typeof UpgradeStep.Type> = []
+			for (
+				let step: GraphNode | undefined = node;
+				step?.recipe;
+				step = previousOf(step)
+			) {
+				steps.unshift({ ...step, recipe: step.recipe })
+				representative.set(step.item, node.item)
+			}
+			return {
+				...node,
+				upgrade: { base: upgrade.base, path: upgrade.path, steps },
+			}
+		})
+	const edges = new Map<string, GraphEdge>()
+	for (const edge of plan.edges) {
+		const from = representative.get(edge.from) ?? edge.from
+		const to = representative.get(edge.to) ?? edge.to
+		if (from === to) continue
+		const key = JSON.stringify([from, to, edge.note])
+		const known = edges.get(key)
+		edges.set(key, { ...edge, from, to, qty: edge.qty + (known?.qty ?? 0) })
+	}
+	return { nodes, edges: [...edges.values()] }
+}
+
 /**
  * A saved plan's crafting graph: the selected plan with a junction per group
  * requirement, plus each unselected recipe as a separate branch, never as
@@ -346,12 +439,16 @@ export class GetPlanGraph extends Query.Service<GetPlanGraph>()(
 					})
 				}
 			}
-			return {
-				nodes: nodes.filter(
-					(node) => !node.spare || edges.some((edge) => edge.from === node.item)
-				),
-				edges,
-			}
+			return upgradeGraph(
+				{
+					nodes: nodes.filter(
+						(node) =>
+							!node.spare || edges.some((edge) => edge.from === node.item)
+					),
+					edges,
+				},
+				targets
+			)
 		})
 	)
 }

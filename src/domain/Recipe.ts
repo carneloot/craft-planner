@@ -56,6 +56,15 @@ export const Recipe = Schema.Struct({
 	explicitOnly: Schema.optionalKey(Schema.Boolean),
 	/** Crafting duration for one batch, encoded as an ISO 8601 duration. */
 	time: Schema.optionalKey(Schema.DurationFromIsoString),
+	/** Sequential equipment upgrades can share one graph card. */
+	upgrade: Schema.optionalKey(
+		Schema.Struct({
+			base: ItemId,
+			previous: ItemId,
+			level: Schema.Number,
+			path: Schema.String,
+		})
+	),
 })
 export type Recipe = Schema.Schema.Type<typeof Recipe>
 

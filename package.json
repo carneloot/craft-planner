@@ -20,6 +20,7 @@
 		"import:dst": "bun scripts/import-dont-starve-together.ts && oxfmt public/games/dont-starve-together.json",
 		"import:enshrouded": "bun scripts/import-enshrouded.ts && bun run import:enshrouded-names",
 		"import:enshrouded-names": "bun scripts/import-enshrouded-item-names.ts && oxfmt public/games/enshrouded.json",
+		"import:grounded": "bun scripts/import-grounded.ts && oxfmt public/games/grounded.json",
 		"lint": "oxlint .",
 		"format": "oxfmt .",
 		"format:check": "oxfmt --check .",

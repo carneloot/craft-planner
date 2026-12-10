@@ -1,12 +1,13 @@
 import type { GameData } from '#domain/Recipe'
 import { SavedPlans } from '#state/SavedPlans'
-import { expect, layer } from '@effect/vitest'
+import { expect, layer, vi } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { AtomRegistry } from 'effect/reactivity'
 import { TestClock } from 'effect/testing'
 import { Query } from 'effect/ui'
+import { BrowserHost } from 'effect/ui/html'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { Locator } from 'effect/ui/testing'
+import { Locator, TestHost } from 'effect/ui/testing'
 import ELK from 'elkjs/lib/elk.bundled.js'
 
 import { GetVisibleGraph } from '../../src/components/graphPlan.ts'
@@ -118,6 +119,49 @@ layer(
 })
 
 layer(uiLayer(helmetPlan), { buildPerTest: true })('PlanGraph', (it) => {
+	it.effect(
+		'lets the node panel scroll while keeping wheel zoom on graph contents',
+		() =>
+			Effect.gen(function* () {
+				const container = document.createElement('div')
+				yield* BrowserHost.mountEffect(
+					PlanGraph,
+					{
+						gameId: game.id,
+						targets: [itemId('Helmet')],
+						focus: { item: 'Helmet', seq: 1 },
+					},
+					container
+				)
+				const context = yield* Effect.context<TestHost.TestHost>()
+				yield* Effect.promise(() =>
+					vi.waitFor(async () => {
+						await Effect.runPromise(
+							TestHost.settle.pipe(Effect.provideContext(context))
+						)
+						expect(container.querySelector('[role=dialog]')).not.toBeNull()
+					})
+				)
+				const panel = container.querySelector('[role=dialog]')!
+				const panelWheel = new WheelEvent('wheel', {
+					deltaY: 240,
+					bubbles: true,
+					cancelable: true,
+				})
+				panel.querySelector('h3')!.dispatchEvent(panelWheel)
+				expect(panelWheel.defaultPrevented).toBe(false)
+				const graphWheel = new WheelEvent('wheel', {
+					deltaY: 240,
+					bubbles: true,
+					cancelable: true,
+				})
+				container
+					.querySelector('svg[aria-busy] rect')!
+					.dispatchEvent(graphWheel)
+				expect(graphWheel.defaultPrevented).toBe(true)
+			})
+	)
+
 	it.effect(
 		'keeps craft quantities visible alongside live activity and collection',
 		() =>
@@ -1289,3 +1333,92 @@ layer(uiLayer({ ...helmetPlan, inventory: { [itemId('Bars')]: 8 } }), {
 		})
 	)
 })
+
+const upgradeGame: GameData = {
+	...game,
+	items: Object.fromEntries(
+		['Axe', 'Stone', 'Axe +1', 'Axe +2', 'Axe +3'].map((name) => [
+			name,
+			{ name },
+		])
+	),
+	recipes: [2, 3, 5].map((cost, index) => ({
+		id: recipeId(`axe-${index + 1}`),
+		output: { item: itemId(`Axe +${index + 1}`), qty: 1 },
+		inputs: [
+			{ item: itemId(index === 0 ? 'Axe' : `Axe +${index}`), qty: 1 },
+			{ item: itemId('Stone'), qty: cost },
+		],
+		stations: [index < 2 ? 'Smithing Station' : 'Yoking Station'],
+		upgrade: {
+			base: itemId('Axe'),
+			previous: itemId(index === 0 ? 'Axe' : `Axe +${index}`),
+			level: index + 1,
+			path: 'Mighty',
+		},
+	})),
+}
+const upgradePlan = {
+	...emptyPlan,
+	targets: [{ item: itemId('Axe +3'), qty: 1 }],
+	inventory: { [itemId('Axe +1')]: 1, [itemId('Stone')]: 8 },
+}
+
+layer(uiLayer(upgradePlan, '/', upgradeGame), { buildPerTest: true })(
+	'PlanGraph upgrades',
+	(it) => {
+		it.effect(
+			'focuses a folded level, lists station costs, records the next level, and keeps collapse separate',
+			() =>
+				Effect.gen(function* () {
+					const p = yield* HtmlPlay.make(PlanGraph, {
+						gameId: game.id,
+						targets: [itemId('Axe +3')],
+						focus: { item: 'Axe +2', seq: 1 },
+					})
+					const card = HtmlLocator.role('button', { name: /^Axe, 1 needed/ })
+					yield* p.expect(card).toHaveAccessibleName(/Mighty · \+1 → \+3/)
+					yield* p.expect(card).toHaveAttribute('aria-pressed', 'true')
+					yield* p
+						.expect(HtmlLocator.role('list', { name: 'Upgrade steps' }))
+						.toExist()
+					yield* p.expect(Locator.text('3 Stone')).toExist()
+					yield* p.expect(Locator.text('Smithing Station')).toExist()
+					yield* p.expect(Locator.text('Yoking Station')).toExist()
+					yield* p.expect(Locator.text('5 Stone')).toExist()
+					yield* p.expect(Locator.text('Next upgrade · +2')).toExist()
+					yield* p.click(HtmlLocator.role('button', { name: 'Record' }))
+					expect(p.root.emitted).toContainEqual({
+						_tag: 'RequestedRecord',
+						item: 'Axe +2',
+						qty: 1,
+						change: { 'Axe +1': -1, Stone: -3, 'Axe +2': 1 },
+					})
+					const registry = yield* AtomRegistry.AtomRegistry
+					registry.set(SavedPlans.family(game.id), {
+						...upgradePlan,
+						inventory: { [itemId('Axe +2')]: 1, [itemId('Stone')]: 5 },
+					})
+					yield* p.expect(card).toHaveAccessibleName(/Mighty · \+2 → \+3/)
+					yield* p.expect(Locator.text('Next upgrade · +3')).toExist()
+					yield* p.click(
+						HtmlLocator.role('button', { name: 'Collapse ingredients for Axe' })
+					)
+					yield* p
+						.expect(HtmlLocator.role('button', { name: /^Stone,/ }))
+						.toBeAbsent()
+					yield* p.expect(HtmlLocator.role('dialog', { name: 'Axe' })).toExist()
+					registry.set(SavedPlans.family(game.id), {
+						...upgradePlan,
+						inventory: { [itemId('Axe +3')]: 1 },
+					})
+					yield* p
+						.expect(card)
+						.toHaveAccessibleName(/^Axe, 1 needed\. Done\. Mighty · \+3$/)
+					yield* p.expect(Locator.text('1 needed · Mighty · +3')).toExist()
+					yield* p.keydown(card, 'Escape')
+					yield* p.expect(HtmlLocator.role('dialog')).toBeAbsent()
+				})
+		)
+	}
+)

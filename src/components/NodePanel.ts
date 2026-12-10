@@ -25,6 +25,8 @@ import {
 	type GraphPlan,
 	keyItem,
 	rootItem,
+	type UpgradeChain,
+	upgradeStart,
 } from './graphPlan.ts'
 import { RecordCraft } from './RecordCraft.ts'
 import {
@@ -72,6 +74,11 @@ export function subtitle(node: GraphNode, catalog: Catalog): string {
 			? `${formatQty(node.gather)} short`
 			: `${formatQty(choice.batches - choice.coveredBatches)} of ${formatQty(choice.batches)} batches short`
 	if (node.needed === 0) return 'No more needed'
+	if (node.upgrade) {
+		const start = upgradeStart(node.upgrade)
+		const level = node.recipe!.upgrade!.level
+		return `${node.upgrade.path || 'Standard'} · ${start === level ? `+${level}` : `+${start} → +${level}`}`
+	}
 	if (node.needed > 0 && node.fromInventory >= node.needed)
 		return 'Covered by inventory'
 	if (node.fromInProgress && node.crafts === 0 && node.gather === 0)
@@ -155,7 +162,9 @@ export function NodePanel<M>(
 	}
 	const choice = node.choice
 	const item = keyItem(node.item)
-	const name = itemName(game, choice?.group ?? item)
+	const name = itemName(game, node.upgrade?.base ?? choice?.group ?? item)
+	const nextUpgrade = node.upgrade?.steps.find((step) => step.crafts > 0)
+	const recordItem = nextUpgrade ? keyItem(nextUpgrade.item) : item
 	const owned = node.inventoryUsed
 		? node.fromInventory
 		: (saved.inventory[item] ?? 0)
@@ -185,7 +194,7 @@ export function NodePanel<M>(
 				: undefined
 		)
 		.class(
-			'absolute top-3 right-3 flex w-72 max-w-[calc(100%-1.5rem)] flex-col gap-3 rounded-lg border border-border bg-surface-3 p-4 shadow-xl'
+			'absolute top-3 right-3 flex max-h-[calc(100%-1.5rem)] w-72 max-w-[calc(100%-1.5rem)] flex-col gap-3 overflow-y-auto rounded-lg border border-border bg-surface-3 p-4 shadow-xl [&>*]:shrink-0'
 		)
 		.children(
 			h.div.class('flex items-start justify-between gap-2').children(
@@ -216,12 +225,18 @@ export function NodePanel<M>(
 					),
 			ActivityBar(h, name, activity),
 			CollectionWarning(h, name, collection),
+			node.upgrade && UpgradeDetails(h, node.upgrade, game),
+			nextUpgrade &&
+				h.p
+					.class('text-xs font-medium')
+					.children(`Next upgrade · +${nextUpgrade.recipe.upgrade!.level}`),
 			node.recipe &&
+				(!node.upgrade || nextUpgrade) &&
 				RecordCraft(h, {
-					key: `record-${node.item}`,
+					key: `record-${recordItem}`,
 					props: {
 						gameId: game.id,
-						item,
+						item: recordItem,
 						cancellable: false,
 						disabled: inventoryReadOnly,
 					},
@@ -330,9 +345,9 @@ export function NodePanel<M>(
 						'flex items-center justify-between gap-2 text-xs text-muted-foreground'
 					)
 					.children(
-						'Have',
+						node.upgrade ? `Have +${node.recipe!.upgrade!.level}` : 'Have',
 						QtyInput(h, {
-							label: `${name} owned`,
+							label: `${itemName(game, item)} owned`,
 							value: saved.inventory[item] ?? 0,
 							disabled: inventoryReadOnly,
 							onInput: (value) =>
@@ -393,6 +408,47 @@ export function NodePanel<M>(
 					NodePanelMessage.ClickedSeeUses({ item: choice?.group ?? item })
 				)
 			)
+		)
+}
+
+/** Per-level costs stay in the panel, never changing the graph card's size. */
+function UpgradeDetails<M>(h: Html.H<M>, chain: UpgradeChain, game: GameData) {
+	const steps = chain.steps.filter((step) => step.needed > 0)
+	return h.ol
+		.attrs({ 'aria-label': 'Upgrade steps' })
+		.class('flex flex-col gap-2')
+		.children(
+			steps.map((step, index) => {
+				const upgrade = step.recipe.upgrade!
+				const station = step.recipe.stations.join(' + ')
+				return h.li.class('flex flex-col gap-1').children(
+					(index === 0 ||
+						station !== steps[index - 1]!.recipe.stations.join(' + ')) &&
+						h.p
+							.class('pt-1 text-xs font-semibold text-muted-foreground')
+							.children(station),
+					h.div
+						.class('flex items-start gap-3 border-b border-border py-2 text-xs')
+						.children(
+							h.span
+								.class('shrink-0 font-semibold tabular-nums')
+								.children(`+${upgrade.level}`),
+							h.span.class('text-muted-foreground').children(
+								step.crafts > 0
+									? step.recipe.inputs
+											.filter((input) => input.item !== upgrade.previous)
+											.map(
+												(input) =>
+													`${formatQty(input.qty * step.crafts)} ${itemName(game, input.item)}`
+											)
+											.join(' + ')
+									: step.fromInventory >= step.needed
+										? 'Covered by inventory'
+										: 'In progress'
+							)
+						)
+				)
+			})
 		)
 }
 
