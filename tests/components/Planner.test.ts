@@ -1228,38 +1228,39 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 				})
 		)
 
-		it.effect('clears completed targets without clearing stock', () =>
-			Effect.gen(function* () {
-				const registry = yield* AtomRegistry.AtomRegistry
-				const saved: SavedPlan = {
-					...helmetPlan,
-					inventory: {
-						[itemId('Helmet')]: 2,
-						[itemId('Ore')]: 9,
-						[itemId('Wood')]: 13,
-					},
-					recipeChoice: { [itemId('Bars')]: recipeId('bars') },
-					ingredientChoice: { [itemId('Parts')]: itemId('Bones') },
-					gather: [itemId('Wood')],
-				}
-				registry.set(SavedPlans.family(game.id), saved)
-				const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
-				yield* p.expect(Locator.text('Plan complete')).toExist()
-				yield* p.click(HtmlLocator.role('button', { name: 'Clear targets' }))
-				expect(registry.get(SavedPlans.family(game.id))).toEqual({
-					...saved,
-					targets: [],
-					recipeChoice: {},
-					ingredientChoice: {},
-					gather: [],
+		it.effect(
+			'clears completed targets without clearing stock or recipe choices',
+			() =>
+				Effect.gen(function* () {
+					const registry = yield* AtomRegistry.AtomRegistry
+					const saved: SavedPlan = {
+						...helmetPlan,
+						inventory: {
+							[itemId('Helmet')]: 2,
+							[itemId('Ore')]: 9,
+							[itemId('Wood')]: 13,
+						},
+						recipeChoice: { [itemId('Bars')]: recipeId('bars') },
+						ingredientChoice: { [itemId('Parts')]: itemId('Bones') },
+						gather: [itemId('Wood')],
+					}
+					registry.set(SavedPlans.family(game.id), saved)
+					const p = yield* HtmlPlay.make(Planner, { gameId: game.id })
+					yield* p.expect(Locator.text('Plan complete')).toExist()
+					yield* p.click(HtmlLocator.role('button', { name: 'Clear targets' }))
+					expect(registry.get(SavedPlans.family(game.id))).toEqual({
+						...saved,
+						targets: [],
+						ingredientChoice: {},
+						gather: [],
+					})
+					yield* p
+						.expect(HtmlLocator.role('button', { name: 'Clear targets' }))
+						.toBeAbsent()
+					yield* p
+						.expect(HtmlLocator.role('link', { name: 'Inventory, 3 items' }))
+						.toExist()
 				})
-				yield* p
-					.expect(HtmlLocator.role('button', { name: 'Clear targets' }))
-					.toBeAbsent()
-				yield* p
-					.expect(HtmlLocator.role('link', { name: 'Inventory, 3 items' }))
-					.toExist()
-			})
 		)
 
 		it.effect(

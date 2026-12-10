@@ -12,7 +12,7 @@ import { inventoryChanges, roomState, roomWriter } from './Rooms.ts'
 /** What the user plans for one game: targets and how to make them. */
 export const SavedPlan = Schema.Struct({
 	targets: Schema.Array(Stack),
-	/** Recipe ID per item, for items with several recipes. */
+	/** Recipe ID per item, for items with several recipes. Shared by every tab of a game. */
 	recipeChoice: Schema.Record(ItemId, RecipeId),
 	/** Native item to craft per ingredient group; absent in older plans. */
 	ingredientChoice: Schema.optionalKey(Schema.Record(ItemId, IngredientChoice)),
@@ -62,7 +62,7 @@ const SavedPlanTabs = Schema.Struct({
 	),
 })
 
-/** Inventory remains in localPlans, independently of the selected plan tab. */
+/** Inventory and recipe choices remain in localPlans, independently of the selected plan tab. */
 export const PlanTabs = UiAtom.family(
 	Atom.family((gameId: GameId) =>
 		Atom.kvs({
@@ -89,6 +89,7 @@ export const SavedPlans = UiAtom.family(
 				const room = get(roomState(gameId))
 				return {
 					...(plan ?? local),
+					recipeChoice: local.recipeChoice,
 					inventory: room.id === null ? local.inventory : room.inventory,
 				}
 			},
@@ -106,12 +107,20 @@ export const SavedPlans = UiAtom.family(
 						...tabs,
 						tabs: tabs.tabs.map((tab) =>
 							tab.id === tabs.activeId
-								? { ...tab, plan: { ...next, inventory: {} } }
+								? { ...tab, plan: { ...next, recipeChoice: {}, inventory: {} } }
 								: tab
 						),
 					})
-					if (room.id === null && next.inventory !== local.inventory)
-						ctx.set(localPlans(gameId), { ...local, inventory: next.inventory })
+					const inventory = room.id === null ? next.inventory : local.inventory
+					if (
+						next.recipeChoice !== local.recipeChoice ||
+						inventory !== local.inventory
+					)
+						ctx.set(localPlans(gameId), {
+							...local,
+							recipeChoice: next.recipeChoice,
+							inventory,
+						})
 				}
 				const changes = inventoryChanges(room.inventory, next.inventory)
 				if (

@@ -117,6 +117,7 @@ layer(
 				expect(router.location().url).toBe('/enshrouded')
 				expect(registry.get(SavedPlans.family(game.id))).toEqual({
 					...emptyPlan,
+					recipeChoice: { Bars: 'bars-furnace' },
 					inventory: { Wood: 7 },
 				})
 				yield* p.click(HtmlLocator.role('button', { name: 'Rename Plan 2' }))
@@ -531,7 +532,7 @@ layer(
 	{ buildPerTest: true }
 )('App empty plan', (it) => {
 	it.effect(
-		'clears the query and overrides but preserves stock after removing the last target',
+		'clears the query and overrides but preserves stock and recipe choices after removing the last target',
 		() =>
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
@@ -552,6 +553,7 @@ layer(
 				expect(router.location().url).toBe('/enshrouded')
 				expect(registry.get(SavedPlans.family(game.id))).toEqual({
 					...emptyPlan,
+					recipeChoice: { Bars: 'bars-furnace' },
 					ingredientChoice: {},
 					inventory: { Bars: 3 },
 				})

@@ -226,7 +226,6 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 			return {
 				...saved,
 				targets: [],
-				recipeChoice: {},
 				ingredientChoice: {},
 				gather: [],
 			}
@@ -238,7 +237,6 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 				? {
 						...saved,
 						targets,
-						recipeChoice: {},
 						ingredientChoice: {},
 						gather: [],
 					}
