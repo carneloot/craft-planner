@@ -1,19 +1,21 @@
-import { Duration, Schema } from 'effect'
 /**
  * Imports every crafting recipe from the Official Enshrouded Wiki's Cargo
  * `Ingredients` table and writes it as game-agnostic `GameData`.
  *
  * Run with `bun run import:enshrouded` after a game update.
  */
-import { writeFile } from 'node:fs/promises'
+import { Console, DateTime, Duration, Effect, Schema } from 'effect'
+import { HttpClient, HttpClientResponse } from 'effect/http'
 
+import { GameData, GameId, ItemId, RecipeId } from '../src/domain/Recipe.ts'
 import {
-	ItemId,
-	Recipe as RecipeSchema,
-	RecipeId,
-} from '../src/domain/Recipe.ts'
+	ImportError,
+	runImport,
+	sourceClient,
+	writeJson,
+} from './lib/importer.ts'
 
-const API = 'https://enshrouded.wiki.gg/api.php'
+const WIKI = 'https://enshrouded.wiki.gg'
 const OUTPUT = new URL('../public/games/enshrouded.json', import.meta.url)
 const PAGE_SIZE = 500
 
@@ -26,45 +28,46 @@ interface Recipe {
 	time?: Duration.Duration
 }
 
-type Row = Record<
-	| 'RecipeID'
-	| 'CraftedItem'
-	| 'CraftedQuantity'
-	| 'SourceItem'
-	| 'SourceQuantity'
-	| 'Crafter'
-	| 'Workshop'
-	| 'Workshop2'
-	| 'CraftingTime',
-	string | null
->
+const Field = Schema.NullOr(Schema.String)
+const Row = Schema.Struct({
+	RecipeID: Field,
+	CraftedItem: Field,
+	CraftedQuantity: Field,
+	SourceItem: Field,
+	SourceQuantity: Field,
+	Crafter: Field,
+	Workshop: Field,
+	Workshop2: Field,
+	CraftingTime: Field,
+})
+type Row = typeof Row.Type
+const CargoPage = Schema.Struct({
+	cargoquery: Schema.optionalKey(Schema.Array(Schema.Struct({ title: Row }))),
+})
 
-async function fetchRows(): Promise<Row[]> {
+const fetchRows = Effect.fnUntraced(function* (client: HttpClient.HttpClient) {
 	const rows: Row[] = []
 	for (let offset = 0; ; offset += PAGE_SIZE) {
-		const params = new URLSearchParams({
-			action: 'cargoquery',
-			tables: 'Ingredients',
-			fields:
-				'RecipeID,CraftedItem,CraftedQuantity,SourceItem,SourceQuantity,Crafter,Workshop,Workshop2,CraftingTime',
-			order_by: 'RecipeID,SourceItem',
-			limit: String(PAGE_SIZE),
-			offset: String(offset),
-			format: 'json',
-		})
-		const response = await fetch(`${API}?${params}`, {
-			headers: { 'User-Agent': 'craft-planner/0.1 (recipe importer)' },
-		})
-		if (!response.ok) throw new Error(`Wiki API: HTTP ${response.status}`)
-		const body = (await response.json()) as {
-			cargoquery?: { title: Row }[]
-		}
+		const body = yield* client
+			.get('/api.php', {
+				urlParams: {
+					action: 'cargoquery',
+					tables: 'Ingredients',
+					fields:
+						'RecipeID,CraftedItem,CraftedQuantity,SourceItem,SourceQuantity,Crafter,Workshop,Workshop2,CraftingTime',
+					order_by: 'RecipeID,SourceItem',
+					limit: String(PAGE_SIZE),
+					offset: String(offset),
+					format: 'json',
+				},
+			})
+			.pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(CargoPage)))
 		const page = (body.cargoquery ?? []).map((entry) => entry.title)
 		rows.push(...page)
-		console.log(`Fetched ${rows.length} ingredient rows`)
+		yield* Console.log(`Fetched ${rows.length} ingredient rows`)
 		if (page.length < PAGE_SIZE) return rows
 	}
-}
+})
 
 const clean = (value: string | null) => value?.trim() ?? ''
 const quantity = (value: string | null) => {
@@ -117,20 +120,25 @@ function groupRecipes(rows: Row[]): Recipe[] {
  * takes the level before it, so owning a level skips everything up to it.
  * Survivor counts are a requirement, not a cost, so they are left out.
  */
-async function fetchAltarUpgrades(): Promise<Recipe[]> {
-	const params = new URLSearchParams({
-		action: 'parse',
-		page: 'Flame_Altar',
-		prop: 'wikitext',
-		format: 'json',
-	})
-	const response = await fetch(`${API}?${params}`, {
-		headers: { 'User-Agent': 'craft-planner/0.1 (recipe importer)' },
-	})
-	if (!response.ok) throw new Error(`Wiki API: HTTP ${response.status}`)
-	const body = (await response.json()) as {
-		parse: { wikitext: { '*': string } }
-	}
+const AltarPage = Schema.Struct({
+	parse: Schema.Struct({
+		wikitext: Schema.Struct({ '*': Schema.String }),
+	}),
+})
+
+const fetchAltarUpgrades = Effect.fnUntraced(function* (
+	client: HttpClient.HttpClient
+) {
+	const body = yield* client
+		.get('/api.php', {
+			urlParams: {
+				action: 'parse',
+				page: 'Flame_Altar',
+				prop: 'wikitext',
+				format: 'json',
+			},
+		})
+		.pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(AltarPage)))
 	const text = body.parse.wikitext['*']
 	const upgrade = (
 		name: string,
@@ -176,33 +184,48 @@ async function fetchAltarUpgrades(): Promise<Recipe[]> {
 		])
 	)
 	if (flame.length === 0 || altar.length === 0)
-		throw new Error('Flame Altar page: upgrade tables not found')
-	console.log(`Parsed ${flame.length} Flame and ${altar.length} Altar levels`)
+		return yield* new ImportError({
+			message: 'Flame Altar page: upgrade tables not found',
+		})
+	yield* Console.log(
+		`Parsed ${flame.length} Flame and ${altar.length} Altar levels`
+	)
 	return [...flame, ...altar]
-}
+})
 
-const rows = await fetchRows()
-const recipes = [...groupRecipes(rows), ...(await fetchAltarUpgrades())]
-recipes.sort(
-	(a, b) =>
-		a.output.item.localeCompare(b.output.item) || a.id.localeCompare(b.id)
+runImport(
+	Effect.gen(function* () {
+		const client = yield* sourceClient(
+			WIKI,
+			'craft-planner/0.1 (recipe importer)'
+		)
+		const rows = yield* fetchRows(client)
+		const recipes = [
+			...groupRecipes(rows),
+			...(yield* fetchAltarUpgrades(client)),
+		]
+		recipes.sort(
+			(a, b) =>
+				a.output.item.localeCompare(b.output.item) || a.id.localeCompare(b.id)
+		)
+
+		// Staging data only: import:enshrouded immediately runs the pinned catalog
+		// resolver, which replaces wiki labels with stable IDs and fills items.
+		// Do not guess plural aliases here; title differences belong in the curated
+		// internal-name mapping used by import-enshrouded-item-names.ts.
+		const data = {
+			id: GameId.make('enshrouded'),
+			name: 'Enshrouded',
+			source: {
+				name: 'Official Enshrouded Wiki',
+				url: `${WIKI}/`,
+				license: 'CC BY-SA 4.0',
+			},
+			importedAt: DateTime.formatIso(yield* DateTime.now).slice(0, 10),
+			recipes,
+			items: {},
+		}
+		yield* writeJson(OUTPUT, GameData, data)
+		yield* Console.log(`Wrote ${recipes.length} recipes to ${OUTPUT.pathname}`)
+	})
 )
-
-// Staging data only: import:enshrouded immediately runs the pinned catalog
-// resolver, which replaces wiki labels with stable IDs and fills items.
-// Do not guess plural aliases here; title differences belong in the curated
-// internal-name mapping used by import-enshrouded-item-names.ts.
-const data = {
-	id: 'enshrouded',
-	name: 'Enshrouded',
-	source: {
-		name: 'Official Enshrouded Wiki',
-		url: 'https://enshrouded.wiki.gg/',
-		license: 'CC BY-SA 4.0',
-	},
-	importedAt: new Date().toISOString().slice(0, 10),
-	recipes: recipes.map((recipe) => Schema.encodeSync(RecipeSchema)(recipe)),
-	items: {},
-}
-await writeFile(OUTPUT, `${JSON.stringify(data, null, '\t')}\n`)
-console.log(`Wrote ${recipes.length} recipes to ${OUTPUT.pathname}`)

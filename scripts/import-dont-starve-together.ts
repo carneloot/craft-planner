@@ -1,53 +1,19 @@
-import { Schema } from 'effect'
+import { Console, DateTime, Effect, Schema, Stream } from 'effect'
+import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import { GameData, type IngredientGroup } from '../src/domain/Recipe.ts'
+import {
+	ImportError,
+	readText,
+	runImport,
+	sourceClient,
+	writeJson,
+} from './lib/importer.ts'
 
 // Pin the game-script mirror so refreshes are reviewable and reproducible.
 const REVISION = '7694d4153717dcda97d4eb8ce59726c1f8fff0a0'
 const SOURCE = `https://github.com/LetsStarveTogether/dst-scripts/tree/${REVISION}`
 const RAW = `https://raw.githubusercontent.com/LetsStarveTogether/dst-scripts/${REVISION}`
-
-const download = async (file: string) => {
-	const response = await fetch(`${RAW}/${file}`)
-	if (!response.ok) throw new Error(`${file}: HTTP ${response.status}`)
-	return response.text()
-}
-
-const [
-	recipes,
-	strings,
-	tuning,
-	foods,
-	warly,
-	nonfoods,
-	cooking,
-	costumes,
-	constants,
-] = await Promise.all(
-	[
-		'recipes.lua',
-		'strings.lua',
-		'tuning.lua',
-		'preparedfoods.lua',
-		'preparedfoods_warly.lua',
-		'preparednonfoods.lua',
-		'cooking.lua',
-		'yotb_costumes.lua',
-		'constants.lua',
-	].map(download)
-)
-if (
-	!recipes ||
-	!strings ||
-	!tuning ||
-	!foods ||
-	!warly ||
-	!nonfoods ||
-	!cooking ||
-	!costumes ||
-	!constants
-)
-	throw new Error('Missing source files')
 
 // Lua evaluates loops, aliases and arithmetic without a partial Lua parser.
 // The downloaded code only sees this data-only environment, with no IO or require.
@@ -403,50 +369,7 @@ local function extract_processing(names, json, tuning_source, num_trinkets)
     print(json({'compost', 'compost', 1, 'COMPOSTING', '', '', {{compost_group, 2}}, {}}))
 end
 `
-const effigyCost = tuning.match(/EFFIGY_HEALTH_PENALTY\s*=\s*(\d+)/)?.[1]
-if (!effigyCost) throw new Error('Missing health cost')
-const numTrinkets = constants.match(/NUM_TRINKETS\s*=\s*(\d+)/)?.[1]
-if (!numTrinkets) throw new Error('Missing trinket count')
 const quoteLua = (source: string) => `[====[${source}]====]`
-const crockPotExtractor = await Bun.file(
-	new URL('./import-dst-crock-pot.lua', import.meta.url)
-).text()
-const process = Bun.spawnSync(['lua5.4', '-'], {
-	stdin: new TextEncoder().encode(
-		`${extract}
-${crockPotExtractor}
-local names = extract(${quoteLua(recipes)}, ${quoteLua(strings)}, ${effigyCost})
-extract_crock_pot(names, json, ${quoteLua(foods)}, ${quoteLua(warly)}, ${quoteLua(nonfoods)}, ${quoteLua(cooking)})
-extract_processing(names, json, ${quoteLua(tuning)}, ${numTrinkets})
-local costumes = assert(load(${quoteLua(costumes)}, 'yotb_costumes.lua', 't', {pairs=pairs, string=string, TUNING={}}))().costumes
--- Enumerate the ten unordered three-fragment combinations and use the game's
--- predicates to admit only unique, valid sewing products.
-for a = 0, 3 do
-    for b = 0, 3-a do
-        local counts = {a, b, 3-a-b}
-        local ingredients, inputs, matches = {}, {}, {}
-        for i, qty in ipairs(counts) do
-            if qty > 0 then
-                local item = 'yotb_pattern_fragment_' .. i
-                ingredients[item] = qty
-                inputs[#inputs + 1] = {item, qty}
-                print(json({'name', item, assert(names[string.upper(item)])}))
-            end
-        end
-        for _, costume in pairs(costumes) do
-            if costume.test(ingredients) then matches[#matches + 1] = costume.prefab_name end
-        end
-        assert(#matches <= 1, 'Ambiguous sewing combination')
-        if #matches == 1 then
-            local product = matches[1]
-            print(json({'name', product, assert(names[string.upper(product)])}))
-            print(json({'sew:' .. product, product, 1, 'SEWING', '', '', inputs, {}}))
-        end
-    end
-end`
-	),
-})
-if (process.exitCode !== 0) throw new Error(process.stderr.toString())
 
 const technologies: Record<string, string> = {
 	NONE: '',
@@ -562,12 +485,6 @@ const title = (value: string) =>
 		.split('_')
 		.map((word) => word.charAt(0).toUpperCase() + word.slice(1))
 		.join(' ')
-const items: Record<string, { name: string }> = {
-	'stat:health': { name: 'Health' },
-	'stat:sanity': { name: 'Sanity' },
-	'stat:max-health': { name: 'Maximum health' },
-	'stat:max-sanity': { name: 'Maximum sanity' },
-}
 type Row = [
 	string,
 	string,
@@ -579,42 +496,156 @@ type Row = [
 	string[],
 	number?,
 ]
-const rows: Row[] = []
-const ingredientGroups: Record<string, IngredientGroup> = {}
-for (const line of process.stdout.toString().trim().split('\n')) {
-	const row = JSON.parse(line)
-	if (row[0] === 'name') items[row[1]] = { name: row[2] }
-	else if (row[0] === 'group')
-		ingredientGroups[row[1]] = { mode: row[3], members: row[2] }
-	else rows.push(row)
-}
-// Preserve gathered resources and prefer ordinary crafts over special options.
-rows.sort(
-	(a, b) =>
-		(a[8] ?? 0) - (b[8] ?? 0) ||
-		Number(Boolean(a[4] || a[5])) - Number(Boolean(b[4] || b[5]))
-)
-const game = {
-	id: 'dont-starve-together',
-	name: "Don't Starve Together",
-	source: {
-		name: "Don't Starve Together game scripts (Klei Entertainment)",
-		url: SOURCE,
-		license: 'Game data © Klei Entertainment. Unofficial fan project.',
-	},
-	importedAt: new Date().toISOString(),
-	items,
-	ingredientGroups,
-	recipes: rows.map(
-		([id, product, qty, tech, tag, skill, inputs, tools, explicit]) => ({
+
+const program = Effect.gen(function* () {
+	const client = yield* sourceClient(
+		RAW,
+		"craft-planner/0.1 (Don't Starve Together importer)"
+	)
+	const download = (file: string) =>
+		client.get(file).pipe(Effect.flatMap((response) => response.text))
+
+	const [
+		recipes,
+		strings,
+		tuning,
+		foods,
+		warly,
+		nonfoods,
+		cooking,
+		costumes,
+		constants,
+	] = yield* Effect.forEach(
+		[
+			'recipes.lua',
+			'strings.lua',
+			'tuning.lua',
+			'preparedfoods.lua',
+			'preparedfoods_warly.lua',
+			'preparednonfoods.lua',
+			'cooking.lua',
+			'yotb_costumes.lua',
+			'constants.lua',
+		],
+		download,
+		{ concurrency: 'unbounded' }
+	)
+	if (
+		!recipes ||
+		!strings ||
+		!tuning ||
+		!foods ||
+		!warly ||
+		!nonfoods ||
+		!cooking ||
+		!costumes ||
+		!constants
+	)
+		return yield* new ImportError({ message: 'Missing source files' })
+
+	const effigyCost = tuning.match(/EFFIGY_HEALTH_PENALTY\s*=\s*(\d+)/)?.[1]
+	if (!effigyCost)
+		return yield* new ImportError({ message: 'Missing health cost' })
+	const numTrinkets = constants.match(/NUM_TRINKETS\s*=\s*(\d+)/)?.[1]
+	if (!numTrinkets)
+		return yield* new ImportError({ message: 'Missing trinket count' })
+	const crockPotExtractor = yield* readText(
+		new URL('./import-dst-crock-pot.lua', import.meta.url)
+	)
+	const script = `${extract}
+${crockPotExtractor}
+local names = extract(${quoteLua(recipes)}, ${quoteLua(strings)}, ${effigyCost})
+extract_crock_pot(names, json, ${quoteLua(foods)}, ${quoteLua(warly)}, ${quoteLua(nonfoods)}, ${quoteLua(cooking)})
+extract_processing(names, json, ${quoteLua(tuning)}, ${numTrinkets})
+local costumes = assert(load(${quoteLua(costumes)}, 'yotb_costumes.lua', 't', {pairs=pairs, string=string, TUNING={}}))().costumes
+-- Enumerate the ten unordered three-fragment combinations and use the game's
+-- predicates to admit only unique, valid sewing products.
+for a = 0, 3 do
+    for b = 0, 3-a do
+        local counts = {a, b, 3-a-b}
+        local ingredients, inputs, matches = {}, {}, {}
+        for i, qty in ipairs(counts) do
+            if qty > 0 then
+                local item = 'yotb_pattern_fragment_' .. i
+                ingredients[item] = qty
+                inputs[#inputs + 1] = {item, qty}
+                print(json({'name', item, assert(names[string.upper(item)])}))
+            end
+        end
+        for _, costume in pairs(costumes) do
+            if costume.test(ingredients) then matches[#matches + 1] = costume.prefab_name end
+        end
+        assert(#matches <= 1, 'Ambiguous sewing combination')
+        if #matches == 1 then
+            local product = matches[1]
+            print(json({'name', product, assert(names[string.upper(product)])}))
+            print(json({'sew:' .. product, product, 1, 'SEWING', '', '', inputs, {}}))
+        end
+    end
+end`
+	const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+	const lua = yield* Effect.scoped(
+		Effect.gen(function* () {
+			const handle = yield* spawner.spawn(
+				ChildProcess.make('lua5.4', ['-'], {
+					stdin: Stream.make(new TextEncoder().encode(script)),
+				})
+			)
+			return yield* Effect.all(
+				{
+					stdout: Stream.mkString(Stream.decodeText(handle.stdout)),
+					stderr: Stream.mkString(Stream.decodeText(handle.stderr)),
+					exitCode: handle.exitCode,
+				},
+				{ concurrency: 'unbounded' }
+			)
+		})
+	)
+	if (lua.exitCode !== 0) return yield* new ImportError({ message: lua.stderr })
+
+	const items: Record<string, { name: string }> = {
+		'stat:health': { name: 'Health' },
+		'stat:sanity': { name: 'Sanity' },
+		'stat:max-health': { name: 'Maximum health' },
+		'stat:max-sanity': { name: 'Maximum sanity' },
+	}
+	const rows: Row[] = []
+	const ingredientGroups: Record<string, IngredientGroup> = {}
+	for (const line of lua.stdout.trim().split('\n')) {
+		const row = JSON.parse(line)
+		if (row[0] === 'name') items[row[1]] = { name: row[2] }
+		else if (row[0] === 'group')
+			ingredientGroups[row[1]] = { mode: row[3], members: row[2] }
+		else rows.push(row)
+	}
+	// Preserve gathered resources and prefer ordinary crafts over special options.
+	rows.sort(
+		(a, b) =>
+			(a[8] ?? 0) - (b[8] ?? 0) ||
+			Number(Boolean(a[4] || a[5])) - Number(Boolean(b[4] || b[5]))
+	)
+	const gameRecipes = []
+	for (const [
+		id,
+		product,
+		qty,
+		tech,
+		tag,
+		skill,
+		inputs,
+		tools,
+		explicit,
+	] of rows) {
+		for (const [item] of inputs)
+			if (!items[item])
+				return yield* new ImportError({
+					message: `Missing ingredient name: ${item} in ${id}`,
+				})
+		gameRecipes.push({
 			id,
 			...(explicit ? { explicitOnly: true } : {}),
 			output: { item: product, qty },
-			inputs: inputs.map(([item, qty]) => {
-				if (!items[item])
-					throw new Error(`Missing ingredient name: ${item} in ${id}`)
-				return { item, qty }
-			}),
+			inputs: inputs.map(([item, qty]) => ({ item, qty })),
 			stations: [
 				...new Set(
 					[
@@ -632,13 +663,34 @@ const game = {
 				),
 			],
 		})
-	),
-}
-Schema.decodeUnknownSync(GameData)(game)
-await Bun.write(
-	new URL('../public/games/dont-starve-together.json', import.meta.url),
-	`${JSON.stringify(game, null, '\t')}\n`
-)
-console.log(
-	`Imported ${game.recipes.length} recipes and ${Object.keys(items).length} items`
-)
+	}
+	// Lua visits tables in random order, so sort by ID to keep the file stable.
+	const byId = <A>(record: Record<string, A>) =>
+		Object.fromEntries(
+			Object.entries(record).sort(([a], [b]) => a.localeCompare(b, 'en'))
+		)
+	const game = yield* Schema.decodeUnknownEffect(GameData)({
+		id: 'dont-starve-together',
+		name: "Don't Starve Together",
+		source: {
+			name: "Don't Starve Together game scripts (Klei Entertainment)",
+			url: SOURCE,
+			license: 'Game data © Klei Entertainment. Unofficial fan project.',
+		},
+		importedAt: DateTime.formatIso(yield* DateTime.now),
+		items: byId(items),
+		ingredientGroups: byId(ingredientGroups),
+		recipes: gameRecipes,
+	})
+	yield* writeJson(
+		new URL('../public/games/dont-starve-together.json', import.meta.url),
+		GameData,
+		game
+	)
+
+	yield* Console.log(
+		`Imported ${game.recipes.length} recipes and ${Object.keys(items).length} items`
+	)
+})
+
+runImport(program)
