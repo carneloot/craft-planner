@@ -2,18 +2,13 @@
  * Imports every crafting recipe from the Official Enshrouded Wiki's Cargo
  * `Ingredients` table and writes it as game-agnostic `GameData`.
  *
- * Run with `bun run import:enshrouded` after a game update.
+ * Run with `bun run import enshrouded` after a game update.
  */
 import { Console, DateTime, Duration, Effect, Schema } from 'effect'
 import { HttpClient, HttpClientResponse } from 'effect/http'
 
 import { GameData, GameId, ItemId, RecipeId } from '../src/domain/Recipe.ts'
-import {
-	ImportError,
-	runImport,
-	sourceClient,
-	writeJson,
-} from './lib/importer.ts'
+import { ImportError, sourceClient, writeJson } from './lib/importer.ts'
 
 const WIKI = 'https://enshrouded.wiki.gg'
 const OUTPUT = new URL('../public/games/enshrouded.json', import.meta.url)
@@ -193,39 +188,38 @@ const fetchAltarUpgrades = Effect.fnUntraced(function* (
 	return [...flame, ...altar]
 })
 
-runImport(
-	Effect.gen(function* () {
-		const client = yield* sourceClient(
-			WIKI,
-			'craft-planner/0.1 (recipe importer)'
-		)
-		const rows = yield* fetchRows(client)
-		const recipes = [
-			...groupRecipes(rows),
-			...(yield* fetchAltarUpgrades(client)),
-		]
-		recipes.sort(
-			(a, b) =>
-				a.output.item.localeCompare(b.output.item) || a.id.localeCompare(b.id)
-		)
+/** Writes the wiki's recipes as staging data with raw item labels. */
+export const importEnshroudedWiki = Effect.gen(function* () {
+	const client = yield* sourceClient(
+		WIKI,
+		'craft-planner/0.1 (recipe importer)'
+	)
+	const rows = yield* fetchRows(client)
+	const recipes = [
+		...groupRecipes(rows),
+		...(yield* fetchAltarUpgrades(client)),
+	]
+	recipes.sort(
+		(a, b) =>
+			a.output.item.localeCompare(b.output.item) || a.id.localeCompare(b.id)
+	)
 
-		// Staging data only: import:enshrouded immediately runs the pinned catalog
-		// resolver, which replaces wiki labels with stable IDs and fills items.
-		// Do not guess plural aliases here; title differences belong in the curated
-		// internal-name mapping used by import-enshrouded-item-names.ts.
-		const data = {
-			id: GameId.make('enshrouded'),
-			name: 'Enshrouded',
-			source: {
-				name: 'Official Enshrouded Wiki',
-				url: `${WIKI}/`,
-				license: 'CC BY-SA 4.0',
-			},
-			importedAt: DateTime.formatIso(yield* DateTime.now).slice(0, 10),
-			recipes,
-			items: {},
-		}
-		yield* writeJson(OUTPUT, GameData, data)
-		yield* Console.log(`Wrote ${recipes.length} recipes to ${OUTPUT.pathname}`)
-	})
-)
+	// Staging data only: `import enshrouded` immediately runs the pinned catalog
+	// resolver, which replaces wiki labels with stable IDs and fills items.
+	// Do not guess plural aliases here; title differences belong in the curated
+	// internal-name mapping used by import-enshrouded-item-names.ts.
+	const data = {
+		id: GameId.make('enshrouded'),
+		name: 'Enshrouded',
+		source: {
+			name: 'Official Enshrouded Wiki',
+			url: `${WIKI}/`,
+			license: 'CC BY-SA 4.0',
+		},
+		importedAt: DateTime.formatIso(yield* DateTime.now).slice(0, 10),
+		recipes,
+		items: {},
+	}
+	yield* writeJson(OUTPUT, GameData, data)
+	yield* Console.log(`Wrote ${recipes.length} recipes to ${OUTPUT.pathname}`)
+})

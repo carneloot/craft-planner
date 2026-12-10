@@ -1,5 +1,4 @@
 import { Console, Effect, Option, Schema } from 'effect'
-import { Command, Flag } from 'effect/cli'
 import { createHash } from 'node:crypto'
 
 import {
@@ -18,7 +17,6 @@ import {
 import {
 	ImportError,
 	readText,
-	runImport,
 	sourceClient,
 	writeJson,
 } from './lib/importer.ts'
@@ -65,7 +63,11 @@ const ImportedGame = Schema.Struct({
 	ingredientGroups: Schema.optionalKey(Schema.Unknown),
 })
 
-const program = Effect.fnUntraced(function* (values: {
+/**
+ * Resolves the staging file's wiki labels against the pinned game catalog.
+ * `catalog` and `names` read local copies of the sources instead.
+ */
+export const importEnshroudedNames = Effect.fnUntraced(function* (values: {
 	readonly catalog: Option.Option<string>
 	readonly names: Option.Option<string>
 }) {
@@ -394,18 +396,3 @@ const program = Effect.fnUntraced(function* (values: {
 		`Wrote ${recipes.length} recipes, ${catalog.sections.items.length} distinct native items, ${Object.keys(items).length} total items, ${Object.keys(ingredientGroups).length} ingredient groups, ${unresolved.size} unresolved wiki labels; build ${BUILD}`
 	)
 })
-
-runImport(
-	Command.run(
-		Command.make(
-			'import-enshrouded-item-names',
-			{
-				// Local copies still undergo the same checksum validation as downloads.
-				catalog: Flag.optional(Flag.String('catalog')),
-				names: Flag.optional(Flag.String('names')),
-			},
-			program
-		),
-		{ version: '0.1.0' }
-	)
-)

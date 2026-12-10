@@ -3,7 +3,6 @@ import { Console, Effect, Schema } from 'effect'
 import { GameData } from '../src/domain/Recipe.ts'
 import {
 	ImportError,
-	runImport,
 	sourceClient,
 	wikiRevision,
 	writeJson,
@@ -38,7 +37,8 @@ const REVISIONS = {
 	'Dandelion Tuft': 48662,
 } as const
 
-const program = Effect.gen(function* () {
+/** Imports Grounded's catalog from pinned Grounded Wiki revisions. */
+export const importGrounded = Effect.gen(function* () {
 	const client = yield* sourceClient(
 		WIKI,
 		'craft-planner/0.1 (Grounded recipe importer)'
@@ -572,5 +572,3 @@ const program = Effect.gen(function* () {
 		`Imported ${recipes.length} Grounded recipes and ${Object.keys(items).length} items; excluded legacy and ${excluded.size} removed recipe keys`
 	)
 })
-
-runImport(program)

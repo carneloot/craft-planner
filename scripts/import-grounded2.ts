@@ -3,7 +3,6 @@ import { Console, Effect, Schema } from 'effect'
 import { GameData } from '../src/domain/Recipe.ts'
 import {
 	ImportError,
-	runImport,
 	sourceClient,
 	wikiRevision,
 	writeJson,
@@ -80,7 +79,8 @@ const paths = Effect.fnUntraced(function* (text: string) {
 	return result
 })
 
-const program = Effect.gen(function* () {
+/** Imports Grounded 2's catalog from pinned Grounded Wiki revisions. */
+export const importGrounded2 = Effect.gen(function* () {
 	const client = yield* sourceClient(
 		WIKI,
 		'craft-planner/0.1 (Grounded 2 recipe importer)'
@@ -426,5 +426,3 @@ const program = Effect.gen(function* () {
 		`Imported ${recipes.length} Grounded 2 recipes (${recipes.length - upgrades} crafts, ${upgrades} upgrade steps) and ${Object.keys(items).length} items`
 	)
 })
-
-runImport(program)

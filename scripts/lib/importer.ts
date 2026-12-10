@@ -1,11 +1,12 @@
 import { BunRuntime, BunServices } from '@effect/platform-bun'
-import { Effect, FileSystem, Layer, Schema } from 'effect'
+import { Effect, FileSystem, Layer, Schema, Stream } from 'effect'
 import {
 	FetchHttpClient,
 	HttpClient,
 	HttpClientRequest,
 	HttpClientResponse,
 } from 'effect/http'
+import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { fileURLToPath } from 'node:url'
 
 /** The source no longer matches what an importer verified. */
@@ -35,11 +36,57 @@ export const sourceClient = (baseUrl: string, userAgent: string) =>
 export const writeJson = Effect.fn('writeJson')(function* <
 	S extends Schema.Constraint,
 >(file: URL, schema: S, value: S['Type']) {
+	// oxfmt keeps short objects on one line unless the input breaks them, so
+	// indent every level here to match the committed files.
 	const json = yield* Schema.encodeEffect(
 		Schema.fromJsonString(schema, { space: '\t' })
 	)(value)
 	const fs = yield* FileSystem.FileSystem
-	yield* fs.writeFileString(fileURLToPath(file), `${json}\n`)
+	const path = fileURLToPath(file)
+	yield* fs.writeFileString(path, `${json}\n`)
+	// Match the repository's formatting, so regenerated files diff cleanly.
+	yield* runProcess(
+		fileURLToPath(new URL('../../node_modules/.bin/oxfmt', import.meta.url)),
+		[path]
+	)
+})
+
+/**
+ * Runs a command to completion and returns its standard output. A non-zero
+ * exit fails with the command's standard error.
+ */
+export const runProcess = Effect.fn('runProcess')(function* (
+	command: string,
+	args: ReadonlyArray<string>,
+	stdin?: string
+) {
+	const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+	const result = yield* Effect.scoped(
+		Effect.gen(function* () {
+			const handle = yield* spawner.spawn(
+				ChildProcess.make(
+					command,
+					[...args],
+					stdin === undefined
+						? {}
+						: { stdin: Stream.make(new TextEncoder().encode(stdin)) }
+				)
+			)
+			return yield* Effect.all(
+				{
+					stdout: Stream.mkString(Stream.decodeText(handle.stdout)),
+					stderr: Stream.mkString(Stream.decodeText(handle.stderr)),
+					exitCode: handle.exitCode,
+				},
+				{ concurrency: 'unbounded' }
+			)
+		})
+	)
+	if (result.exitCode !== 0)
+		return yield* new ImportError({
+			message: result.stderr || `${command} exited with ${result.exitCode}`,
+		})
+	return result.stdout
 })
 
 export const readText = Effect.fn('readText')(function* (file: URL | string) {
@@ -96,7 +143,7 @@ export const wikiRevision = Effect.fn('wikiRevision')(function* (
 	return revision
 })
 
-/** Runs an importer with Bun's file system, child processes, and fetch. */
+/** Runs a command with Bun's file system, child processes, and fetch. */
 export const runImport = <A, E>(
 	program: Effect.Effect<A, E, HttpClient.HttpClient | BunServices.BunServices>
 ) =>

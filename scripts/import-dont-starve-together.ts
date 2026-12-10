@@ -1,11 +1,10 @@
-import { Console, DateTime, Effect, Schema, Stream } from 'effect'
-import { ChildProcess, ChildProcessSpawner } from 'effect/process'
+import { Console, DateTime, Effect, Schema } from 'effect'
 
 import { GameData, type IngredientGroup } from '../src/domain/Recipe.ts'
 import {
 	ImportError,
 	readText,
-	runImport,
+	runProcess,
 	sourceClient,
 	writeJson,
 } from './lib/importer.ts'
@@ -497,7 +496,8 @@ type Row = [
 	number?,
 ]
 
-const program = Effect.gen(function* () {
+/** Imports Don't Starve Together's catalog from the pinned game scripts. */
+export const importDontStarveTogether = Effect.gen(function* () {
 	const client = yield* sourceClient(
 		RAW,
 		"craft-planner/0.1 (Don't Starve Together importer)"
@@ -583,25 +583,7 @@ for a = 0, 3 do
         end
     end
 end`
-	const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-	const lua = yield* Effect.scoped(
-		Effect.gen(function* () {
-			const handle = yield* spawner.spawn(
-				ChildProcess.make('lua5.4', ['-'], {
-					stdin: Stream.make(new TextEncoder().encode(script)),
-				})
-			)
-			return yield* Effect.all(
-				{
-					stdout: Stream.mkString(Stream.decodeText(handle.stdout)),
-					stderr: Stream.mkString(Stream.decodeText(handle.stderr)),
-					exitCode: handle.exitCode,
-				},
-				{ concurrency: 'unbounded' }
-			)
-		})
-	)
-	if (lua.exitCode !== 0) return yield* new ImportError({ message: lua.stderr })
+	const stdout = yield* runProcess('lua5.4', ['-'], script)
 
 	const items: Record<string, { name: string }> = {
 		'stat:health': { name: 'Health' },
@@ -611,7 +593,7 @@ end`
 	}
 	const rows: Row[] = []
 	const ingredientGroups: Record<string, IngredientGroup> = {}
-	for (const line of lua.stdout.trim().split('\n')) {
+	for (const line of stdout.trim().split('\n')) {
 		const row = JSON.parse(line)
 		if (row[0] === 'name') items[row[1]] = { name: row[2] }
 		else if (row[0] === 'group')
@@ -692,5 +674,3 @@ end`
 		`Imported ${game.recipes.length} recipes and ${Object.keys(items).length} items`
 	)
 })
-
-runImport(program)

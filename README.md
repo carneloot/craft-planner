@@ -14,11 +14,11 @@ Built with [Effect UI](https://effect.website) (`effect/ui`) and deployed to Clo
 - `bun run build` type-checks and builds `dist/`.
 - `bun run generate:cn` regenerates class-merging tables before standalone type-checks.
 - `bun run check` runs Oxlint and checks Oxfmt formatting.
-- `bun run import:dst` regenerates Don't Starve Together's crafting catalog from pinned game scripts. This command requires Lua 5.4 (`lua5.4`); running the app does not.
-- `bun run import:enshrouded` downloads the latest recipes and Flame Altar upgrades from the wiki, then resolves item references against the pinned game catalog in `public/games/enshrouded.json`.
-- `bun run import:enshrouded-names` refreshes the item catalog's display names without changing assigned item IDs. The script pins the source build, revision, and checksums.
-- `bun run import:grounded` regenerates Grounded's catalog from pinned Grounded Wiki revisions. Running the app uses the bundled JSON and does not contact the wiki.
-- `bun run import:grounded2` regenerates Grounded 2's catalog the same way.
+- `bun run import <game>` regenerates a game's catalog in `public/games/`. Subcommands are `grounded`, `grounded-2`, `dst`, `enshrouded`, and `enshrouded-names`; `bun run import --help` lists them. Running the app uses the bundled JSON and does not contact any source.
+  - `grounded` and `grounded-2` read pinned Grounded Wiki revisions.
+  - `dst` reads pinned game scripts and requires Lua 5.4 (`lua5.4`).
+  - `enshrouded` downloads the latest recipes and Flame Altar upgrades from the wiki, then resolves item references against the pinned game catalog.
+  - `enshrouded-names` refreshes the item catalog's display names without changing assigned item IDs. The script pins the source build, revision, and checksums. `--catalog` and `--names` read local copies of the sources.
 - `bun run deploy` deploys the stack in `alchemy.run.ts`. It needs Cloudflare credentials in an Alchemy profile or in `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
 
 The `cn` merge tables are generated from source classes and the typography rules in `src/fluid/lib/cn.config.ts`. Vite generates them for development and tests, and watches for newly used class groups. The build generates them before TypeScript runs. Do not edit or commit `src/fluid/lib/cn-tables.ts`. Keep class names as complete strings so the scanner can find them.
@@ -171,7 +171,7 @@ Super Duper duplication requires explicit selection and consumes Raw Science for
 
 Item and recipe IDs use a `wiki:` prefix and the pinned wiki identity, separately from display labels. They are not native game IDs. Upgrade IDs append the level and path to the base item's wiki name. The catalog does not enforce recipe unlocks or New Game+ availability or simulate durability, repairs, spoilage, processing times, or character-stat upgrades. Passive collection and creature drops remain gathered resources. Removed-item recycling for grandfathered saves is excluded. Inventory is manual; no Grounded inventory importer or live sync is included.
 
-Run `bun run import:grounded` to regenerate the catalog. Change `REVISIONS` in `scripts/import-grounded.ts` to refresh the sources, then review the generated data and rerun the catalog tests.
+Run `bun run import grounded` to regenerate the catalog. Change `REVISIONS` in `scripts/import-grounded.ts` to refresh the sources, then review the generated data and rerun the catalog tests.
 
 ### Grounded 2
 
@@ -183,7 +183,7 @@ Eighteen smoothies have separate normal, Chunky, Sticky, and Beefy products, for
 
 Smithing Station upgrades form chains across 55 weapons and 103 armor pieces. Weapons spend Brittle Whetstone on levels 1–3, then 5 and 10 globs of the chosen Mighty, Fresh, Salty, Sour, or Spicy path on levels 4–5. Armor spends Brittle Plating on levels 1–3, then 2 and 4 Sturdy Plating on the Bulky or Sleek path. Bows, greatbows, pre-augmented weapons (including six of the seven staves), Crimson Reapers, Dusk Blades, and the Pinch Whacker follow Mighty only. Ammunition and the Splotcher have no upgrades. Costs come from the [Smithing Station](https://grounded.wiki.gg/wiki/Smithing_Station?oldid=57068), [weapon augment table](https://grounded.wiki.gg/wiki/Template:Augment_Crafting/G2?oldid=53538), and [armor upgrade table](https://grounded.wiki.gg/wiki/Template:Armor_Upgrade/G2?oldid=55577). Equipment lists come from [Weapons & Tools](<https://grounded.wiki.gg/wiki/Weapons_%26_Tools_(Grounded_2)?oldid=61376>), [Damage Augments](https://grounded.wiki.gg/wiki/Damage_Augments?oldid=61035), [armor sets](https://grounded.wiki.gg/wiki/Template:Armor_Set/Grounded_2/Autofill?oldid=60630), and the individual [head](https://grounded.wiki.gg/wiki/Template:Armor_Piece/Head/G2?oldid=59322) and [leg](https://grounded.wiki.gg/wiki/Template:Armor_Piece/Legs/G2?oldid=58245) armor tables.
 
-The catalog does not enforce recipe unlocks or simulate durability, repairs, or buggy care. Run `bun run import:grounded2` to regenerate it, after changing `REVISIONS` in `scripts/import-grounded2.ts` to refresh the sources.
+The catalog does not enforce recipe unlocks or simulate durability, repairs, or buggy care. Run `bun run import grounded-2` to regenerate it, after changing `REVISIONS` in `scripts/import-grounded2.ts` to refresh the sources.
 
 ### Don't Starve Together
 
@@ -207,11 +207,11 @@ Group definitions set the substitution rule; the planner does not check game nam
 
 Fourteen world-construction transitions include their previous stage as an input. Owning an intermediate stage skips earlier costs. Celestial Portal construction also consumes Portal Paraphernalia and the original Florid Postern. Costs assume an empty site; partial deposits are not tracked. Construction entries that only repair hidden state or trigger cutscenes are excluded, as are random loot, Mad Science results, farming multiplication, deprecated recipes, and deconstruction returns. Quantities use base recipe yields, without skill bonuses, discounts, or random extra output. Health and Sanity costs appear as separate resources, never as inventory items from the game. No game connection, inventory importer, or live sync is included for DST.
 
-Run `bun run import:dst` to regenerate the catalog. Update `REVISION` in `scripts/import-dont-starve-together.ts` to import another script revision, then review the data changes. The app serves the bundled JSON without contacting the mirror. Don't Starve Together and its game data are © Klei Entertainment. This project is unofficial; the mirror does not grant a separate license to the game data.
+Run `bun run import dst` to regenerate the catalog. Update `REVISION` in `scripts/import-dont-starve-together.ts` to import another script revision, then review the data changes. The app serves the bundled JSON without contacting the mirror. Don't Starve Together and its game data are © Klei Entertainment. This project is unofficial; the mirror does not grant a separate license to the game data.
 
 ### Enshrouded
 
-The Enshrouded recipes come from the [Official Enshrouded Wiki](https://enshrouded.wiki.gg/) `Ingredients` Cargo table, under CC BY-SA 4.0. The optional `ingredientGroups` field maps group requirement IDs to group definitions. The bundled data includes 17 one-kind groups and four batch groups, using the wiki's [Alternative Crafting Ingredients](https://enshrouded.wiki.gg/wiki/Alternative_Crafting_Ingredients?oldid=61766) page and exact alternative tables. Definitions use curated catalog internal names in `scripts/enshrouded-item-mapping.ts` and regenerate with `bun run import:enshrouded-names`.
+The Enshrouded recipes come from the [Official Enshrouded Wiki](https://enshrouded.wiki.gg/) `Ingredients` Cargo table, under CC BY-SA 4.0. The optional `ingredientGroups` field maps group requirement IDs to group definitions. The bundled data includes 17 one-kind groups and four batch groups, using the wiki's [Alternative Crafting Ingredients](https://enshrouded.wiki.gg/wiki/Alternative_Crafting_Ingredients?oldid=61766) page and exact alternative tables. Definitions use curated catalog internal names in `scripts/enshrouded-item-mapping.ts` and regenerate with `bun run import enshrouded-names`.
 
 One-kind groups have `{ mode: 'oneKind', members: [...] }`. Each craft takes its full required amount from one member, so 20 Fine Sand and 20 Veilwater Sand cannot pay for Glass's 40 Sand. No Enshrouded group allows free mixing. **Any Critter Parts**, **Any Gold Source**, **Any Venom**, and **Any Archaic Essence** instead have `{ mode: 'batches', costs: { [requiredQty]: [{ item, qty }] } }`. Batch membership comes from the cost tables, not a separate member list. Recipe inputs remain plain `{ item, qty }` stacks with their logical Cargo quantities.
 
@@ -229,4 +229,4 @@ The item catalog comes from Enshrouded build `1287369`, provided through [Kiln](
 
 Kiln's website source is © 2026 James Kueller, MIT. That license does not relicense the game data; Enshrouded labels remain © Keen Games GmbH. The catalog runs offline in the browser and does not contact Kiln during inventory import. New game items may need a newer source build.
 
-The same generator writes `recipeOutputs`, mapping decimal engine recipe IDs to native output item IDs for live workstation status. It skips recipes without a single output. Regenerate the bundled catalog and recipe lookup with `bun run import:enshrouded-names`.
+The same generator writes `recipeOutputs`, mapping decimal engine recipe IDs to native output item IDs for live workstation status. It skips recipes without a single output. Regenerate the bundled catalog and recipe lookup with `bun run import enshrouded-names`.
