@@ -1229,7 +1229,7 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 		)
 
 		it.effect(
-			'clears completed targets without clearing stock or recipe choices',
+			'clears completed targets without clearing stock or choices',
 			() =>
 				Effect.gen(function* () {
 					const registry = yield* AtomRegistry.AtomRegistry
@@ -1251,7 +1251,6 @@ layer(uiLayer(helmetPlan, '/enshrouded'), { buildPerTest: true })(
 					expect(registry.get(SavedPlans.family(game.id))).toEqual({
 						...saved,
 						targets: [],
-						ingredientChoice: {},
 						gather: [],
 					})
 					yield* p

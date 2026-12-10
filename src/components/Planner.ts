@@ -226,7 +226,6 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 			return {
 				...saved,
 				targets: [],
-				ingredientChoice: {},
 				gather: [],
 			}
 		case 'ClickedRemoveTarget': {
@@ -237,7 +236,6 @@ function change(saved: SavedPlan, message: SavedPlanMessage): SavedPlan {
 				? {
 						...saved,
 						targets,
-						ingredientChoice: {},
 						gather: [],
 					}
 				: { ...saved, targets }

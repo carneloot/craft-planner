@@ -122,6 +122,7 @@ layer(
 				expect(registry.get(SavedPlans.family(game.id))).toEqual({
 					...emptyPlan,
 					recipeChoice: { Bars: 'bars-furnace' },
+					ingredientChoice: { Parts: 'Bones' },
 					inventory: { Wood: 7 },
 				})
 				yield* p.click(HtmlLocator.role('button', { name: 'Rename Plan 2' }))
@@ -536,7 +537,7 @@ layer(
 	{ buildPerTest: true }
 )('App empty plan', (it) => {
 	it.effect(
-		'clears the query and overrides but preserves stock and recipe choices after removing the last target',
+		'clears the query and gather list but preserves stock and choices after removing the last target',
 		() =>
 			Effect.gen(function* () {
 				const registry = yield* AtomRegistry.AtomRegistry
@@ -558,7 +559,7 @@ layer(
 				expect(registry.get(SavedPlans.family(game.id))).toEqual({
 					...emptyPlan,
 					recipeChoice: { Bars: 'bars-furnace' },
-					ingredientChoice: {},
+					ingredientChoice: { Parts: 'Bones' },
 					inventory: { Bars: 3 },
 				})
 				expect(registry.get(Settings.family(game.id))).toEqual({

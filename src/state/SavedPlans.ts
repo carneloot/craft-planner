@@ -14,7 +14,7 @@ export const SavedPlan = Schema.Struct({
 	targets: Schema.Array(Stack),
 	/** Recipe ID per item, for items with several recipes. Shared by every tab of a game. */
 	recipeChoice: Schema.Record(ItemId, RecipeId),
-	/** Native item to craft per ingredient group; absent in older plans. */
+	/** Native item to craft per ingredient group; absent in older plans. Shared by every tab of a game. */
 	ingredientChoice: Schema.optionalKey(Schema.Record(ItemId, IngredientChoice)),
 	/** Items gathered even though they have a recipe. */
 	gather: Schema.Array(ItemId),
@@ -26,7 +26,6 @@ export type SavedPlan = Schema.Schema.Type<typeof SavedPlan>
 /** What one plan tab keeps on its own. */
 export const TabPlan = Schema.Struct({
 	targets: SavedPlan.fields.targets,
-	ingredientChoice: SavedPlan.fields.ingredientChoice,
 	gather: SavedPlan.fields.gather,
 })
 export type TabPlan = typeof TabPlan.Type
@@ -34,6 +33,7 @@ export type TabPlan = typeof TabPlan.Type
 /** What every plan tab of a game shares. */
 export const SharedPlan = Schema.Struct({
 	recipeChoice: SavedPlan.fields.recipeChoice,
+	ingredientChoice: SavedPlan.fields.ingredientChoice,
 	inventory: SavedPlan.fields.inventory,
 })
 export type SharedPlan = typeof SharedPlan.Type
@@ -42,10 +42,10 @@ const emptyTabPlan: TabPlan = { targets: [], gather: [] }
 
 /** Splits a plan into what its tab keeps and what every tab shares. */
 export const splitPlan = ({
-	recipeChoice,
-	inventory,
-	...plan
-}: SavedPlan): [TabPlan, SharedPlan] => [plan, { recipeChoice, inventory }]
+	targets,
+	gather,
+	...shared
+}: SavedPlan): [TabPlan, SharedPlan] => [{ targets, gather }, shared]
 
 export const PlanTabId = Schema.String.pipe(Schema.brand('PlanTabId'))
 export type PlanTabId = typeof PlanTabId.Type
@@ -130,7 +130,7 @@ export const browserStorage = Atom.runtime(
 	})
 )
 
-/** Recipe choices and solo inventory, shared by every plan tab of a game. Solo inventory stays in this browser, even while a room is open. */
+/** Recipe and ingredient choices and solo inventory, shared by every plan tab of a game. Solo inventory stays in this browser, even while a room is open. */
 export const localPlans = Atom.family((gameId: GameId) =>
 	Atom.kvs({
 		runtime: browserStorage,
@@ -140,7 +140,7 @@ export const localPlans = Atom.family((gameId: GameId) =>
 	}).pipe(Atom.keepAlive)
 )
 
-/** Each tab's own plan; recipe choices and inventory stay in localPlans. */
+/** Each tab's own targets and gather list; everything else stays in localPlans. */
 export const PlanTabs = UiAtom.family(
 	Atom.family((gameId: GameId) =>
 		Atom.kvs({
@@ -167,7 +167,7 @@ export const SavedPlans = UiAtom.family(
 				const room = get(roomState(gameId))
 				return {
 					...(plan ?? emptyTabPlan),
-					recipeChoice: local.recipeChoice,
+					...local,
 					inventory: room.id === null ? local.inventory : room.inventory,
 				}
 			},
@@ -185,6 +185,7 @@ export const SavedPlans = UiAtom.family(
 				const inventory = room.id === null ? shared.inventory : local.inventory
 				if (
 					shared.recipeChoice !== local.recipeChoice ||
+					shared.ingredientChoice !== local.ingredientChoice ||
 					inventory !== local.inventory
 				)
 					ctx.set(localPlans(gameId), { ...shared, inventory })

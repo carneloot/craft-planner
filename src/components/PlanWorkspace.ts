@@ -220,11 +220,7 @@ export const PlanWorkspace = Html.component({
 								gameId: $.props.gameId,
 								tabs: compared.map((tab) => ({
 									id: tab.id,
-									plan: {
-										...tab.plan,
-										recipeChoice: $.reads.saved.recipeChoice,
-										inventory: $.reads.saved.inventory,
-									},
+									plan: { ...$.reads.saved, ...tab.plan },
 								})),
 								previous,
 								inventory,

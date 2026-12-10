@@ -6,43 +6,49 @@ import { AtomRegistry } from 'effect/reactivity'
 import { emptyPlan } from '../fixtures.ts'
 import { asGameId, itemId, planTabId, recipeId } from '../ids.ts'
 
-it.effect('recipe choices are shared by every plan tab of a game', () =>
-	Effect.gen(function* () {
-		const registry = yield* AtomRegistry.AtomRegistry
-		const gameId = asGameId('tabs-game')
-		const tabs = PlanTabs.family(gameId)
-		const saved = SavedPlans.family(gameId)
-		const helmet = [{ item: itemId('Helmet'), qty: 2 }]
-		registry.set(saved, {
-			...emptyPlan,
-			targets: helmet,
-			recipeChoice: { [itemId('Bars')]: recipeId('bars') },
-		})
-		const second = planTabId('second')
-		registry.set(tabs, {
-			activeId: second,
-			tabs: [
-				...registry.get(tabs).tabs,
-				{ id: second, name: 'Plan 2', plan: emptyPlan },
-			],
-		})
-		expect(registry.get(saved).targets).toEqual([])
-		expect(registry.get(saved).recipeChoice).toEqual({ Bars: 'bars' })
+it.effect(
+	'recipe and ingredient choices are shared by every plan tab of a game',
+	() =>
+		Effect.gen(function* () {
+			const registry = yield* AtomRegistry.AtomRegistry
+			const gameId = asGameId('tabs-game')
+			const tabs = PlanTabs.family(gameId)
+			const saved = SavedPlans.family(gameId)
+			const helmet = [{ item: itemId('Helmet'), qty: 2 }]
+			registry.set(saved, {
+				...emptyPlan,
+				targets: helmet,
+				recipeChoice: { [itemId('Bars')]: recipeId('bars') },
+				ingredientChoice: { [itemId('Parts')]: itemId('Bones') },
+			})
+			const second = planTabId('second')
+			registry.set(tabs, {
+				activeId: second,
+				tabs: [
+					...registry.get(tabs).tabs,
+					{ id: second, name: 'Plan 2', plan: { targets: [], gather: [] } },
+				],
+			})
+			expect(registry.get(saved).targets).toEqual([])
+			expect(registry.get(saved).recipeChoice).toEqual({ Bars: 'bars' })
+			expect(registry.get(saved).ingredientChoice).toEqual({ Parts: 'Bones' })
 
-		registry.set(saved, {
-			...registry.get(saved),
-			recipeChoice: { [itemId('Bars')]: recipeId('bars-furnace') },
-		})
-		registry.set(tabs, {
-			...registry.get(tabs),
-			activeId: registry.get(tabs).tabs[0]!.id,
-		})
-		expect(registry.get(saved)).toEqual({
-			...emptyPlan,
-			targets: helmet,
-			recipeChoice: { Bars: 'bars-furnace' },
-		})
-	}).pipe(Effect.provide(AtomRegistry.layer))
+			registry.set(saved, {
+				...registry.get(saved),
+				recipeChoice: { [itemId('Bars')]: recipeId('bars-furnace') },
+				ingredientChoice: { [itemId('Parts')]: itemId('Ore') },
+			})
+			registry.set(tabs, {
+				...registry.get(tabs),
+				activeId: registry.get(tabs).tabs[0]!.id,
+			})
+			expect(registry.get(saved)).toEqual({
+				...emptyPlan,
+				targets: helmet,
+				recipeChoice: { Bars: 'bars-furnace' },
+				ingredientChoice: { Parts: 'Ore' },
+			})
+		}).pipe(Effect.provide(AtomRegistry.layer))
 )
 
 it('moves Plan 1 out of the old plan key and leaves only shared data', () => {
@@ -55,16 +61,13 @@ it('moves Plan 1 out of the old plan key and leaves only shared data', () => {
 		getItem: (key: string) => storage.get(key) ?? null,
 		setItem: (key: string, value: string) => void storage.set(key, value),
 	} as Storage
-	const plan2 = {
-		targets: [{ item: 'Barstool', qty: 6 }],
-		ingredientChoice: { Parts: 'Bones' },
-		gather: [],
-	}
+	const plan2 = { targets: [{ item: 'Barstool', qty: 6 }], gather: [] }
 	storage.set(
 		'craft-planner:2:enshrouded',
 		JSON.stringify({
 			targets: [{ item: 'Helmet', qty: 2 }],
 			recipeChoice: { Bars: 'bars-furnace' },
+			ingredientChoice: { Parts: 'Bones' },
 			gather: ['Wood'],
 			inventory: { Ore: 3 },
 		})
@@ -77,7 +80,12 @@ it('moves Plan 1 out of the old plan key and leaves only shared data', () => {
 				{
 					id: 'second',
 					name: 'Plan 2',
-					plan: { ...plan2, recipeChoice: {}, inventory: {} },
+					plan: {
+						...plan2,
+						recipeChoice: {},
+						ingredientChoice: { Parts: 'Ore' },
+						inventory: {},
+					},
 				},
 				{ id: 'default', name: 'Plan 1' },
 			],
@@ -96,6 +104,7 @@ it('moves Plan 1 out of the old plan key and leaves only shared data', () => {
 	expect(storage).toEqual(migrated)
 	expect(JSON.parse(storage.get('craft-planner:2:enshrouded')!)).toEqual({
 		recipeChoice: { Bars: 'bars-furnace' },
+		ingredientChoice: { Parts: 'Bones' },
 		inventory: { Ore: 3 },
 	})
 	expect(JSON.parse(storage.get('craft-planner:2:enshrouded:tabs')!)).toEqual({
