@@ -183,15 +183,29 @@ export const roomConnection = (gameId: GameId, id: RoomId) =>
 					registry.set(state, emptyRoom)
 				})
 			)
+			// After a drop, retry soon, then less often while the room stays down.
+			const reconnecting = Effect.gen(function* () {
+				let delay = minRetry
+				while (true) {
+					if (yield* attempt(gameId, id)) delay = minRetry
+					yield* Effect.sleep(delay)
+					delay = Math.min(delay * 2, maxRetry)
+				}
+			})
 			// Reconnecting keeps the room's id, so a live sync host can resume.
+			// A manual reconnect skips the wait.
 			yield* Atom.toStream(roomAttempts(gameId)).pipe(
-				Stream.runForEach(() => attempt(gameId, id))
+				Stream.switchMap(() => Stream.fromEffect(reconnecting)),
+				Stream.runDrain
 			)
 			return yield* Effect.never
 		})
 	).pipe(Stream.scoped)
 
-/** One WebSocket session; it returns once the room disconnects. */
+const minRetry = 1_000
+const maxRetry = 30_000
+
+/** One WebSocket session. It returns once the room disconnects, with whether it ever connected. */
 const attempt = (gameId: GameId, id: RoomId) => {
 	const url = new URL(`/api/rooms/${id}`, location.origin)
 	url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -214,6 +228,7 @@ const attempt = (gameId: GameId, id: RoomId) => {
 		const control = roomLiveSync(gameId)
 		const previous = registry.get(state)
 		let connected = true
+		let opened = false
 		let base = previous.id === id ? previous.inventory : {}
 		let queued: RoomPatch | null = null
 		let inFlight: RoomPatch | null = null
@@ -235,6 +250,7 @@ const attempt = (gameId: GameId, id: RoomId) => {
 			)
 				return
 			if (snapshot.revision < registry.get(state).revision) return
+			opened = true
 			base = snapshot.inventory
 			const liveSync = snapshot.liveSync ?? false
 			// A lock transition invalidates old optimistic edits permanently,
@@ -387,10 +403,11 @@ const attempt = (gameId: GameId, id: RoomId) => {
 						pending: false,
 						hosting: false,
 						error:
-							'Room disconnected. Counts may be out of date. Reconnect to continue editing.',
+							'Room disconnected. Counts may be out of date until it reconnects.',
 					})
 				})
 			)
 		)
+		return opened
 	})
 }

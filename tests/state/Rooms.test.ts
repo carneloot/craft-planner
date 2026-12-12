@@ -342,18 +342,32 @@ it.effect(
 )
 
 it.effect(
-	'does not reopen an unsubscribed socket after a dropped connection',
+	'reconnects by itself after a dropped connection, backing off while the room stays down',
 	() =>
 		Effect.gen(function* () {
 			const room = yield* connectRoom
 			room.socket.close()
 			yield* room.until((state) => state.status === 'disconnected')
-			yield* TestClock.adjust('1 minute')
-			expect(
-				room.sockets.filter((socket) => socket.readyState === 1)
-			).toHaveLength(0)
 			room.write(99)
 			expect(room.state().inventory).toEqual({ Wood: 10 })
+			yield* TestClock.adjust('999 millis')
+			expect(room.sockets).toHaveLength(1)
+			yield* TestClock.adjust('1 millis')
+			yield* Queue.take(room.requests)
+			expect(room.sockets).toHaveLength(2)
+			room.sockets[1]?.close()
+			yield* room.until((state) => state.status === 'disconnected')
+			yield* TestClock.adjust('1 second')
+			expect(room.sockets).toHaveLength(2)
+			yield* TestClock.adjust('1 second')
+			const watch = yield* Queue.take(room.requests)
+			room.sockets[2]?.receive({
+				_tag: 'Chunk',
+				requestId: watch.id,
+				values: [room.snapshot],
+			})
+			yield* room.until((state) => state.status === 'connected')
+			expect(room.state().error).toBeNull()
 		}).pipe(Effect.provide(AtomRegistry.layer))
 )
 
