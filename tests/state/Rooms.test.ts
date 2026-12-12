@@ -5,6 +5,7 @@ import {
 	type RoomSnapshot,
 } from '#domain/room'
 import {
+	roomAttempts,
 	roomConnection,
 	roomLiveSync,
 	roomState,
@@ -354,6 +355,35 @@ it.effect(
 			room.write(99)
 			expect(room.state().inventory).toEqual({ Wood: 10 })
 		}).pipe(Effect.provide(AtomRegistry.layer))
+)
+
+it.effect('reconnects in place, keeping the room for its live sync host', () =>
+	Effect.gen(function* () {
+		const registry = yield* AtomRegistry.AtomRegistry
+		const room = yield* connectRoom
+		const gameId = room.snapshot.gameId
+		room.socket.close()
+		yield* room.until((state) => state.status === 'disconnected')
+		const ids: Array<string | null> = []
+		const unsubscribe = registry.subscribe(roomState(gameId), (state) =>
+			ids.push(state.id)
+		)
+		yield* Effect.addFinalizer(() => Effect.sync(unsubscribe))
+		registry.set(roomAttempts(gameId), registry.get(roomAttempts(gameId)) + 1)
+		const watch = yield* Queue.take(room.requests)
+		expect(watch.tag).toBe('watch')
+		const socket = room.sockets[1]
+		if (!socket) throw new Error('No WebSocket reopened')
+		socket.receive({
+			_tag: 'Chunk',
+			requestId: watch.id,
+			values: [{ ...room.snapshot, inventory: { [itemId('Wood')]: 12 } }],
+		})
+		yield* room.until((state) => state.status === 'connected')
+		expect(room.state().inventory).toEqual({ Wood: 12 })
+		expect(ids.length).toBeGreaterThan(0)
+		expect(ids.every((id) => id === room.snapshot.id)).toBe(true)
+	}).pipe(Effect.provide(AtomRegistry.layer))
 )
 
 it.effect(

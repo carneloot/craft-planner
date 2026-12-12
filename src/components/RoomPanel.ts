@@ -1,6 +1,6 @@
 import { GameId } from '#domain/Recipe'
 import { RoomId, ValidRoomId } from '#domain/room'
-import { CreateRoom, roomConnection, Rooms } from '#state/Rooms'
+import { CreateRoom, RoomAttempts, roomConnection, Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
 import * as Clipboard from '@effect/platform-browser/Clipboard'
 import { Effect, Schema } from 'effect'
@@ -71,13 +71,16 @@ export const RoomPanel = Html.component({
 		busy: Schema.Boolean,
 		error: Schema.NullOr(Schema.String),
 		copied: Schema.Boolean,
-		attempt: Schema.Number,
 		open: Schema.Boolean,
 	}),
 	message: Message,
 	events: Events,
 	reads: {
 		room: { provider: Rooms, select: (_model, props) => props.gameId },
+		attempts: {
+			provider: RoomAttempts,
+			select: (_model, props) => props.gameId,
+		},
 		saved: { provider: SavedPlans, select: (_model, props) => props.gameId },
 	},
 }).make({
@@ -87,14 +90,13 @@ export const RoomPanel = Html.component({
 		busy: false,
 		error: null,
 		copied: false,
-		attempt: 0,
 		open: false,
 	}),
-	subscriptions: ({ props, model }) => [
+	subscriptions: ({ props }) => [
 		props.roomId !== null &&
 			Subscription.make(
 				'RoomConnection',
-				[props.gameId, props.roomId, model.attempt],
+				[props.gameId, props.roomId],
 				([gameId, id]) => roomConnection(gameId, id)
 			),
 	],
@@ -146,7 +148,7 @@ export const RoomPanel = Html.component({
 					Events.ChangedRoom({ id: null })
 				)
 			case 'ClickedReconnect':
-				return $.evolve({ attempt: $.model.attempt + 1 })
+				return $.run(RoomAttempts.set($.props.gameId, $.reads.attempts + 1))
 			case 'ClickedCopy':
 				return $.props.roomId
 					? $.run(
