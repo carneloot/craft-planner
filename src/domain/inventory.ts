@@ -138,6 +138,14 @@ export const InventoryBase = Schema.Struct({
 	name: Schema.NonEmptyString,
 })
 
+export const InventoryAltar = Schema.Struct({
+	id: BaseId.check(Schema.isNonEmpty()),
+	name: Schema.NonEmptyString,
+	/** Metres from the host. */
+	distance: Schema.Number,
+})
+export type InventoryAltar = typeof InventoryAltar.Type
+
 /** Versioned, read-only snapshot written by the host's export mod. */
 export const InventorySnapshot = Schema.Struct({
 	version: Schema.Literal(1),
@@ -149,7 +157,7 @@ export const InventorySnapshot = Schema.Struct({
 		Schema.Struct({
 			session: Schema.NonEmptyString,
 			sequence: Count,
-			transport: Schema.optionalKey(Schema.Literals(['folder', 'api'])),
+			transport: Schema.optionalKey(Schema.Literals(['folder', 'api', 'link'])),
 			intervalSeconds: Schema.optionalKey(
 				Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 }))
 			),
@@ -163,6 +171,8 @@ export const InventorySnapshot = Schema.Struct({
 		})
 	),
 	radius: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
+	/** Every active altar the scan found, nearest first, for choosing a base. */
+	altars: Schema.optionalKey(Schema.Array(InventoryAltar)),
 	containers: Schema.Array(
 		Schema.Struct({
 			id: ContainerId.check(Schema.isNonEmpty()),

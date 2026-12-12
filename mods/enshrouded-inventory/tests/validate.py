@@ -12,20 +12,20 @@ ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "main.lua").read_text()
 manifest = json.loads((ROOT / "mod.json").read_text())
 assert manifest["id"] == "planner_inventory"
-assert manifest["version"] == "0.5.4"
-assert 'VERSION = "0.5.4"' in (ROOT / "companion.py").read_text()
+assert manifest["version"] == "0.6.0"
+assert 'VERSION = "0.6.0"' in (ROOT / "companion.py").read_text()
 assert (ROOT / "start-companion.cmd").is_file()
 assert manifest["emf"] >= 29 and manifest["depends"]["lua"] == ">=1.21"
 assert (ROOT / manifest["main"]).is_file()
 assert (ROOT / "export" / "README.txt").is_file()
 assert 'local GENERIC, VIRTUAL = 4, 5' in source
 assert 'emf.dir .. "\\\\export\\\\"' in source
-assert len(re.findall(r"io\.open\(", source)) == 3
+assert len(re.findall(r"io\.open\(", source)) == 4
 live_setting = next(s for s in manifest["settings"] if s["key"] == "live_export")
 assert live_setting["type"] == "bool" and live_setting["default"] is False and live_setting["live"] is True
 transport_setting = next(s for s in manifest["settings"] if s["key"] == "live_transport")
 assert transport_setting["type"] == "select" and transport_setting["default"] == "folder"
-assert transport_setting["options"] == ["folder", "api"] and transport_setting["live"] is True
+assert transport_setting["options"] == ["folder", "api", "link"] and transport_setting["live"] is True
 interval_setting = next(s for s in manifest["settings"] if s["key"] == "live_interval")
 assert interval_setting["type"] == "slider" and interval_setting["live"] is True
 assert [interval_setting[key] for key in ["min", "max", "step", "default"]] == [1, 60, 1, 2]
@@ -38,7 +38,8 @@ assert set(re.findall(r"emf\.(\w+)\s*\(", source)) <= {
 assert set(re.findall(r"world:(\w+)\s*\(", source)) <= {
     "get", "template", "is_server", "position", "entities",
 }
-assert set(re.findall(r"os\.(\w+)\s*\(", source)) == {"date", "time", "clock"}
+assert set(re.findall(r"os\.(\w+)\s*\(", source)) == {"date", "time", "clock", "remove"}
+assert source.count("os.remove(") == 1 and "os.remove(COMMAND_PATH)" in source
 print("Static manifest, fixed-folder, private-command, and read-only API checks passed")
 
 lua = shutil.which("lua5.4") or shutil.which("lua")
@@ -55,6 +56,12 @@ assert base_manual["base"]["id"] == "01234567-89ab-cdef-0123-456789abcdef"
 assert base_manual["base"]["size"] == {"x": 40, "y": 60, "z": 80}
 assert {c["id"] for c in base_manual["containers"]} == {"backpack:7", "chest:20", "chest:21", "chest:22"}
 assert base_live["base"]["id"] == base_manual["base"]["id"]
+# The host stands 3.6 km away: altars are listed wherever they are, nearest first.
+altars = base_manual["altars"]
+assert {a["id"] for a in altars} == {"01234567-89ab-cdef-0123-456789abcdef", "11111111-2222-3333-4444-555555555555"}
+assert all(set(a) == {"id", "name", "distance"} and a["distance"] > 3000 for a in altars)
+assert [a["distance"] for a in altars] == sorted(a["distance"] for a in altars)
+assert altars[0]["id"] == "11111111-2222-3333-4444-555555555555", "the nearer altar must come first"
 assert "base" not in radius_live
 assert base_live["live"]["session"] != radius_live["live"]["session"]
 print("Altar JSON checks passed: pinned base metadata, complete discovered storage and source identity changes")
@@ -76,7 +83,7 @@ for state, station in enumerate(stations):
 print("Workstation JSON checks passed: real storage only, all six states, running vs configured recipes")
 assert len(snapshots) == 22
 for snapshot in snapshots:
-    assert set(snapshot) == {"version", "game", "exportedAt", "language", "radius", "containers", "diagnostics"} | ({"live"} if "live" in snapshot else set())
+    assert set(snapshot) == {"version", "game", "exportedAt", "language", "radius", "containers", "altars", "diagnostics"} | ({"live"} if "live" in snapshot else set())
     assert snapshot["version"] == 1 and snapshot["game"] == "enshrouded"
     assert snapshot["radius"] == 5
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", snapshot["exportedAt"])

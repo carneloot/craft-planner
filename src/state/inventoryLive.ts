@@ -15,6 +15,8 @@ import {
 	HttpApiGroup,
 } from 'effect/http-api'
 
+import { readGameLink } from './gameLink.ts'
+
 const InventoryApi = HttpApi.make('inventory-companion').add(
 	HttpApiGroup.make('inventory').add(
 		HttpApiEndpoint.get('read', '/v1/inventory', {
@@ -65,6 +67,7 @@ export const InventorySource = Schema.Union([
 		port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 })),
 		token: Schema.NonEmptyString,
 	}),
+	Schema.Struct({ kind: Schema.Literal('link') }),
 ])
 
 export const InventoryLiveSelection = Schema.Struct({
@@ -82,7 +85,7 @@ export const isInventoryReload = (
 	current: string
 ): boolean => {
 	const pattern =
-		/^([^:\s]+):([1-9]\d*):([1-9]\d*):(folder|api):([1-9]\d*):source:(\d+)$/
+		/^([^:\s]+):([1-9]\d*):([1-9]\d*):(folder|api|link):([1-9]\d*):source:(\d+)$/
 	const before = previous.match(pattern)
 	const after = current.match(pattern)
 	return (
@@ -110,108 +113,113 @@ const folderReadError = (error: unknown) => {
 	return 'Cannot read inventory-live.json. Check that the export folder is available and readable. Last good counts are retained.'
 }
 
+const decodeLiveExport = (value: unknown) =>
+	Predicate.hasProperty(value, 'disabled') && value.disabled === true
+		? Effect.fail(
+				'Live inventory export is disabled or restarting. Check the mod’s live export and connection method settings.'
+			)
+		: Schema.decodeUnknownEffect(InventorySnapshot)(value).pipe(
+				Effect.mapError(() => invalidExport)
+			)
+
 export const readLiveInventory = Effect.fn('readLiveInventory')(function* (
 	source: typeof InventorySource.Type,
 	gameId: GameId
 ) {
-	const snapshot = yield* source.kind === 'folder'
-		? Effect.gen(function* () {
-				const file = yield* Effect.tryPromise({
-					try: async () => {
-						const handle = await source.folder.getFileHandle(
-							'inventory-live.json'
-						)
-						return handle.getFile()
-					},
-					catch: folderReadError,
-				})
-				if (file.size > 5 * 1024 * 1024)
-					return yield* Effect.fail(
-						'The live export exceeds 5 MB. Reduce the export radius or selected storage in the mod.'
-					)
-				const text = yield* Effect.tryPromise({
-					try: () => file.text(),
-					catch: folderReadError,
-				})
-				const value = yield* Schema.decodeUnknownEffect(
-					Schema.fromJsonString(Schema.Unknown)
-				)(text).pipe(Effect.mapError(() => invalidExport))
-				if (Predicate.hasProperty(value, 'disabled') && value.disabled === true)
-					return yield* Effect.fail(
-						'Live inventory export is disabled or restarting. Check the mod’s live export and connection method settings.'
-					)
-				return yield* Schema.decodeUnknownEffect(InventorySnapshot)(value).pipe(
-					Effect.mapError(() => invalidExport)
-				)
-			}).pipe(
-				Effect.timeout('5 seconds'),
-				Effect.catchTag('TimeoutError', () =>
-					Effect.fail(
-						'Reading the export folder timed out after five seconds. Check that the folder is available. Last good counts are retained.'
-					)
-				)
-			)
-		: Effect.gen(function* () {
-				const unavailable =
-					'The companion has no fresh API export. Enable Live inventory export and Companion API mode in the mod while hosting. Last good counts are retained.'
-				const cannotReach =
-					'Cannot reach the companion. Start it on this PC, check its port, and allow local-network access in your browser. Last good counts are retained.'
-				const httpClient = (yield* HttpClient.HttpClient).pipe(
-					HttpClient.mapRequest(HttpClientRequest.bearerToken(source.token)),
-					HttpClient.transformResponse(
-						Effect.tap((response) =>
-							Effect.gen(function* () {
-								if (response.status !== 200) return
-								const body = yield* response.arrayBuffer
-								if (body.byteLength > 5 * 1024 * 1024)
-									return yield* Effect.fail(
-										'The live export exceeds 5 MB. Reduce the export radius or selected storage in the mod.'
-									)
-							})
-						)
-					),
-					HttpClient.withScope
-				)
-				const client = yield* HttpApiClient.makeWith(InventoryApi, {
-					httpClient,
-					baseUrl: `http://127.0.0.1:${source.port}`,
-				})
-				return yield* client.inventory.read().pipe(
-					Effect.mapError((error) => {
-						if (typeof error === 'string') return error
-						switch (error._tag) {
-							case 'Unauthorized':
-								return 'Pairing token rejected. Restarting the companion creates a new token. Disconnect and reconnect with the token shown in its window.'
-							case 'Forbidden':
-								return 'The companion does not allow this website. Use the official planner, or explicitly allow this development origin when starting the companion.'
-							case 'ServiceUnavailable':
-								return unavailable
-							case 'SchemaError':
-								return invalidExport
-							case 'HttpClientError':
-								return error.response && error.response.status !== 200
-									? unavailable
-									: cannotReach
-						}
+	const snapshot = yield* source.kind === 'link'
+		? readGameLink.pipe(Effect.flatMap(decodeLiveExport))
+		: source.kind === 'folder'
+			? Effect.gen(function* () {
+					const file = yield* Effect.tryPromise({
+						try: async () => {
+							const handle = await source.folder.getFileHandle(
+								'inventory-live.json'
+							)
+							return handle.getFile()
+						},
+						catch: folderReadError,
 					})
-				)
-			}).pipe(
-				Effect.provide(FetchHttpClient.layer),
-				// The companion only permits Authorization in its CORS preflight.
-				Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-				// Fetch remains the browser transport, with its local-network permission handling.
-				Effect.provideService(
-					FetchHttpClient.RequestInit,
-					companionFetchOptions
-				),
-				Effect.scoped,
-				Effect.timeout('5 seconds'),
-				Effect.catchTag('TimeoutError', () =>
-					Effect.fail(
-						'The companion did not respond within five seconds. Last good counts are retained.'
+					if (file.size > 5 * 1024 * 1024)
+						return yield* Effect.fail(
+							'The live export exceeds 5 MB. Reduce the export radius or selected storage in the mod.'
+						)
+					const text = yield* Effect.tryPromise({
+						try: () => file.text(),
+						catch: folderReadError,
+					})
+					const value = yield* Schema.decodeUnknownEffect(
+						Schema.fromJsonString(Schema.Unknown)
+					)(text).pipe(Effect.mapError(() => invalidExport))
+					return yield* decodeLiveExport(value)
+				}).pipe(
+					Effect.timeout('5 seconds'),
+					Effect.catchTag('TimeoutError', () =>
+						Effect.fail(
+							'Reading the export folder timed out after five seconds. Check that the folder is available. Last good counts are retained.'
+						)
 					)
 				)
-			)
+			: Effect.gen(function* () {
+					const unavailable =
+						'The companion has no fresh API export. Enable Live inventory export and Companion API mode in the mod while hosting. Last good counts are retained.'
+					const cannotReach =
+						'Cannot reach the companion. Start it on this PC, check its port, and allow local-network access in your browser. Last good counts are retained.'
+					const httpClient = (yield* HttpClient.HttpClient).pipe(
+						HttpClient.mapRequest(HttpClientRequest.bearerToken(source.token)),
+						HttpClient.transformResponse(
+							Effect.tap((response) =>
+								Effect.gen(function* () {
+									if (response.status !== 200) return
+									const body = yield* response.arrayBuffer
+									if (body.byteLength > 5 * 1024 * 1024)
+										return yield* Effect.fail(
+											'The live export exceeds 5 MB. Reduce the export radius or selected storage in the mod.'
+										)
+								})
+							)
+						),
+						HttpClient.withScope
+					)
+					const client = yield* HttpApiClient.makeWith(InventoryApi, {
+						httpClient,
+						baseUrl: `http://127.0.0.1:${source.port}`,
+					})
+					return yield* client.inventory.read().pipe(
+						Effect.mapError((error) => {
+							if (typeof error === 'string') return error
+							switch (error._tag) {
+								case 'Unauthorized':
+									return 'Pairing token rejected. Restarting the companion creates a new token. Disconnect and reconnect with the token shown in its window.'
+								case 'Forbidden':
+									return 'The companion does not allow this website. Use the official planner, or explicitly allow this development origin when starting the companion.'
+								case 'ServiceUnavailable':
+									return unavailable
+								case 'SchemaError':
+									return invalidExport
+								case 'HttpClientError':
+									return error.response && error.response.status !== 200
+										? unavailable
+										: cannotReach
+							}
+						})
+					)
+				}).pipe(
+					Effect.provide(FetchHttpClient.layer),
+					// The companion only permits Authorization in its CORS preflight.
+					Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+					// Fetch remains the browser transport, with its local-network permission handling.
+					Effect.provideService(
+						FetchHttpClient.RequestInit,
+						companionFetchOptions
+					),
+					Effect.scoped,
+					Effect.timeout('5 seconds'),
+					Effect.catchTag('TimeoutError', () =>
+						Effect.fail(
+							'The companion did not respond within five seconds. Last good counts are retained.'
+						)
+					)
+				)
 	if (snapshot.game !== gameId)
 		return yield* Effect.fail(
 			`This export is for ${snapshot.game}, not ${gameId}.`

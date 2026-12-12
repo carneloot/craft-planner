@@ -71,6 +71,17 @@ Scans now read containers over multiple callbacks, not at one instant. Avoid mov
 
 Version 0.3.0 supports two live transports. **Live inventory export** is the master switch and is off by default. **Live transport** defaults to `folder`. Both modes use the same read-only inventory scan while you host. In version 0.3.1, **Live sync interval (seconds)** sets the scan interval from 1 to 60 whole seconds, default 2. The browser follows that setting, with no second interval to configure. The mod never starts a process. API mode needs a companion that you start yourself.
 
+### Connect through the planner link
+
+Version 0.6.0 adds a third transport, `link`, used with the `planner_link` DLL mod shipped in the same download. Copy `planner_link` beside `planner_inventory` in `<Enshrouded>\emf\mods\` and enable it. Host your world and open **Set up live sync** in Craft Planner: the page finds the game, and connecting switches **Live inventory export** on with the `link` transport. No folder, Python, or token is needed. Allow local network access if the browser asks.
+
+In link mode the mod writes `export\inventory-link.json`, which `planner_link` sends to the page. Every link snapshot lists the active altars the scan found, nearest first, with their distance from you. The page can send two commands, which `planner_link` writes to `export\link-command.txt` and this mod reads once a second and then deletes:
+
+- `sync` starts the next scan now instead of waiting for the interval.
+- `altar <id>` selects an altar from the last scan, as the F8 picker does; `altar nearby` returns to player-radius mode. The choice is saved for the world. Unknown altars, abandoned altars, and other text are refused and logged.
+
+`planner_link` also shows what the plan still needs to gather on your screen and removes it when the page closes. Its settings switch the list off or move it. Its DLL has not yet been tested in a running game.
+
 ### Connect through the export folder
 
 1. In EMF's Mods tab, enable **Live inventory export**.
@@ -210,9 +221,12 @@ Install Python 3 and Lua 5.4, then run these commands from the repository root:
 luac -p mods/enshrouded-inventory/main.lua
 luac -p mods/enshrouded-inventory/tests/test_export.lua
 python3 mods/enshrouded-inventory/tests/validate.py
+python3 mods/planner-link/tests/test_link.py
 ```
 
-The checks validate the manifest and fixed export folder, execute the real Lua entry point against read-only mocked components, and parse its output independently with Python. Asymmetric fixtures cover category filtering, duplicate links, exclusions, a 3D radius boundary, empty inventories, names, maximum uint32 IDs, timestamp collisions across mod reloads, observed and synthetic upgraded storage types without upgrade markers, malformed near-matches, and failure paths. Altar checks cover the F8 picker, a host 2 km away, an asymmetric build box, new containers, per-world persistence, entity renumbering, abandoned altars, missing inventories, source changes, and failed selection saves. Live checks cover the disabled default, unchanged-count heartbeats, throttled world reads and retries, disappearing containers, world changes, reloads at the same timestamp, shutdown, clock rollback, corrupt generation state, transport changes, and recovery after encoding or file failures.
+`test_link.py` needs a C++17 compiler (`g++`). It builds the planner link's server natively and checks it over real sockets: the WebSocket handshake against RFC 6455's example key, rejected origins and hosts, snapshot pushes and partial writes, command validation and handoff, the HUD list's limits, and the connection limit. The Windows DLL itself, its EMF calls, and the browser's local network prompt are not exercised.
+
+The checks validate the manifest and fixed export folder, execute the real Lua entry point against read-only mocked components, and parse its output independently with Python. Asymmetric fixtures cover category filtering, duplicate links, exclusions, a 3D radius boundary, empty inventories, names, maximum uint32 IDs, timestamp collisions across mod reloads, observed and synthetic upgraded storage types without upgrade markers, malformed near-matches, and failure paths. Altar checks cover the F8 picker, a host 2 km away, an asymmetric build box, new containers, per-world persistence, entity renumbering, abandoned altars, missing inventories, source changes, and failed selection saves. Live checks cover the disabled default, unchanged-count heartbeats, throttled world reads and retries, disappearing containers, world changes, reloads at the same timestamp, shutdown, clock rollback, corrupt generation state, transport changes, recovery after encoding or file failures, and the planner link's altar list, `sync`, altar choices, and refused commands.
 
 `validate.py` also runs `tests/test_companion.py`. These tests copy the companion to a disposable installed folder and launch its actual CLI on an ephemeral loopback port. Real HTTP requests cover authentication, exact origins, rebinding Host rejection, preflight, methods, paths, size limits, stale and partial data, disabled and wrong transport, recovery, token rotation, idle sockets, and shutdown. No game, browser permission, or Windows launcher behavior is verified by these tests.
 

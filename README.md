@@ -71,7 +71,19 @@ Files are read in your browser, without uploading them. An export has a version,
 
 ### Keep inventory in sync while hosting
 
-Live sync has two connection methods, selected with **Live transport (folder or companion API)** in the mod settings. Both use the same host-only inventory snapshots and run with the game and browser on the same PC. The new companion option requires mod 0.3.0 or later. Neither option needs a custom DLL.
+Live sync has three connection methods, selected with **Live transport** in the mod settings. All use the same host-only inventory snapshots and run with the game and browser on the same PC. The companion option requires mod 0.3.0 or later.
+
+For **Game link** (mod 0.6.0 and the `planner_link` DLL mod), nothing needs setting up:
+
+1. Copy both folders from the download, `planner_inventory` and `planner_link`, into `<Enshrouded>\emf\mods\`, and enable both in EMF's Mods tab.
+2. Host your world, then open **Inventory → Set up live sync**. **Game link** is selected and connects by itself. Allow local network access the first time Chrome or Edge asks.
+3. Press **OK**. Connecting turns on live export in link mode, so the EMF Mods tab is not needed.
+
+The link is two-way. In **Details**, **Base** lists every altar the game found, so you can choose your base without pressing F8, and **Sync now** asks the game to scan at once. The game also shows up to eight materials the current plan still needs to gather, such as `Coal 0 / 40`, until the page closes. Turn this list off or move it in the `planner_link` mod settings.
+
+`planner_link` is a native EMF mod: it runs a WebSocket server on `127.0.0.1:43190` inside the game and accepts only pages from `https://craft.carneloot.com` (plus development origins listed in its settings), in place of a pairing token. It forwards the Lua mod's `inventory-link.json` snapshots to the page and hands page commands to the Lua mod as `link-command.txt`, which accepts `sync` and altars from its last scan. Native code runs in the game process, so a crash in it can close the game, unlike a Lua error. It has automated socket tests but has not been tested in the game yet. `bun run package:mod` cross-compiles it with MinGW-w64 (`x86_64-w64-mingw32-g++`); without the compiler, local builds package the Lua mod alone and CI fails.
+
+The older methods remain available:
 
 For **Export folder**, no companion process is needed:
 

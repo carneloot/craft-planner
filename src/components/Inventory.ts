@@ -1,6 +1,7 @@
 import { groupMembers } from '#domain/ingredients'
 import {
 	emptyInventorySync,
+	InventoryAltar,
 	InventorySnapshot,
 	InventorySync,
 	inventoryPreview,
@@ -8,10 +9,13 @@ import {
 	workstationLabels,
 	workstationOutput,
 } from '#domain/inventory'
-import { GameId, ItemId, itemName } from '#domain/Recipe'
+import type { Plan } from '#domain/plan'
+import { gatherDemand, materials } from '#domain/planning/views'
+import { type GameData, GameId, ItemId, itemName } from '#domain/Recipe'
 import { RoomId } from '#domain/room'
 import { GetGame } from '#queries/GetGame'
 import { GetPlan } from '#queries/GetPlan'
+import { closeGameLink, sendGameLink } from '#state/gameLink'
 import {
 	InventoryLiveSelection,
 	isInventoryReload,
@@ -38,7 +42,7 @@ import { Input } from '../fluid/components/input'
 import { InventoryImport } from './InventoryImport.ts'
 import { ItemPicker } from './ItemPicker.ts'
 import { planArgs } from './plans.ts'
-import { parseQty, QtyInput } from './ui.ts'
+import { formatQty, parseQty, QtyInput } from './ui.ts'
 
 const PAGE_SIZE = 40
 const InventoryTitle = Html.ref('InventoryTitle', 'h2')
@@ -76,7 +80,47 @@ const InventoryMessage = UiSchema.TaggedEnum({
 	},
 	CancelledImport: {},
 	Replaced: {},
+	RequestedSyncNow: {},
+	RefreshedLive: {},
+	PickedAltar: { id: Schema.String },
 })
+
+/** Asks the game to scan now, then reads again once the scan has had time to finish. */
+const SyncGameNow = Command.make('SyncGameNow', {}, () =>
+	sendGameLink('sync').pipe(
+		Effect.andThen(Effect.sleep('1500 millis')),
+		Effect.as(InventoryMessage.RefreshedLive())
+	)
+)
+
+const SendGameLink = Command.make(
+	'SendGameLink',
+	{ args: { command: Schema.String } },
+	({ command }) => sendGameLink(command)
+)
+
+const CloseGameLink = Command.make('CloseGameLink', {}, () => closeGameLink)
+
+const HUD_LINES = 8
+
+/** The `hud` command: one line per material still to gather, such as \`Metal Scraps 12 / 40\`. */
+const hudText = (plan: Plan, game: GameData) => {
+	const rows = materials(plan)
+		.map((stack) => ({ item: stack.item, ...gatherDemand(plan, stack.item) }))
+		.filter((row) => row.needed > 0 && row.fromInventory < row.needed)
+		.map(
+			(row) =>
+				`${itemName(game, row.item)} ${formatQty(row.fromInventory)} / ${formatQty(row.needed)}`
+		)
+	const shown =
+		rows.length > HUD_LINES
+			? [
+					...rows.slice(0, HUD_LINES - 1),
+					`+${rows.length - HUD_LINES + 1} more to gather`,
+				]
+			: rows
+	return ['hud', ...shown].join('\n')
+}
 
 /** Live sync as the planner sees it, owned by the game page's inventory. */
 export const LiveStock = Schema.Struct({
@@ -150,6 +194,10 @@ const InventoryContent = Html.component({
 		notice: Schema.String,
 		/** Whether the live sync details dialog is open. */
 		liveDetails: Schema.Boolean,
+		/** Altars the game link's last snapshot found, to choose a base from. */
+		altars: Schema.Array(InventoryAltar),
+		/** The planner asked the game for another base: accept its new session once. */
+		rebasing: Schema.Boolean,
 	}),
 	message: InventoryMessage,
 	events: UiSchema.TaggedEnum({
@@ -187,10 +235,12 @@ const InventoryContent = Html.component({
 		confirmingClear: false,
 		notice: '',
 		liveDetails: false,
+		altars: [],
+		rebasing: false,
 	}),
 	onPropsChange: (props, previous) =>
 		previous.shown && !props.shown ? InventoryMessage.Left() : undefined,
-	subscriptions: ({ model, props }) => {
+	subscriptions: ({ model, props, queries }) => {
 		const live = model.live
 		return [
 			live &&
@@ -237,6 +287,20 @@ const InventoryContent = Html.component({
 							)
 						)
 					)
+				),
+			// The game shows what the plan still needs to gather, nearest to done last.
+			live?.source.kind === 'link' &&
+				AsyncResult.isSuccess(queries.plan) &&
+				AsyncResult.isSuccess(queries.game) &&
+				Subscription.make(
+					'inventory-game-hud',
+					hudText(queries.plan.value, queries.game.value),
+					(text) =>
+						// Repeats, so a game that restarts gets the list again.
+						Stream.fromEffectSchedule(
+							sendGameLink(text),
+							Schedule.spaced('10 seconds')
+						).pipe(Stream.drain)
 				),
 		]
 	},
@@ -420,10 +484,34 @@ const InventoryContent = Html.component({
 					notice:
 						'Could not resume live sync after reconnecting. Set it up again to become the host.',
 				}).emit({ _tag: 'SyncChanged', active: false })
+			case 'RequestedSyncNow':
+				if ($.model.live?.source.kind !== 'link' || $.model.blocked)
+					return $.model
+				return $.run(SyncGameNow.make())
+			case 'RefreshedLive':
+				// Restarts polling, so the scan the game just made is read now.
+				if (!$.model.live) return $.model
+				return $.evolve({ generation: $.model.generation + 1 })
+			case 'PickedAltar': {
+				const live = $.model.live
+				if (
+					live?.source.kind !== 'link' ||
+					$.model.blocked ||
+					(live.base?.id ?? 'nearby') === message.id
+				)
+					return $.model
+				return $.evolve({ rebasing: true }).run(
+					SendGameLink.make({ command: `altar ${message.id}` }).pipe(
+						Command.asNoop
+					)
+				)
+			}
 			case 'StoppedLive':
 				return $.evolve({
 					live: null,
 					liveDetails: false,
+					altars: [],
+					rebasing: false,
 					generation: $.model.generation + 1,
 					sync: emptyInventorySync,
 					notice: 'Live sync disconnected. Last good inventory retained.',
@@ -436,6 +524,7 @@ const InventoryContent = Html.component({
 							active: false,
 						}).pipe(Command.asNoop)
 					)
+					.run(CloseGameLink.make().pipe(Command.asNoop))
 			case 'ToggledBackpack': {
 				const live = $.model.live
 				if (
@@ -499,10 +588,16 @@ const InventoryContent = Html.component({
 					setStatus({ ...$.model.sync, error, paused: true }, blocked)
 				if (!message.snapshot) return pause(message.error)
 				const snapshot = message.snapshot
-				const reloaded =
+				// A base the planner chose starts a new session in the same game.
+				const rebased =
+					$.model.rebasing &&
 					!!snapshot.live &&
-					snapshot.base?.id === live.base?.id &&
-					isInventoryReload(live.session, snapshot.live.session)
+					snapshot.live.session !== live.session
+				const reloaded =
+					rebased ||
+					(!!snapshot.live &&
+						snapshot.base?.id === live.base?.id &&
+						isInventoryReload(live.session, snapshot.live.session))
 				if (
 					!snapshot.live ||
 					(snapshot.live.session !== live.session && !reloaded)
@@ -511,7 +606,7 @@ const InventoryContent = Html.component({
 						'The game session changed. Disconnect and reconnect to review its containers. Last good counts are retained.',
 						true
 					)
-				if (snapshot.base?.id !== live.base?.id)
+				if (!rebased && snapshot.base?.id !== live.base?.id)
 					return pause(
 						'The inventory base changed. Disconnect and reconnect to review it. Last good counts are retained.',
 						true
@@ -549,8 +644,16 @@ const InventoryContent = Html.component({
 					stations: preview.stations,
 					paused: false,
 				}
+				const { base: _previous, ...connection } = live
 				return $.evolve({
-					live: { ...live, selected, session: snapshot.live.session },
+					live: {
+						...connection,
+						...(snapshot.base ? { base: snapshot.base } : {}),
+						selected,
+						session: snapshot.live.session,
+					},
+					altars: snapshot.altars ?? [],
+					rebasing: rebased ? false : $.model.rebasing,
 					sequence: snapshot.live.sequence,
 					selectionChanged: false,
 					sync,
@@ -639,7 +742,7 @@ const InventoryContent = Html.component({
 					? 'Reconnect required. Automatic retries are stopped.'
 					: 'Retrying automatically.'
 		const liveStatus = sync.updatedAt
-			? `${shared ? 'Shared by room host' : model.live?.source.kind === 'api' ? 'Companion API' : 'Export folder'} · ${model.live?.base ? `${model.live.base.name} · ` : ''}Last accepted update ${DateTime.formatLocal(DateTime.makeUnsafe(sync.updatedAt), { timeStyle: 'medium' })}${model.live ? ` · ${model.live.selected.length} synced container${model.live.selected.length === 1 ? '' : 's'}` : ''} · ${sync.unknown} unmapped item types skipped`
+			? `${shared ? 'Shared by room host' : model.live?.source.kind === 'api' ? 'Companion API' : model.live?.source.kind === 'link' ? 'Game link' : 'Export folder'} · ${model.live?.base ? `${model.live.base.name} · ` : ''}Last accepted update ${DateTime.formatLocal(DateTime.makeUnsafe(sync.updatedAt), { timeStyle: 'medium' })}${model.live ? ` · ${model.live.selected.length} synced container${model.live.selected.length === 1 ? '' : 's'}` : ''} · ${sync.unknown} unmapped item types skipped`
 			: 'Waiting for the first accepted game update…'
 		const canClear =
 			!readOnly &&
@@ -781,6 +884,50 @@ const InventoryContent = Html.component({
 								)
 							)
 						),
+					model.live?.source.kind === 'link' &&
+						model.altars.length > 0 &&
+						h.label.class('flex flex-col gap-1 px-2 text-sm').children(
+							h.span.class('font-medium').children('Base'),
+							h.select
+								.class(
+									'min-h-11 rounded-md border border-border bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-ember'
+								)
+								.disabled(disconnected || model.blocked || model.rebasing)
+								.on('change', (event) =>
+									InventoryMessage.PickedAltar({ id: event.value })
+								)
+								.children(
+									[
+										...model.altars.map((altar) => ({
+											id: altar.id,
+											label: `${altar.name} · ${formatQty(Math.round(altar.distance))} m away`,
+										})),
+										{ id: 'nearby', label: 'Storage near you (player radius)' },
+									].map((option) =>
+										h.option
+											.key(option.id)
+											.attr('value', option.id)
+											.selected(
+												option.id === (model.live?.base?.id ?? 'nearby')
+											)
+											.children(option.label)
+									)
+								),
+							h.span
+								.class('text-xs text-muted-foreground')
+								.children(
+									model.rebasing
+										? 'Switching base…'
+										: 'The game counts storage in this base, wherever you are.'
+								)
+						),
+					model.live?.source.kind === 'link' &&
+						FluidButton(h, {
+							children: 'Sync now',
+							variant: 'secondary',
+							disabled: disconnected || model.blocked,
+							onPress: InventoryMessage.RequestedSyncNow(),
+						}),
 					model.live &&
 						h.label
 							.class(

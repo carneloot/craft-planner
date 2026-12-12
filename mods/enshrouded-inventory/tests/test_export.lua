@@ -205,8 +205,11 @@ emf = setmetatable({
 
 io.open = function(path, mode)
   local live = path == emf.dir .. "\\export\\inventory-live.json" or path == emf.dir .. "\\export\\inventory-api.json"
+    or path == emf.dir .. "\\export\\inventory-link.json"
   local generation = path == emf.dir .. "\\export\\inventory-live-generation.txt"
-  assert(live or generation or path:match("^C:\\Game\\emf\\mods\\planner_inventory\\export\\inventory%-20261231T235959Z[%-0-9]*%.json$"), path)
+  local command_file = path == emf.dir .. "\\export\\link-command.txt"
+  assert(not command_file or mode == "rb", "the mod must never write planner commands")
+  assert(live or generation or command_file or path:match("^C:\\Game\\emf\\mods\\planner_inventory\\export\\inventory%-20261231T235959Z[%-0-9]*%.json$"), path)
   if mode == "rb" then
     if generation and current.generation_read_error then return nil, "access denied", 13 end
     if files[path] then return {close = function() return true end,
@@ -228,6 +231,12 @@ io.open = function(path, mode)
     end,
     close = function() if current.close_error and fail then return nil, "mock close failure" end; return true end,
   }
+end
+
+os.remove = function(path)
+  assert(path == emf.dir .. "\\export\\link-command.txt", "removed an unexpected file: " .. path)
+  files[path] = nil
+  return true
 end
 
 dofile(root .. "/main.lua")
@@ -346,10 +355,13 @@ local function step(delta, expected)
   assert(pcall(tick, world), "live callback escaped and would pause the mod")
   in_callback = false
   if expected then
-    assert(output and output ~= tombstone and last_path == (current.live_transport == "api" and api_path or live_path), logs[#logs])
+    local expected_path = current.live_transport == "api" and api_path
+      or current.live_transport == "link" and emf.dir .. "\\export\\inventory-link.json" or live_path
+    assert(output and output ~= tombstone and last_path == expected_path, logs[#logs])
     assert(scans == before + 1, "heartbeat must scan exactly once")
     live_count = live_count + 1
-    original_print((output:gsub("\n$", "")))
+    -- validate.py indexes printed snapshots; the link checks assert their own output.
+    if not quiet_live then original_print((output:gsub("\n$", ""))) end
   else
     assert(not output or output == tombstone or current.close_error, "unexpected export")
   end
@@ -400,14 +412,14 @@ for _, failure in ipairs({"open_error", "write_error", "write_throw", "close_err
   current[failure], current.log_error = nil, nil
   step(2, true)
 end
-current.live_export = false; step(2, false); assert(opens == 2)
+current.live_export = false; step(2, false); assert(opens == 3)
 assert(files[live_path] == tombstone and files[api_path] == tombstone)
 current.live_export = true
 step(-20, false) -- wall clock rollback must rebase, not scan in a loop or wait for the old deadline
 step(1, false); step(1, true)
 
 -- Generation state cannot silently reuse a reload identity after permission/corruption failures.
-reload(); current.generation_read_error = true; step(2, false); assert(opens == 2)
+reload(); current.generation_read_error = true; step(2, false); assert(opens == 3)
 current.generation_read_error = nil; files[generation_path] = "partial"
 step(2, false); assert(opens == 0)
 files[generation_path] = "generation:9007199254740991:end\n"; step(2, false); assert(opens == 0)
@@ -859,3 +871,85 @@ assert(diagnostic_result:find("Altar diagnostics complete: 1 base entities", 1, 
 assert(next(reads) == nil, "altar operations must not read inventory")
 read_limit = nil
 io.stderr:write("Lua recovery checks passed: lost host/altar, throwing selection save and logger, stale pickers, bounded picker/selection/diagnostics\n")
+
+-- Planner link: the link transport, every active altar in the snapshot, and the
+-- commands the planner_link DLL renames into the export folder.
+read_limit = nil
+quiet_live = true
+local link_path = emf.dir .. "\\export\\inventory-link.json"
+local command_path = emf.dir .. "\\export\\link-command.txt"
+local abandoned_id = "99999999-8888-7777-6666-555555555555"
+local function altar(id, baseId, position, abandoned)
+  current.entities[#current.entities + 1] = id
+  current.positions[id] = position
+  current.components[id] = {BaseIdComponent = {baseId = baseId, wasAbandoned = abandoned or false,
+    buildZoneSize = {x = 0, y = 0, z = 0}},
+    TriggerShape = {shape = 1, rangeX = 50, rangeY = 50, rangeZ = 50,
+      offset = {localOffset = {x = 0, y = 0, z = 0}, worldOffset = {x = 0, y = 0, z = 0}}}}
+end
+current, files, logs = fixture(), {}, {}
+current.entities = {7, 20, 21}
+-- The far altar is listed first by ID but must sort after the nearer one.
+altar(60, base_id, {10, 20, 2030.04})
+altar(61, other_id, {13, 24, 30})
+altar(62, abandoned_id, {10, 20, 31}, true)
+current.live_export, current.live_transport = true, "link"
+reload()
+step(0, true)
+local link_snapshot = files[link_path]
+assert(files[live_path] == tombstone and files[api_path] == tombstone, "link mode must invalidate the other files")
+assert(link_snapshot:find('"transport":"link"', 1, true) and link_snapshot:find(":link:", 1, true))
+local altars_json = link_snapshot:match('"altars":(%b[])')
+local listed = {}
+for distance, id, name in altars_json:gmatch('{"distance":([%d.]+),"id":"([^"]+)","name":"([^"]+)"}') do
+  listed[#listed + 1] = {tonumber(distance), id, name}
+end
+assert(#listed == 2, altars_json)
+assert(listed[1][1] == 5 and listed[1][2] == other_id and listed[1][3] == "Altar at (13, 24, 30)", altars_json)
+-- 2000.04 m rounds to one decimal place.
+assert(listed[2][1] == 2000 and listed[2][2] == base_id and listed[2][3] == "Altar at (10, 20, 2030)", altars_json)
+
+-- "sync" scans one second early; the next scan then waits a full interval again.
+files[command_path] = "sync\n"
+step(1, true)
+assert(files[command_path] == nil, "a read command must be removed")
+step(1, false); step(1, true)
+
+-- Choosing a listed altar saves it like the F8 picker and changes the source at once.
+local before_session = link_snapshot:match('"session":"([^"]+)"')
+files[command_path] = "altar " .. base_id .. "\n"
+step(1, true)
+assert(current.world_data == "altar:" .. base_id .. "\n", "planner altar choice was not saved")
+assert(files[link_path]:find('"base":{', 1, true) and files[link_path]:find(base_id, 1, true))
+local altar_session = files[link_path]:match('"session":"([^"]+)"')
+assert(altar_session ~= before_session, "a planner source change must start a new session")
+assert(logs[#logs]:find("changed from the planner to Altar at (10, 20, 2030)", 1, true), logs[#logs])
+
+-- Abandoned, unknown, malformed, and client-world commands change nothing and are not retried.
+-- A long interval keeps scheduled heartbeats out of these checks.
+current.live_interval = 60
+step(1, true)
+for _, command in ipairs({"altar " .. abandoned_id .. "\n", "altar 12345678-aaaa-bbbb-cccc-dddddddddddd\n",
+  "altar " .. other_id, "rm -rf /\n", "sync\nsync\n"}) do
+  files[command_path] = command
+  step(1, false)
+  assert(files[command_path] == nil and current.world_data == "altar:" .. base_id .. "\n", command)
+  assert(logs[#logs]:find("Planner command failed", 1, true), logs[#logs])
+end
+current.server = false
+files[command_path] = "altar nearby\n"
+step(1, false)
+assert(current.world_data == "altar:" .. base_id .. "\n" and logs[#logs]:find("Host a world", 1, true), logs[#logs])
+current.server = true
+
+-- "altar nearby" restores player-radius mode; the snapshot then has no base.
+files[command_path] = "altar nearby\n"
+step(1, true)
+assert(current.world_data == "" and not files[link_path]:find('"base":', 1, true))
+assert(files[link_path]:match('"session":"([^"]+)"') ~= altar_session)
+
+-- Leaving link mode invalidates the link file before the folder heartbeat.
+current.live_transport = "folder"
+step(2, true)
+assert(files[link_path] == tombstone)
+io.stderr:write("Lua link checks passed: link transport and tombstones, sorted active altars, sync now, planner altar and radius choices, rejected commands\n")

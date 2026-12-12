@@ -17,9 +17,16 @@ import {
 } from '#state/inventoryLive'
 import { Rooms } from '#state/Rooms'
 import { SavedPlans } from '#state/SavedPlans'
-import { DateTime, Effect, Record as Rec, Schema } from 'effect'
+import {
+	DateTime,
+	Effect,
+	Record as Rec,
+	Schedule,
+	Schema,
+	Stream,
+} from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, UiSchema } from 'effect/ui'
+import { Command, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { Button as FluidButton } from '../fluid/components/button'
@@ -36,7 +43,7 @@ const ImportMessage = UiSchema.TaggedEnum({
 	ChangedStage: { stage: Stage },
 	ChangedPage: { page: Schema.Number },
 	PickedFile: { file: Schema.NullOr(Schema.instanceOf(File)) },
-	ChangedTransport: { transport: Schema.Literals(['folder', 'api']) },
+	ChangedTransport: { transport: Schema.Literals(['link', 'folder', 'api']) },
 	ChangedPort: { value: Schema.String },
 	ChangedToken: { value: Schema.String },
 	ConnectedApi: {},
@@ -172,7 +179,7 @@ export const InventoryImport = Html.component({
 		loading: Schema.Boolean,
 		request: Schema.Number,
 		fileKey: Schema.Number,
-		transport: Schema.Literals(['folder', 'api']),
+		transport: Schema.Literals(['link', 'folder', 'api']),
 		port: Schema.String,
 		token: Schema.String,
 		source: Schema.NullOr(InventorySource),
@@ -203,11 +210,39 @@ export const InventoryImport = Html.component({
 		loading: false,
 		request: 0,
 		fileKey: 0,
-		transport: 'folder' as const,
+		transport: 'link' as const,
 		port: '43189',
 		token: '',
 		source: null,
 	}),
+	subscriptions: ({ model, props }) => [
+		props.live &&
+			model.transport === 'link' &&
+			!model.snapshot &&
+			Subscription.make('inventory-game-link', model.request, (request) =>
+				Stream.fromEffectSchedule(
+					readLiveInventory({ kind: 'link' }, props.gameId).pipe(
+						Effect.match({
+							onSuccess: (snapshot) =>
+								ImportMessage.ReadLive({
+									request,
+									source: { kind: 'link' },
+									snapshot,
+									error: '',
+								}),
+							onFailure: (error) =>
+								ImportMessage.ReadLive({
+									request,
+									source: null,
+									snapshot: null,
+									error,
+								}),
+						})
+					),
+					Schedule.spaced('1 second')
+				)
+			),
+	],
 	update: ($, message) => {
 		switch (message._tag) {
 			case 'ChangedStage':
@@ -291,9 +326,11 @@ export const InventoryImport = Html.component({
 					fileName:
 						message.source?.kind === 'folder'
 							? message.source.folder.name
-							: message.source
-								? 'Local companion API'
-								: '',
+							: message.source?.kind === 'link'
+								? 'Game link'
+								: message.source
+									? 'Local companion API'
+									: '',
 					error: message.error,
 					loading: false,
 				})
@@ -509,7 +546,9 @@ export const InventoryImport = Html.component({
 						.class('text-sm text-muted-foreground')
 						.children(
 							h.props.live
-								? 'Choose your export folder, then press OK. Containers and item counts update automatically while you host.'
+								? model.transport === 'link'
+									? 'Install both mods from the download, then host your world. The planner finds the game on this PC by itself. Counts update automatically while you host.'
+									: 'Choose your export folder, then press OK. Containers and item counts update automatically while you host.'
 								: 'Export your backpack, nearby chests, and workstation storage with the host-only mod. Files stay in this browser.'
 						),
 					h.reads.room.id !== null &&
@@ -537,7 +576,7 @@ export const InventoryImport = Html.component({
 							h.legend
 								.class('mb-1 text-sm font-medium')
 								.children('Connection method'),
-							(['folder', 'api'] as const).map((transport) =>
+							(['link', 'folder', 'api'] as const).map((transport) =>
 								h.label
 									.class(
 										'flex min-h-11 cursor-pointer items-center gap-2 text-sm'
@@ -554,7 +593,11 @@ export const InventoryImport = Html.component({
 												'change',
 												ImportMessage.ChangedTransport({ transport })
 											),
-										transport === 'folder' ? 'Export folder' : 'Companion API'
+										transport === 'link'
+											? 'Game link'
+											: transport === 'folder'
+												? 'Export folder'
+												: 'Companion API'
 									)
 							)
 						),
@@ -665,11 +708,17 @@ export const InventoryImport = Html.component({
 							.attr('role', 'status')
 							.class('text-sm text-muted-foreground')
 							.children('Reading inventory…'),
+					// Waiting for the game is normal while it starts, not an error.
 					model.error &&
-						h.p
-							.attr('role', 'alert')
-							.class('text-sm text-ember')
-							.children(model.error),
+						(h.props.live && model.transport === 'link'
+							? h.p
+									.attr('role', 'status')
+									.class('text-sm text-muted-foreground')
+									.children(model.error)
+							: h.p
+									.attr('role', 'alert')
+									.class('text-sm text-ember')
+									.children(model.error)),
 					snapshot &&
 						h.div.class('flex flex-col gap-2').children(
 							h.p

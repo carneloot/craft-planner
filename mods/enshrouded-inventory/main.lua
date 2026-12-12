@@ -4,14 +4,20 @@ local GENERIC, VIRTUAL = 4, 5
 local EXPORT_DIR = emf.dir .. "\\export\\"
 local LIVE_PATH = EXPORT_DIR .. "inventory-live.json"
 local API_PATH = EXPORT_DIR .. "inventory-api.json"
+local LINK_PATH = EXPORT_DIR .. "inventory-link.json"
+-- The planner_link DLL renames one finished command into place; this mod removes it after reading.
+local COMMAND_PATH = EXPORT_DIR .. "link-command.txt"
 local GENERATION_PATH = EXPORT_DIR .. "inventory-live-generation.txt"
 local MAX_SAFE_INTEGER = 9007199254740991
 
 -- Selection persists as a GUID. Pending scans keep plain IDs only within one session.
 local selected_base, selection_error, world_data_ready
 local selection_generation = 0
+-- Altars named by the last complete scan: the only IDs the planner may select.
+local known_altars = {}
 emf.on_world_data(function(_, text)
   selected_base, selection_error, world_data_ready = nil, nil, true
+  known_altars = {}
   if text ~= "" then
     selected_base = text:match("^altar:([%x]+%-%x+%-%x+%-%x+%-%x+)\n$")
     if not selected_base then selection_error = "Invalid saved altar selection; choose an altar again" end
@@ -295,7 +301,8 @@ local function encode_snapshot(snapshot)
   end)
   return '{"version":1,"game":"enshrouded","exportedAt":' .. encode(snapshot.exportedAt)
     .. ',"language":' .. encode(snapshot.language) .. ',"radius":' .. encode(snapshot.radius)
-    .. ',"containers":' .. containers .. ',"diagnostics":' .. encode(snapshot.diagnostics)
+    .. ',"containers":' .. containers .. ',"altars":' .. encode_array(snapshot.altars, encode)
+    .. ',"diagnostics":' .. encode(snapshot.diagnostics)
     .. (snapshot.base and ',"base":' .. encode(snapshot.base) or '')
     .. (snapshot.live and ',"live":' .. encode(snapshot.live) or '') .. '}'
 end
@@ -319,6 +326,7 @@ local function snapshot_of(world)
   end
   local x, y, z = world:position(host)
   if not x then error("Host position unavailable") end
+  local hx, hy, hz = x, y, z
   local entities, base, base_entity = world:entities(), nil, nil
   if selected_base then
     for _, id in ipairs(entities) do
@@ -350,13 +358,19 @@ local function snapshot_of(world)
     containers[1] = {id = "backpack:" .. tostring(host), name = "Host backpack and action bar",
       kind = "backpack", craftingAccessible = true, items = items_of(world, host, setup, true, host_links)}
   end
-  local diagnostics = {exporterVersion = "0.5.4", scanned = 0, no_position = 0,
+  local diagnostics = {exporterVersion = "0.6.0", scanned = 0, no_position = 0,
     outside_radius = 0, nearby = 0, accepted = 0, rejected = {}, candidates = {}, serverProgress = {},
     hostLinks = host_links}
-  local seen = {[host] = true}
+  local seen, altars = {[host] = true}, {}
   for _, id in ipairs(entities) do
     world = nil
     world = checkpoint()
+    -- Every active altar, wherever it is, so the planner can offer them as bases.
+    local altar = altar_of(world, id)
+    if altar then
+      local distance = math.sqrt((altar.x - hx)^2 + (altar.y - hy)^2 + (altar.z - hz)^2)
+      altars[#altars + 1] = {id = altar.id, name = altar.name, distance = math.floor(distance * 10 + 0.5) / 10}
+    end
     -- World progression is not storage: it can be on the host, outside the storage
     -- radius, or on an entity without a position. Export raw readings so the
     -- planner can sync world flame strength independently of selected containers.
@@ -411,10 +425,14 @@ local function snapshot_of(world)
     if not current or current.id ~= base.id then error("Selected altar is unavailable; export cancelled") end
   end
   table.sort(containers, function(a, b) return a.id < b.id end)
+  table.sort(altars, function(a, b)
+    if a.distance == b.distance then return a.id < b.id end
+    return a.distance < b.distance
+  end)
   local language = emf.language()
   return {version = 1, game = "enshrouded", exportedAt = exported_at,
     language = language and language ~= "" and language or "unknown", radius = radius,
-    containers = containers, diagnostics = diagnostics, base = base}
+    containers = containers, altars = altars, diagnostics = diagnostics, base = base}
 end
 
 local function write_file(path, text)
@@ -428,7 +446,13 @@ local function write_file(path, text)
   end
 end
 
+local function remember_altars(snapshot)
+  known_altars = {}
+  for _, altar in ipairs(snapshot.altars) do known_altars[altar.id] = altar.name end
+end
+
 local function export(snapshot, report)
+  remember_altars(snapshot)
   -- Derive the filename from the same UTC timestamp stored inside the snapshot.
   -- Read and encode everything before opening any export file. Never accept a caller's path.
   local json = encode_snapshot(snapshot)
@@ -482,7 +506,7 @@ local last_transport, transport_generation = nil, 0
 local function live_tick(world, manual_work)
   local now = os.time()
   local mode = emf.setting("live_export") == true and emf.setting("live_transport") or "disabled"
-  if mode ~= "folder" and mode ~= "api" then mode = "disabled" end
+  if mode ~= "folder" and mode ~= "api" and mode ~= "link" then mode = "disabled" end
   if mode ~= published_mode then
     live_scan = nil
     if retry_at and now >= retry_at - 2 and now < retry_at then return end
@@ -492,6 +516,7 @@ local function live_tick(world, manual_work)
     -- assumed on Windows. Tombstones and partial writes fail snapshot validation.
     write_file(LIVE_PATH, '{"disabled":true}')
     write_file(API_PATH, '{"disabled":true}')
+    write_file(LINK_PATH, '{"disabled":true}')
     published_mode, retry_at = mode, nil
     next_at = nil
   end
@@ -522,6 +547,7 @@ local function live_tick(world, manual_work)
   local snapshot = resume_task(live_scan, world)
   if not snapshot then return end
   live_scan, next_at = nil, now + interval
+  remember_altars(snapshot)
   local identity = token .. ":" .. tostring(world_session) .. ":" .. string.format("%.0f", reload_generation())
     .. ":" .. mode .. ":" .. tostring(transport_generation) .. ":source:" .. tostring(selection_generation)
   if identity ~= session then session, sequence = identity, -1 end
@@ -531,11 +557,49 @@ local function live_tick(world, manual_work)
   local json = encode_snapshot(snapshot)
   -- Deliberate in-place write: Windows cannot reliably rename over an open destination.
   -- The browser retains its last valid snapshot and retries transient partial/locked reads.
-  write_file(mode == "api" and API_PATH or LIVE_PATH, json)
+  write_file(mode == "api" and API_PATH or mode == "link" and LINK_PATH or LIVE_PATH, json)
   last_error = nil
 end
 
+-- Commands the planner sends through the planner_link DLL, read at most once a wall second.
+-- "sync" starts the next live scan now; "altar <id>" or "altar nearby" changes the source
+-- exactly as the F8 picker does, limited to altars the last complete scan found.
+local command_checked_at
+local function link_command(world)
+  local now = os.time()
+  if command_checked_at == now then return end
+  command_checked_at = now
+  local file = io.open(COMMAND_PATH, "rb")
+  if not file then return end
+  local text = file:read("*a")
+  file:close()
+  -- Remove before acting, so a failing command cannot repeat every second.
+  os.remove(COMMAND_PATH)
+  if text == "sync\n" then
+    if not live_scan then next_at = nil end
+    return
+  end
+  local id = text and (text:match("^altar (%x+%-%x+%-%x+%-%x+%-%x+)\n$") or text:match("^altar (nearby)\n$"))
+  if not id then error("Ignored an unknown planner command") end
+  if not world or not world:is_server() or not world_data_ready then
+    error("Host a world before choosing a base from the planner")
+  end
+  if id == "nearby" then id = nil
+  elseif not known_altars[id] then error("The planner chose an altar the last scan did not find; choose again") end
+  if id == selected_base then return end
+  if not emf.save_world_data(id and "altar:" .. id .. "\n" or "") then
+    error("Could not save the altar selection; previous selection retained")
+  end
+  selected_base, selection_error = id, nil
+  selection_generation = selection_generation + 1
+  -- Scan the new source now; a pending scan of the old one would be cancelled anyway.
+  live_scan, next_at = nil, nil
+  emf.log("Inventory source changed from the planner to " .. (id and known_altars[id] or "nearby storage"))
+end
+
 emf.on_tick(function(world)
+  local handled, command_error = pcall(link_command, world)
+  if not handled then pcall(emf.log, "Planner command failed: " .. tostring(command_error)) end
   local manual_work = foreground and world and world:is_server()
   if manual_work then
     local job = foreground

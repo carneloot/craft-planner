@@ -21,10 +21,14 @@ jobs:
       # Bun and Lua from mise.toml.
       - uses: jdx/mise-action@v5
       - run: bun install --frozen-lockfile
+      # Cross-compiles the planner link DLL that the mod download ships.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq mingw-w64
       - run: bun run check
       - run: bun run test
       - name: Test inventory export mod
         run: python3 mods/enshrouded-inventory/tests/validate.py
+      - name: Test planner link
+        run: python3 mods/planner-link/tests/test_link.py -v
       - run: bun run build
 
   deploy:
@@ -39,6 +43,7 @@ jobs:
         with:
           install_args: bun
       - run: bun install --frozen-lockfile
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq mingw-w64
 
       - name: Load secrets from 1Password
         id: secrets

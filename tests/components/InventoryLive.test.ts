@@ -1,5 +1,6 @@
 import { emptyInventorySync, type InventorySnapshot } from '#domain/inventory'
 import { GetGame } from '#queries/GetGame'
+import { closeGameLink, sendGameLink } from '#state/gameLink'
 import { readLiveInventory, type InventoryFolder } from '#state/inventoryLive'
 import { emptyRoom, roomLiveSync, roomState, roomWriter } from '#state/Rooms'
 import { localPlans, SavedPlans, splitPlan } from '#state/SavedPlans'
@@ -107,6 +108,92 @@ it.effect.each([
 	})
 )
 
+it.effect(
+	'reads the newest snapshot the game link pushes, and sends commands',
+	() =>
+		Effect.gen(function* () {
+			/** A browser WebSocket the test opens, feeds and closes by hand. */
+			class FakeSocket extends EventTarget {
+				readyState = 0
+				sent: Array<string> = []
+				closed: Array<number | undefined> = []
+				url: string
+				constructor(url: string) {
+					super()
+					this.url = url
+					sockets.push(this)
+				}
+				send(text: string) {
+					this.sent.push(text)
+				}
+				close(code?: number) {
+					this.closed.push(code)
+					this.end()
+				}
+				open() {
+					this.readyState = 1
+					this.dispatchEvent(new Event('open'))
+				}
+				receive(value: unknown) {
+					this.dispatchEvent(
+						new MessageEvent('message', { data: JSON.stringify(value) })
+					)
+				}
+				end() {
+					this.readyState = 3
+					this.dispatchEvent(Object.assign(new Event('close'), { code: 1006 }))
+				}
+			}
+			const sockets: Array<FakeSocket> = []
+			vi.stubGlobal('WebSocket', FakeSocket)
+			// Lets the link's fiber handle what the socket just did.
+			const settle = Effect.promise(
+				() => new Promise((resolve) => setTimeout(resolve, 0))
+			)
+			const read = readLiveInventory({ kind: 'link' }, game.id).pipe(
+				Effect.flip
+			)
+			expect(yield* read).toContain('Cannot reach the game')
+			yield* settle
+			expect(sockets.map((socket) => socket.url)).toEqual([
+				'ws://127.0.0.1:43190/v1/link',
+			])
+			const game1 = sockets[0]!
+			game1.open()
+			yield* settle
+			// Commands before the game answers are dropped, not queued for a stale game.
+			yield* sendGameLink('sync')
+			game1.receive({ link: 'hello', version: '0.1.0' })
+			yield* settle
+			expect(yield* read).toContain('Waiting for its first update')
+			const live = {
+				...snapshot,
+				live: { session: 'world-a:load-1', sequence: 4, transport: 'link' },
+			}
+			game1.receive({ ...live, live: { ...live.live, sequence: 3 } })
+			game1.receive(live)
+			yield* settle
+			const result = yield* readLiveInventory({ kind: 'link' }, game.id)
+			expect(result.live?.sequence).toBe(4)
+			game1.receive({ ...live, live: { ...live.live, transport: 'folder' } })
+			yield* settle
+			expect(yield* read).toContain('different connection method')
+			yield* sendGameLink('altar nearby')
+			expect(game1.sent).toEqual(['altar nearby'])
+			// A game that closes is reopened by the next read.
+			game1.end()
+			yield* settle
+			expect(yield* read).toContain('Cannot reach the game')
+			yield* settle
+			expect(sockets).toHaveLength(2)
+			// Closing the link closes the socket normally.
+			sockets[1]!.open()
+			yield* settle
+			yield* closeGameLink
+			expect(sockets[1]!.closed).toEqual([1000])
+		})
+)
+
 layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 	'Altar-wide live inventory',
 	(it) => {
@@ -141,6 +228,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
 					yield* follow(p, link('Inventory'))
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					yield* details(p)
@@ -257,6 +346,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 				const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
 				yield* follow(p, link('Inventory'))
 				yield* p.click(button('Set up live sync'))
+				// The game link is the default; these tests read a folder.
+				yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 				yield* p.click(button('Choose export folder'))
 				yield* p.click(button('OK'))
 				current = {
@@ -300,6 +391,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.click(button('Choose export folder'))
 					yield* p
 						.expect(
@@ -421,6 +514,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
 					yield* follow(p, link('Inventory'))
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					yield* p.expect(Locator.text('Live sync connected')).toExist()
@@ -503,6 +598,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					yield* closeDetails(p)
@@ -633,6 +730,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					if (transport === 'api') {
 						yield* p.click(HtmlLocator.role('radio', { name: 'Companion API' }))
 						yield* p.type(
@@ -739,6 +838,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					yield* closeDetails(p)
@@ -920,6 +1021,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					yield* details(p)
@@ -1153,6 +1256,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					expect(
@@ -1465,6 +1570,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					yield* closeDetails(p)
@@ -1590,6 +1697,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.click(HtmlLocator.role('radio', { name: 'Companion API' }))
 					yield* p.type(
 						HtmlLocator.label('Pairing token'),
@@ -1714,6 +1823,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.click(button('Choose export folder'))
 					expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
 					yield* p.click(button('OK'))
@@ -1915,6 +2026,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					yield* closeDetails(p)
@@ -2001,6 +2114,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('OK'))
 					const backpack = HtmlLocator.role('checkbox', {
@@ -2048,6 +2163,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.expect(HtmlLocator.role('alert')).toBeAbsent()
 					yield* p.expect(button('Choose export folder')).toBeDisabled(false)
 					yield* p.click(button('Choose export folder'))
@@ -2121,6 +2238,8 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* follow(p, link('Inventory'))
 					yield* closeDetails(p)
 					yield* p.click(button('Set up live sync'))
+					// The game link is the default; these tests read a folder.
+					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
 					yield* p.click(button('Choose export folder'))
 					yield* p.click(button('Item matches (optional)'))
 					yield* p.click(button('Adjust item matches'))
