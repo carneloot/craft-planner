@@ -213,7 +213,9 @@ public:
             return host_.log("Cannot listen on 127.0.0.1:" + std::to_string(config_.port) +
                              "; another program uses the port. The planner cannot connect until the game restarts.");
         }
-        host_.log("Listening on 127.0.0.1:" + std::to_string(config_.port) + " for " + PLANNER_ORIGIN);
+        std::string allowed;
+        for (auto& origin : origins_) allowed += (allowed.empty() ? "" : ", ") + origin;
+        host_.log("Listening on 127.0.0.1:" + std::to_string(config_.port) + " for " + allowed);
         while (!stopping) {
             fd_set read;
             FD_ZERO(&read);
@@ -247,6 +249,17 @@ private:
     std::filesystem::file_time_type snapshot_time_{};
     uintmax_t snapshot_size_ = 0;
     bool hud_shown_ = false;
+    std::string last_refusal_;
+
+    /** Logs why a page was turned away, once per distinct reason, so a retrying page cannot flood the log. */
+    void refuse(Client& c, const char* status, const std::string& why) {
+        if (why != last_refusal_) {
+            last_refusal_ = why;
+            host_.log("Refused a page: " + why);
+        }
+        respond(c.socket, status);
+        drop(c);
+    }
 
     void accept_client() {
         const socket_t s = ::accept(listener_, nullptr, nullptr);
@@ -320,17 +333,21 @@ private:
         // Exact Host and Origin stop DNS rebinding and other websites before anything else.
         if (!header("host", host) || (host != "127.0.0.1:" + port && host != "localhost:" + port) ||
             !header("origin", origin) || std::find(origins_.begin(), origins_.end(), origin) == origins_.end())
-            return respond(c.socket, "403 Forbidden"), drop(c);
-        if (request != "GET /v1/link HTTP/1.1") return respond(c.socket, "404 Not Found"), drop(c);
+            return refuse(c, "403 Forbidden",
+                          "website " + (origin.empty() ? std::string("(none)") : origin) + " with host " + host +
+                              " is not allowed; add its origin to Extra website origins and restart the game");
+        if (request != "GET /v1/link HTTP/1.1") return refuse(c, "404 Not Found", "unknown request " + request.substr(0, 80));
         if (!header("upgrade", upgrade) || lower(upgrade) != "websocket" || !header("connection", connection) ||
             lower(connection).find("upgrade") == std::string::npos || !header("sec-websocket-version", version) ||
             version != "13" || !header("sec-websocket-key", key) || !valid_key(key))
-            return respond(c.socket, "400 Bad Request"), drop(c);
+            return refuse(c, "400 Bad Request", "not a WebSocket upgrade");
         c.buffer.erase(0, end + 4);
         if (!send_all(c.socket, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                                 "Sec-WebSocket-Accept: " + accept_key(key) + "\r\n\r\n"))
             return drop(c);
         c.open = true;
+        last_refusal_.clear();
+        host_.log("Planner connected from " + origin);
         // The planner connecting is the user's consent to live sync over this link.
         host_.setting("live_export", "true");
         host_.setting("live_transport", "link");

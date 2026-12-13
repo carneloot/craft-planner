@@ -170,11 +170,15 @@ class LinkTest(unittest.TestCase):
             self.assertEqual(client.status, status, options)
             client.close()
         self.assertFalse(any(e.startswith("SET") for e in self.events), "a rejected page changed settings")
+        # Each distinct refusal is logged once, naming the website, so a user can fix the setting.
+        refusals = [e for e in self.events if e.startswith("LOG Refused a page: website https://evil.example ")]
+        self.assertEqual(len(refusals), 1, self.events)
 
     def test_connecting_turns_on_link_sync_and_pushes_snapshots(self):
         self.write_snapshot('{"version":1,"seq":0}\n')
         client = self.connect(host=f"localhost:{self.port}")
         self.assertEqual(client.text(), '{"version":1,"seq":0}', "a new page gets the latest snapshot at once")
+        self.wait_event(lambda e: e == f"LOG Planner connected from {ORIGIN}")
         self.wait_event(lambda e: e == "SET live_export=true")
         self.wait_event(lambda e: e == "SET live_transport=link")
         # A partial write is held back until the file ends as the mod writes it.
