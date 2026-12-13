@@ -24,9 +24,9 @@
 		{
 			"key": "live_transport",
 			"type": "select",
-			"options": ["folder", "api", "link"],
+			"options": ["folder", "link"],
 			"default": "folder",
-			"label": "Live transport (folder, companion API, or planner link)",
+			"label": "Live transport (folder or planner link)",
 			"live": true
 		},
 		{

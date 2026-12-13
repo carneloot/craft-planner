@@ -933,7 +933,7 @@ const InventoryContent = Html.component({
 					? 'Reconnect required. Automatic retries are stopped.'
 					: 'Retrying automatically.'
 		const liveStatus = sync.updatedAt
-			? `${shared ? 'Shared by room host' : model.live?.source.kind === 'api' ? 'Companion API' : model.live?.source.kind === 'link' ? 'Game link' : 'Export folder'} · ${model.live?.base ? `${model.live.base.name} · ` : ''}Last accepted update ${DateTime.formatLocal(DateTime.makeUnsafe(sync.updatedAt), { timeStyle: 'medium' })}${model.live ? ` · ${model.live.selected.length} synced container${model.live.selected.length === 1 ? '' : 's'}` : ''} · ${sync.unknown} unmapped item types skipped`
+			? `${shared ? 'Shared by room host' : model.live?.source.kind === 'link' ? 'Game link' : 'Export folder'} · ${model.live?.base ? `${model.live.base.name} · ` : ''}Last accepted update ${DateTime.formatLocal(DateTime.makeUnsafe(sync.updatedAt), { timeStyle: 'medium' })}${model.live ? ` · ${model.live.selected.length} synced container${model.live.selected.length === 1 ? '' : 's'}` : ''} · ${sync.unknown} unmapped item types skipped`
 			: 'Waiting for the first accepted game update…'
 		const canClear =
 			!readOnly &&

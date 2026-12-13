@@ -38,13 +38,13 @@ Exporter 0.1.1 also writes an optional `diagnostics` object. It contains the exp
 
 With the `friend_backpacks` setting on, every other entity with `PlayerState` in the server world adds a `backpack` container with `"friend": true` and `craftingAccessible: false`. Its ID is `backpack:<entity>`, and its name is the character name, else the platform name, else `Player #<entity>`, followed by "'s backpack and action bar". Names are labels, not identities. The traversal is the host's: Generic links, with Virtual links expanded, never the player's own `Inventory` or equipment. Position is ignored. A player without an initialized `InventorySetup`, or with an unreadable linked inventory, is skipped for that scan rather than aborting it. Players never become storage candidates, so diagnostics do not count them as scanned.
 
-The companion accepts `friend` only as `true` on a backpack. The browser counts friends' stacks as owned but lists them under stored sources, never as accessible crafting stock. Its **Include backpack** toggle applies to the host's bag only.
+The browser counts friends' stacks as owned but lists them under stored sources, never as accessible crafting stock. Its **Include backpack** toggle applies to the host's bag only.
 
 The pinned [Quick Stack README](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/mods/quick_stack/README.md) reads carried items for every player on the host, including players without EMF. `world:character_name` (Lua 1.22) and `world:name` are optional: calls run under `pcall`, so the manifest still requires only Lua 1.21.
 
 ## Altar targeting in 0.5.0
 
-Version-1 snapshots optionally include `base`. Its required `id` is the persistent altar GUID and `name` is a coordinate label. The exporter also supplies diagnostic `x`, `y`, `z` and `size: {x, y, z}` values. The browser validates and retains `id` and `name`; the companion validates those fields and passes the original snapshot through unchanged. Older snapshots without `base` keep player-radius semantics.
+Version-1 snapshots optionally include `base`. Its required `id` is the persistent altar GUID and `name` is a coordinate label. The exporter also supplies diagnostic `x`, `y`, `z` and `size: {x, y, z}` values. The browser validates and retains `id` and `name`. Older snapshots without `base` keep player-radius semantics.
 
 F8 opens an EMF window listing active altars within 100 metres of the host, sorted by distance. Selecting a button re-resolves its GUID and saves `altar:<GUID>\n` through `emf.save_world_data`. Choosing player-radius mode saves empty text. The selection changes only after a successful save. `emf.on_world_data` restores it for each world; invalid saved text blocks exports until the user chooses again. Only the GUID persists across worlds. Pending scans retain plain entity IDs within the same session, never ECS proxies.
 
@@ -74,7 +74,7 @@ Evidence at the pinned upstream revision:
 
 ## Workstation containers in 0.4.0
 
-Version 1 also accepts `kind: "workstation"` with a required `workstation` object. Backpack and chest containers have no `workstation` field. Older snapshots without workstation containers remain valid. Both the browser and companion validate the new fields.
+Version 1 also accepts `kind: "workstation"` with a required `workstation` object. Backpack and chest containers have no `workstation` field. Older snapshots without workstation containers remain valid. The browser validates the new fields.
 
 ```json
 {
@@ -111,7 +111,7 @@ Each exported container includes `craftingAccessible`, a boolean. The host backp
 
 The pinned upstream [`InventoryCraftingStock` definition](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/sdk/include/emf/generated/components.hpp#L12884-L12893) and [inventory reference](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/engine_parts/inventory_crafting.md#L70) identify base crafting stock. Its `canReceiveAreaDeposit` field and the dynamic deposit override govern deposits, not crafting access. The exporter does not use those flags to classify stock or infer access from localized chest names.
 
-The field is optional for older exports. The browser treats an older chest without the marker as requiring collection, rather than assuming automatic access. Upgrade the mod for magic-chest classification. Both consumers reject a non-boolean marker.
+The field is optional for older exports. The browser treats an older chest without the marker as requiring collection, rather than assuming automatic access. Upgrade the mod for magic-chest classification. The browser rejects a non-boolean marker.
 
 Live sync retains total ownership and, separately, accessible counts and storage sources for selected, matched items. Graph and Steps cards show **Collect from storage** when total stock covers the item's demand or all planned recipe batches, but accessible stock does not. Details identify quantities to collect and the containers holding them. An actual item shortage does not claim collection alone is sufficient. Moving stock into the backpack or a crafting-stock chest clears the warning without changing total ownership. Paused sync labels warnings as last known, and disconnecting clears this transient access information. Manual inventory counts do not infer container access.
 
@@ -121,11 +121,11 @@ Live sync retains total ownership and, separately, accessible counts and storage
 
 The pinned upstream [component definition](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/sdk/include/emf/generated/components.hpp#L15868-L15888) exposes these fields. Its [world progression notes](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/docs/engine_parts/world_building_daytime.md#L208) distinguish world flame strength from local altar upgrades. A host export on 2026-12-07 contained entity `1024` with `level: 9`, matching the user's displayed flame strength of 9. That sample also had `currentHighestAltarLevel: 4`, which is not flame strength.
 
-During live sync and confirmed manual imports, the browser uses `level` directly when all readings agree on one positive integer. It replaces saved Flame entries with quantity 1 for each catalogued `Flame Level N` through that strength. This includes previous levels so plans do not ask for completed upgrades. Missing, empty, zero, or conflicting readings retain existing Flame progress. The reading is independent of selected containers and backpack inclusion. Altar entries remain unchanged. Manual imports show Flame changes in the replacement review and apply them only after confirmation. Both folder and companion API transports use this contract; mod 0.4.2 needs no update.
+During live sync and confirmed manual imports, the browser uses `level` directly when all readings agree on one positive integer. It replaces saved Flame entries with quantity 1 for each catalogued `Flame Level N` through that strength. This includes previous levels so plans do not ask for completed upgrades. Missing, empty, zero, or conflicting readings retain existing Flame progress. The reading is independent of selected containers and backpack inclusion. Altar entries remain unchanged. Manual imports show Flame changes in the replacement review and apply them only after confirmation. Every live transport uses this contract.
 
 ## Live snapshots in 0.3.0
 
-The `live_export` boolean setting defaults to false and enables either live transport. The `live_transport` select setting has string values `folder` and `api`, with `folder` as the default. Folder mode writes only `export/inventory-live.json` heartbeats. API mode writes only `export/inventory-api.json` heartbeats. Both use the same version-1 snapshot contract and add this object:
+The `live_export` boolean setting defaults to false and enables either live transport. The `live_transport` select setting has string values `folder` and `link`, with `folder` as the default. Folder mode writes only `export/inventory-live.json` heartbeats. Link mode writes only `export/inventory-link.json` heartbeats, which the `planner_link` DLL pushes to the page. Both use the same version-1 snapshot contract and add this object. Versions 0.3.0 to 0.6.0 also had an `api` transport for a Python companion; 0.7.0 removed both, and EMF resets a saved `api` choice to the default.
 
 ```json
 {
@@ -138,9 +138,9 @@ The `live_export` boolean setting defaults to false and enables either live tran
 }
 ```
 
-`session` is a nonempty string. The browser recognizes the format above to recover after a mod reload. Recovery requires an unchanged framework token, explicit world-session number, base ID, and transport, with a strictly higher safe-integer reload generation. Source and transport generations may reset on a reload. Unknown formats still support exact session matching but require reconnecting when they change. The framework token identifies the game process and hosted session. The explicit session number also comes from the framework. An in-memory transport generation increases when switching between active transports, so switching back cannot reuse an earlier session with reset sequences. Neither container entity IDs nor the current timestamp establishes session identity. Sequence starts at zero when the identity changes and increases for each encoded snapshot attempt, including failed writes. It never exceeds JavaScript's maximum safe integer, 9007199254740991. `live.transport` must match the consumer's mode, `folder` or `api`. Manual timestamped exports omit `live`.
+`session` is a nonempty string. The browser recognizes the format above to recover after a mod reload. Recovery requires an unchanged framework token, explicit world-session number, base ID, and transport, with a strictly higher safe-integer reload generation. Source and transport generations may reset on a reload. Unknown formats still support exact session matching but require reconnecting when they change. The framework token identifies the game process and hosted session. The explicit session number also comes from the framework. An in-memory transport generation increases when switching between active transports, so switching back cannot reuse an earlier session with reset sequences. Neither container entity IDs nor the current timestamp establishes session identity. Sequence starts at zero when the identity changes and increases for each encoded snapshot attempt, including failed writes. It never exceeds JavaScript's maximum safe integer, 9007199254740991. `live.transport` must match the planner's connection method, `folder` or `link`. Manual timestamped exports omit `live`.
 
-Version 0.3.1 adds the live slider `live_interval`, from 1 to 60 whole seconds, default 2. Its value is published as `live.intervalSeconds`. Missing interval metadata from an older mod means 2 seconds. Invalid interval metadata is rejected. The browser schedules its next poll using the last successful snapshot's interval and retries failed reads after two seconds. Snapshot expiry is `max(10, intervalSeconds * 3)` seconds for both consumers, with the existing five-second future allowance.
+Version 0.3.1 adds the live slider `live_interval`, from 1 to 60 whole seconds, default 2. Its value is published as `live.intervalSeconds`. Missing interval metadata from an older mod means 2 seconds. Invalid interval metadata is rejected. The browser schedules its next poll using the last successful snapshot's interval and retries failed reads after two seconds. Snapshot expiry is `max(10, intervalSeconds * 3)` seconds, with the existing five-second future allowance.
 
 On the first tick after a Lua load or an effective mode change, both live JSON destinations are opened with `wb`, written as `{"disabled":true}` plus a newline, and closed. This includes disabling live export and starting with live export disabled. Only after both closes succeed may the selected mode publish a valid snapshot. Invalid transport settings behave as disabled. A clear failure blocks publication and retries after two seconds, without scanning inventory on each frame. An old destination that cannot be opened may remain readable until its timestamp expires, but no new-mode snapshot is published while clearing has failed. This ordering prevents simultaneous valid files during a successful mode switch. No sidecar metadata or cross-file reader protocol is needed.
 
@@ -161,54 +161,6 @@ Scheduling uses `os.time()` wall seconds inside `on_tick`. The first eligible se
 Live heartbeat writes open only the selected fixed JSON destination with `wb`, after reading and encoding the complete snapshot. Mode invalidation and the generation reservation are separate writes. The Lua mod makes no rename, network request, subprocess launch, or game mutation. A concurrent reader can observe an empty or partial JSON file, or a Windows sharing violation. The browser must keep its last valid counts and retry. It must accept only the selected transport and connected session or a verified newer reload, apply new sequences, and reject backward sequences within a session or timestamps outside the configured freshness window. A verified reload adopts the new session and its sequence, including zero or a value equal to the previous session's last sequence. A fresh snapshot replaces all item counts even if containers disappear or no items match the catalog. Repeated reads of an unchanged sequence can clear a transient pause or apply a backpack toggle. Other session changes require reconnecting rather than automatic entity-ID reuse.
 
 All live work runs inside a protected call, and repeated identical errors are logged once until a successful snapshot. Ordinary failures remain throttled and do not pause the mod. Watchdog timeouts still pause it. When no world ticks after shutdown, no heartbeat occurs. A nil world, a client world, an inactive session, or a missing local host prevents heartbeats. Mode invalidation can still write tombstones without inventory access. With no further ticks, the old file remains and expires in the browser. This is not an unload callback or a final shutdown write.
-
-## Companion HTTP API in 0.3.0
-
-`companion.py` uses only Python 3's standard library. It starts manually, without EMF or Lua launching a process. `start-companion.cmd` runs it with `py -3`, falling back to `python` when the Windows launcher is absent. Its only inventory input is `export/inventory-api.json`, resolved relative to the installed script's real location, not the working directory. No command-line option changes the input path.
-
-The listener binds IPv4 `127.0.0.1` only. The default port is 43189. `--port N` accepts 0 through 65535; zero chooses an ephemeral port. `--origin ORIGIN` adds an exact HTTP or HTTPS website origin and may be repeated for development. Paths, trailing slashes, credentials, and wildcards are rejected. `https://craft.carneloot.com` is always allowed.
-
-Startup prints the endpoint and a new random 256-bit URL-safe pairing token to the local console. The token lives in process memory, is not accepted as an argument, and changes on every launch. Request logging is disabled, including errors. Tokens must not appear in URLs. The companion sets no cookies and accepts no cookie-based authentication.
-
-The only data route is `GET /v1/inventory`, without a query string. Each request requires exactly one of each header:
-
-```http
-Host: 127.0.0.1:43189
-Origin: https://craft.carneloot.com
-Authorization: Bearer <token from the companion console>
-```
-
-`Host` must exactly match the IPv4 address and the actual listener port, even when port 0 selected that port. Hostnames such as `localhost`, remote names, missing headers, duplicate headers, and other ports are rejected. `Origin` must exactly match an allowed origin. Missing, `null`, wildcard, and prefix-matched origins are not allowed. Authorization uses a constant-time comparison. Requests have no body; nonzero `Content-Length` and `Transfer-Encoding` are rejected.
-
-An allowed browser may send an unauthenticated preflight to `OPTIONS /v1/inventory`, with the same Host and Origin checks:
-
-```http
-Access-Control-Request-Method: GET
-Access-Control-Request-Headers: authorization
-```
-
-A valid preflight returns 204, an exact `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods: GET`, and `Access-Control-Allow-Headers: Authorization`. Only the authorization header is allowed, case-insensitively. A trusted preflight with `Access-Control-Request-Private-Network: true` also receives `Access-Control-Allow-Private-Network: true`. There is no wildcard origin, credential allowance, or preflight cache. Browser local-network permission remains a separate user decision; CORS does not grant it.
-
-Responses have `Cache-Control: no-store`, `Pragma: no-cache`, `Vary: Origin`, `X-Content-Type-Options: nosniff`, and `Connection: close`. Responses to an allowed Origin include its exact `Access-Control-Allow-Origin`, including authentication and availability failures. Conditional headers never produce cached or 304 responses.
-
-| Status | Meaning                                                                                                     |
-| ------ | ----------------------------------------------------------------------------------------------------------- |
-| 200    | The body is the current UTF-8 version-1 live API snapshot, unchanged from the file.                         |
-| 204    | Valid authorization preflight. No body.                                                                     |
-| 400    | Invalid preflight or an unexpected request body.                                                            |
-| 401    | Missing, duplicated, or incorrect Bearer authorization.                                                     |
-| 403    | Missing, duplicated, or untrusted Host or Origin.                                                           |
-| 404    | Any other path, absolute URL target, or query string.                                                       |
-| 405    | A known method other than GET or OPTIONS. Unknown methods return 501.                                       |
-| 503    | The fixed API file is absent, locked, oversized, partial, malformed, stale, disabled, or otherwise invalid. |
-
-Security checks run before route handling, so an untrusted Host or Origin returns 403 even for an invalid path. Error bodies are empty. No static files, write endpoints, shutdown endpoint, or arbitrary commands are exposed.
-
-The maximum file and successful response size is 5 MiB, including whitespace. The reader loads at most 5 MiB plus one byte. It requires valid UTF-8 and JSON without duplicate keys or non-JSON constants. It validates version 1, game `enshrouded`, UTC `exportedAt`, a live session, a nonnegative JavaScript-safe integer sequence, and `live.transport: "api"`. Explicit disabled metadata is rejected. Invalid intervals, snapshots older than `max(10, intervalSeconds * 3)` seconds, or timestamps more than 5 seconds in the future return 503. Language, radius, unique container IDs, names, kinds, item arrays, positive integer quantities, and safe total counts are checked too. No last-known-good response or folder-mode fallback is served. The next valid file recovers without restarting the companion.
-
-The browser still owns review of session changes, increasing sequences, selected-container disappearance, and item mappings. The companion validates each file independently and does not treat repeated reads of one heartbeat as new updates.
-
-Socket operations time out after two seconds. At most eight request threads run, with an eight-connection listener backlog. Excess accepted connections are closed. Responses close the connection rather than retaining keep-alive sockets. Worker threads are daemon threads and are not joined at shutdown, so idle clients cannot hold the process open. Ctrl+C closes the listener without calling `shutdown()` from the serving thread.
 
 ## Read-only inventory traversal
 

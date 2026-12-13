@@ -157,7 +157,7 @@ export const InventorySnapshot = Schema.Struct({
 		Schema.Struct({
 			session: Schema.NonEmptyString,
 			sequence: Count,
-			transport: Schema.optionalKey(Schema.Literals(['folder', 'api', 'link'])),
+			transport: Schema.optionalKey(Schema.Literals(['folder', 'link'])),
 			intervalSeconds: Schema.optionalKey(
 				Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 }))
 			),
@@ -233,7 +233,7 @@ export type InventoryAccess = typeof InventoryAccess.Type
 /**
  * All shareable live observations belong here. Both the local UI and rooms carry
  * this whole value, so new fields do not need a separate room/event mapping.
- * Transport handles, pairing tokens, and container selection stay host-local.
+ * Transport handles and container selection stay host-local.
  */
 export const InventorySync = Schema.Struct({
 	stations: Schema.Array(LiveWorkstation).check(Schema.isMaxLength(2000)),

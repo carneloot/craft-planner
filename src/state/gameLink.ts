@@ -36,7 +36,7 @@ const parseJson = Schema.decodeUnknownEffect(
 /**
  * The page's one connection to the game. The game pushes each snapshot; the
  * planner keeps only the newest and reads it on its own schedule, the same way
- * it reads the folder or companion. Like folder handles, it lives in memory.
+ * it reads the export folder. Like folder handles, it lives in memory.
  */
 interface Connection {
 	fiber: Fiber.Fiber<void> | null

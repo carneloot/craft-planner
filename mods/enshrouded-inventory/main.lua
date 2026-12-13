@@ -3,7 +3,6 @@
 local GENERIC, VIRTUAL = 4, 5
 local EXPORT_DIR = emf.dir .. "\\export\\"
 local LIVE_PATH = EXPORT_DIR .. "inventory-live.json"
-local API_PATH = EXPORT_DIR .. "inventory-api.json"
 local LINK_PATH = EXPORT_DIR .. "inventory-link.json"
 -- The planner_link DLL renames one finished command into place; this mod removes it after reading.
 local COMMAND_PATH = EXPORT_DIR .. "link-command.txt"
@@ -535,7 +534,7 @@ local last_transport, transport_generation = nil, 0
 local function live_tick(world, manual_work)
   local now = os.time()
   local mode = emf.setting("live_export") == true and emf.setting("live_transport") or "disabled"
-  if mode ~= "folder" and mode ~= "api" and mode ~= "link" then mode = "disabled" end
+  if mode ~= "folder" and mode ~= "link" then mode = "disabled" end
   if mode ~= published_mode then
     live_scan = nil
     if retry_at and now >= retry_at - 2 and now < retry_at then return end
@@ -544,7 +543,6 @@ local function live_tick(world, manual_work)
     -- blocks the transition; never publish simultaneously usable files. No rename is
     -- assumed on Windows. Tombstones and partial writes fail snapshot validation.
     write_file(LIVE_PATH, '{"disabled":true}')
-    write_file(API_PATH, '{"disabled":true}')
     write_file(LINK_PATH, '{"disabled":true}')
     published_mode, retry_at = mode, nil
     next_at = nil
@@ -586,7 +584,7 @@ local function live_tick(world, manual_work)
   local json = encode_snapshot(snapshot)
   -- Deliberate in-place write: Windows cannot reliably rename over an open destination.
   -- The browser retains its last valid snapshot and retries transient partial/locked reads.
-  write_file(mode == "api" and API_PATH or mode == "link" and LINK_PATH or LIVE_PATH, json)
+  write_file(mode == "link" and LINK_PATH or LIVE_PATH, json)
   last_error = nil
 end
 

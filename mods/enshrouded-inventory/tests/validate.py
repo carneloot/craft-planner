@@ -6,15 +6,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "main.lua").read_text()
 manifest = json.loads((ROOT / "mod.json").read_text())
 assert manifest["id"] == "planner_inventory"
 assert manifest["version"] == "0.7.0"
-assert 'VERSION = "0.7.0"' in (ROOT / "companion.py").read_text()
-assert (ROOT / "start-companion.cmd").is_file()
 assert manifest["emf"] >= 29 and manifest["depends"]["lua"] == ">=1.21"
 assert (ROOT / manifest["main"]).is_file()
 assert (ROOT / "export" / "README.txt").is_file()
@@ -25,7 +22,7 @@ live_setting = next(s for s in manifest["settings"] if s["key"] == "live_export"
 assert live_setting["type"] == "bool" and live_setting["default"] is False and live_setting["live"] is True
 transport_setting = next(s for s in manifest["settings"] if s["key"] == "live_transport")
 assert transport_setting["type"] == "select" and transport_setting["default"] == "folder"
-assert transport_setting["options"] == ["folder", "api", "link"] and transport_setting["live"] is True
+assert transport_setting["options"] == ["folder", "link"] and transport_setting["live"] is True
 interval_setting = next(s for s in manifest["settings"] if s["key"] == "live_interval")
 assert interval_setting["type"] == "slider" and interval_setting["live"] is True
 assert [interval_setting[key] for key in ["min", "max", "step", "default"]] == [1, 60, 1, 2]
@@ -110,7 +107,7 @@ for snapshot in snapshots:
     else:
         assert set(snapshot["live"]) == {"session", "sequence", "transport", "intervalSeconds"}
         assert type(snapshot["live"]["intervalSeconds"]) is int and 1 <= snapshot["live"]["intervalSeconds"] <= 60
-        assert snapshot["live"]["transport"] in {"folder", "api"}
+        assert snapshot["live"]["transport"] in {"folder", "link"}
         assert isinstance(snapshot["live"]["session"], str) and snapshot["live"]["session"]
         assert type(snapshot["live"]["sequence"]) is int and 0 <= snapshot["live"]["sequence"] <= 2**53 - 1
     assert isinstance(snapshot["containers"], list)
@@ -190,7 +187,7 @@ times = [datetime.datetime.fromisoformat(s["exportedAt"].replace("Z", "+00:00"))
 assert times[0].timestamp() == 1798761599, "heartbeat UTC must match the mocked wall clock"
 assert [(b - a).total_seconds() for a, b in zip(times, times[1:])] == [2, 2, 2]
 print("Independent live JSON checks passed: heartbeat, 2-second spacing, disappearing IDs, world/reload identities, safe sequences and failure recovery")
-assert [s["live"]["transport"] for s in live[11:14]] == ["api", "folder", "api"]
+assert [s["live"]["transport"] for s in live[11:14]] == ["link", "folder", "link"]
 assert [s["live"]["sequence"] for s in live[11:14]] == [0, 0, 0]
 assert len({s["live"]["session"] for s in live[11:14]}) == 3, "switching back must not reuse a session with reset sequences"
 print("Transport checks passed: fresh other-mode invalidation, disabled tombstones, locked-file refusal and recovery")
@@ -200,4 +197,3 @@ assert [s["live"]["sequence"] for s in live[-5:]] == [1, 2, 3, 4, 5]
 interval_times = [datetime.datetime.fromisoformat(s["exportedAt"].replace("Z", "+00:00")) for s in live[-5:]]
 assert [(b - a).total_seconds() for a, b in zip(interval_times, interval_times[1:])] == [60, 0, 1, 6]
 print("Configurable interval checks passed: 1/60-second boundaries, immediate live changes, stable session and invalid settings")
-subprocess.run([sys.executable, "-B", str(ROOT / "tests" / "test_companion.py"), "-v"], check=True)

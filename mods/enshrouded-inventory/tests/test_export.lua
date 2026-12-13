@@ -207,8 +207,7 @@ emf = setmetatable({
 }, {__index = function(_, key) error("Unapproved emf API: " .. key) end})
 
 io.open = function(path, mode)
-  local live = path == emf.dir .. "\\export\\inventory-live.json" or path == emf.dir .. "\\export\\inventory-api.json"
-    or path == emf.dir .. "\\export\\inventory-link.json"
+  local live = path == emf.dir .. "\\export\\inventory-live.json" or path == emf.dir .. "\\export\\inventory-link.json"
   local generation = path == emf.dir .. "\\export\\inventory-live-generation.txt"
   local command_file = path == emf.dir .. "\\export\\link-command.txt"
   assert(not command_file or mode == "rb", "the mod must never write planner commands")
@@ -340,7 +339,7 @@ io.stderr:write(string.format("Lua mock checks passed: 3 snapshots, timestamp co
 
 -- Live mode executes the same entry point; every emitted line is independently parsed by Python.
 local live_path = emf.dir .. "\\export\\inventory-live.json"
-local api_path = emf.dir .. "\\export\\inventory-api.json"
+local link_file = emf.dir .. "\\export\\inventory-link.json"
 local generation_path = emf.dir .. "\\export\\inventory-live-generation.txt"
 local tombstone = '{"disabled":true}\n'
 local live_count = 0
@@ -358,8 +357,7 @@ local function step(delta, expected)
   assert(pcall(tick, world), "live callback escaped and would pause the mod")
   in_callback = false
   if expected then
-    local expected_path = current.live_transport == "api" and api_path
-      or current.live_transport == "link" and emf.dir .. "\\export\\inventory-link.json" or live_path
+    local expected_path = current.live_transport == "link" and link_file or live_path
     assert(output and output ~= tombstone and last_path == expected_path, logs[#logs])
     assert(scans == before + 1, "heartbeat must scan exactly once")
     live_count = live_count + 1
@@ -376,7 +374,7 @@ local disabled_scans = scans
 for _ = 1, 120 do step(0, false) end
 assert(scans == disabled_scans, "default disabled must not scan")
 local before = scans
-assert(files[live_path] == tombstone and files[api_path] == tombstone and next(reads) == nil,
+assert(files[live_path] == tombstone and files[link_file] == tombstone and next(reads) == nil,
   "default disabled must invalidate previous live files without reading inventory")
 assert(opens == 0, "disabled must not rewrite tombstones each frame")
 current.live_export = true
@@ -415,14 +413,14 @@ for _, failure in ipairs({"open_error", "write_error", "write_throw", "close_err
   current[failure], current.log_error = nil, nil
   step(2, true)
 end
-current.live_export = false; step(2, false); assert(opens == 3)
-assert(files[live_path] == tombstone and files[api_path] == tombstone)
+current.live_export = false; step(2, false); assert(opens == 2)
+assert(files[live_path] == tombstone and files[link_file] == tombstone)
 current.live_export = true
 step(-20, false) -- wall clock rollback must rebase, not scan in a loop or wait for the old deadline
 step(1, false); step(1, true)
 
 -- Generation state cannot silently reuse a reload identity after permission/corruption failures.
-reload(); current.generation_read_error = true; step(2, false); assert(opens == 3)
+reload(); current.generation_read_error = true; step(2, false); assert(opens == 2)
 current.generation_read_error = nil; files[generation_path] = "partial"
 step(2, false); assert(opens == 0)
 files[generation_path] = "generation:9007199254740991:end\n"; step(2, false); assert(opens == 0)
@@ -453,28 +451,28 @@ current.components[7].InventorySetup.isInitialized = true
 current.radius = 101; step(2, false); assert(opens == 0)
 current.radius = 5
 -- Switching invalidates a still-fresh previous-mode heartbeat before any new one.
-current.live_transport = "api"; step(0, true)
-assert(files[live_path] == tombstone and files[api_path] ~= tombstone)
-local api_snapshot = files[api_path]
+current.live_transport = "link"; step(0, true)
+assert(files[live_path] == tombstone and files[link_file] ~= tombstone)
+local switched_snapshot = files[link_file]
 current.live_transport = "folder"; step(0, true)
-assert(files[api_path] == tombstone and files[live_path] ~= tombstone)
+assert(files[link_file] == tombstone and files[live_path] ~= tombstone)
 local folder_snapshot = files[live_path]
--- Locked old destination: no API snapshot may be published, and retries are throttled.
-current.live_transport = "api"; current.open_error = true; current.failure_path = live_path
+-- Locked old destination: no link snapshot may be published, and retries are throttled.
+current.live_transport = "link"; current.open_error = true; current.failure_path = live_path
 step(0, false)
-assert(files[live_path] == folder_snapshot and files[api_path] == tombstone)
+assert(files[live_path] == folder_snapshot and files[link_file] == tombstone)
 for _ = 1, 60 do step(0, false); assert(opens == 0) end
 current.open_error, current.failure_path = nil, nil
 step(2, true)
-assert(files[live_path] == tombstone and files[api_path] ~= api_snapshot)
+assert(files[live_path] == tombstone and files[link_file] ~= switched_snapshot)
 current.live_export = false; step(0, false)
-assert(files[live_path] == tombstone and files[api_path] == tombstone)
+assert(files[live_path] == tombstone and files[link_file] == tombstone)
 current.live_export = true; current.live_transport = "invalid"; step(0, false)
 assert(opens == 0, "unknown transport must stay disabled")
 -- Both boundaries and live changes keep the session while changing scan cadence.
-current.live_transport = "api"; current.live_interval = 60; step(0, true)
-local slow_snapshot = files[api_path]
-step(59, false); assert(files[api_path] == slow_snapshot)
+current.live_transport = "link"; current.live_interval = 60; step(0, true)
+local slow_snapshot = files[link_file]
+step(59, false); assert(files[link_file] == slow_snapshot)
 step(1, true)
 current.live_interval = 1; step(0, true)
 step(0, false); step(1, true)
@@ -761,17 +759,17 @@ now = now + 2
 bounded_call(tick)
 assert(files[live_path] == complete)
 -- A destination switch must discard the in-progress folder scan.
-current.live_transport = "api"
+current.live_transport = "link"
 bounded_call(tick)
-assert(files[live_path] == tombstone and files[api_path] == tombstone)
-local api_complete = finish_bounded(api_path)
-assert(api_complete:find('"transport":"api"', 1, true))
+assert(files[live_path] == tombstone and files[link_file] == tombstone)
+local link_complete = finish_bounded(link_file)
+assert(link_complete:find('"transport":"link"', 1, true))
 now = now + 2
 bounded_call(tick)
 current.live_export = false
 bounded_call(tick)
 for _ = 1, 100 do bounded_call(tick) end
-assert(files[live_path] == tombstone and files[api_path] == tombstone)
+assert(files[live_path] == tombstone and files[link_file] == tombstone)
 
 -- Never finish a manual job using another world's/source's IDs or old radius.
 for _, change in ipairs({"world", "source", "host", "radius"}) do
@@ -900,7 +898,7 @@ current.live_export, current.live_transport = true, "link"
 reload()
 step(0, true)
 local link_snapshot = files[link_path]
-assert(files[live_path] == tombstone and files[api_path] == tombstone, "link mode must invalidate the other files")
+assert(files[live_path] == tombstone, "link mode must invalidate the folder file")
 assert(link_snapshot:find('"transport":"link"', 1, true) and link_snapshot:find(":link:", 1, true))
 local altars_json = link_snapshot:match('"altars":(%b[])')
 local listed = {}

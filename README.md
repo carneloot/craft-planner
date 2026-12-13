@@ -71,7 +71,7 @@ Files are read in your browser, without uploading them. An export has a version,
 
 ### Keep inventory in sync while hosting
 
-Live sync has three connection methods, selected with **Live transport** in the mod settings. All use the same host-only inventory snapshots and run with the game and browser on the same PC. The companion option requires mod 0.3.0 or later.
+Live sync has two connection methods, selected with **Live transport** in the mod settings. Both use the same host-only inventory snapshots and run with the game and browser on the same PC. Mod 0.7.0 removed the Python companion API; the game link replaces it.
 
 For **Game link** (mod 0.6.0 and the `planner_link` DLL mod), nothing needs setting up:
 
@@ -83,27 +83,18 @@ With `planner_link` 0.2.0, **Details** in the live sync panel also shows **Game 
 
 The link is two-way. In **Details**, **Base** lists every altar the game found, so you can choose your base without pressing F8, and **Sync now** asks the game to scan at once. The game also shows up to eight materials the current plan still needs to gather, such as `Coal 0 / 40`, until the page closes. Turn this list off or move it in the `planner_link` mod settings.
 
-`planner_link` is a native EMF mod: it runs a WebSocket server on `127.0.0.1:43190` inside the game and accepts only pages from `https://craft.carneloot.com` (plus development origins listed in its settings), in place of a pairing token. It forwards the Lua mod's `inventory-link.json` snapshots to the page and hands page commands to the Lua mod as `link-command.txt`, which accepts `sync` and altars from its last scan. Native code runs in the game process, so a crash in it can close the game, unlike a Lua error. It has automated socket tests but has not been tested in the game yet. `bun run package:mod` cross-compiles it with MinGW-w64 (`x86_64-w64-mingw32-g++`); without the compiler, local builds package the Lua mod alone and CI fails.
+`planner_link` is a native EMF mod: it runs a WebSocket server on `127.0.0.1:43190` inside the game and accepts only pages from `https://craft.carneloot.com` (plus development origins listed in its settings), so it needs no pairing token. It forwards the Lua mod's `inventory-link.json` snapshots to the page and hands page commands to the Lua mod as `link-command.txt`, which accepts `sync` and altars from its last scan. Native code runs in the game process, so a crash in it can close the game, unlike a Lua error. It has automated socket tests but has not been tested in the game yet. `bun run package:mod` cross-compiles it with MinGW-w64 (`x86_64-w64-mingw32-g++`); without the compiler, local builds package the Lua mod alone and CI fails.
 
-The older methods remain available:
-
-For **Export folder**, no companion process is needed:
+The older **Export folder** method remains available:
 
 1. Enable **Live inventory export** and select `folder` as the live transport in EMF's mod settings while hosting your world.
 2. In **Inventory → Set up live sync**, select **Export folder** and click **Choose export folder**. Select `<Enshrouded>\emf\mods\planner_inventory\export\` and allow read access. Direct folder access needs desktop Chrome or Edge on HTTPS.
 3. Select the containers to track and review item matches, as for a manual import.
 4. Click **Review replacement**, then **Start live sync**. The planner reads `inventory-live.json` at the configured interval and replaces counts automatically, even with the inventory modal closed.
 
-For **Companion API**, install Python 3 and keep the companion window running:
+With mod 0.3.1, set **Live sync interval (seconds)** to a whole number from 1 to 60 in EMF's Mods tab. The default is 2 seconds. Both transports advertise this interval to the browser, and the game link can change it from the planner. A live setting change publishes an immediate heartbeat without changing sessions. The browser adopts the new interval on its next poll, which may still wait for the previous interval. Failed reads retry after two seconds.
 
-1. Enable live export and select `api` as the live transport in EMF's mod settings.
-2. Double-click `start-companion.cmd` in the installed `planner_inventory` mod folder. Lua cannot launch processes, so the companion must be started separately.
-3. In **Inventory → Set up live sync**, select **Companion API**. Paste the pairing token printed in the companion window and click **Connect to companion**. Allow local-network access if the browser asks. The default port is 43189; use the port shown in the companion window if you changed it.
-4. Review containers and item matches, then start live sync. The companion reads only `inventory-api.json` and serves it on this PC's loopback interface, with no LAN or internet listener. The browser follows the configured interval. The token stays in memory and changes whenever the companion restarts.
-
-With mod 0.3.1, set **Live sync interval (seconds)** to a whole number from 1 to 60 in EMF's Mods tab. The default is 2 seconds. Both transports advertise this interval to the browser. A live setting change publishes an immediate heartbeat without changing sessions. The browser adopts the new interval on its next poll, which may still wait for the previous interval. Failed reads retry after two seconds.
-
-The companion accepts the official planner origin and requires the pairing token. Development origins must be explicitly allowed when launching it; see the [mod instructions](mods/enshrouded-inventory/README.md). It provides no game commands or write endpoints. Changing the mod's connection method stops the previous transport; disconnect the planner and choose the matching method to reconnect. Manual timestamped imports remain available in either mode.
+Changing the mod's connection method stops the previous transport; disconnect the planner and choose the matching method to reconnect. Manual timestamped imports remain available in either mode.
 
 With mod 0.5.0, press **F8** near your main altar to select it before connecting. The choice persists for that world. Altar mode tracks all supported storage in that base and discovers new chests and automated workstations automatically, even when you leave. The picker also offers **Use player radius instead**. Changing the source requires disconnecting and reviewing a new connection; an unavailable altar never falls back to following you. Radius mode still tracks only selected containers, so new chests need a new selection.
 
@@ -113,11 +104,11 @@ Missing or partially written files, revoked permissions, and stale snapshots pau
 
 Crafting an intermediate item updates the plan from actual counts on the next sync. Owned intermediates reduce the ingredients still required, and manual craft recording stays disabled to prevent double counting. Mod 0.4.0 includes selected automated workstations' stored inputs and completed, uncollected outputs. Unfinished output never counts as owned. With **Include backpack** off, items you carry do not count until you store them in a selected container. Targets are desired totals, not a history of items crafted.
 
-Selected workstation production states appear in Inventory, with a crafting count beside Gather. Known running and paused recipes show their output names. Matching Graph and Steps cards show a separate striped activity bar, alongside the owned-quantity bar. The activity bar indicates crafting or paused production, not a measured completion percentage. Open a graph card to see its stations. Paused production and stale sync have distinct labels. Matching uses the output item, not the exact recipe variant. Unknown recipe IDs remain visible in Inventory without guessing. Queues and remaining-time estimates are unavailable. See [workstation setup and limitations](mods/enshrouded-inventory/README.md#sync-workstation-storage-and-production-states). Upgrade both the mod and companion before reconnecting to select stations.
+Selected workstation production states appear in Inventory, with a crafting count beside Gather. Known running and paused recipes show their output names. Matching Graph and Steps cards show a separate striped activity bar, alongside the owned-quantity bar. The activity bar indicates crafting or paused production, not a measured completion percentage. Open a graph card to see its stations. Paused production and stale sync have distinct labels. Matching uses the output item, not the exact recipe variant. Unknown recipe IDs remain visible in Inventory without guessing. Queues and remaining-time estimates are unavailable. See [workstation setup and limitations](mods/enshrouded-inventory/README.md#sync-workstation-storage-and-production-states). Upgrade the mod before reconnecting to select stations.
 
 Mod 0.4.1 also exports crafting-stock capability. Live Graph and Steps cards show **Collect from storage** when you own enough but some required stock is in normal chests or workstations rather than your backpack or crafting-stock chests. Details show quantities and source containers. Total ownership does not change. This is not a guarantee of recipe-specific or cross-base access. Upgrade the mod for magic-chest classification, since older exports conservatively treat all chests as requiring collection.
 
-Disconnecting retains the last good inventory and restores manual controls. Reloading the page or leaving the game planner stops sync and discards the folder handle or API token from app memory. Select the folder or pair with the companion again to reconnect. Browsers can delay polling in background tabs, so the configured interval is a target, not a guaranteed deadline. No game files are uploaded.
+Disconnecting retains the last good inventory and restores manual controls. Reloading the page or leaving the game planner stops sync and discards the folder handle from app memory. The game link reconnects by itself; select the folder again to reconnect in folder mode. Browsers can delay polling in background tabs, so the configured interval is a target, not a guaranteed deadline. No game files are uploaded.
 
 ## Adding a game
 

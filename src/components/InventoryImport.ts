@@ -43,10 +43,7 @@ const ImportMessage = UiSchema.TaggedEnum({
 	ChangedStage: { stage: Stage },
 	ChangedPage: { page: Schema.Number },
 	PickedFile: { file: Schema.NullOr(Schema.instanceOf(File)) },
-	ChangedTransport: { transport: Schema.Literals(['link', 'folder', 'api']) },
-	ChangedPort: { value: Schema.String },
-	ChangedToken: { value: Schema.String },
-	ConnectedApi: {},
+	ChangedTransport: { transport: Schema.Literals(['link', 'folder']) },
 	PickedFolder: {},
 	ReadLive: {
 		request: Schema.Number,
@@ -108,33 +105,6 @@ const ChooseInventoryFolder = Command.make(
 		)
 )
 
-const ConnectInventoryApi = Command.make(
-	'ConnectInventoryApi',
-	{
-		args: {
-			source: InventorySource,
-			gameId: GameId,
-			request: Schema.Number,
-		},
-	},
-	({ source, gameId, request }) =>
-		readLiveInventory(source, gameId).pipe(
-			Effect.map((snapshot) =>
-				ImportMessage.ReadLive({ request, source, snapshot, error: '' })
-			),
-			Effect.catch((error) =>
-				Effect.succeed(
-					ImportMessage.ReadLive({
-						request,
-						source: null,
-						snapshot: null,
-						error,
-					})
-				)
-			)
-		)
-)
-
 export class ReadInventory extends Command.Service<ReadInventory>()(
 	'inventory/ReadInventory',
 	{
@@ -179,9 +149,7 @@ export const InventoryImport = Html.component({
 		loading: Schema.Boolean,
 		request: Schema.Number,
 		fileKey: Schema.Number,
-		transport: Schema.Literals(['link', 'folder', 'api']),
-		port: Schema.String,
-		token: Schema.String,
+		transport: Schema.Literals(['link', 'folder']),
 		source: Schema.NullOr(InventorySource),
 	}),
 	message: ImportMessage,
@@ -211,8 +179,6 @@ export const InventoryImport = Html.component({
 		request: 0,
 		fileKey: 0,
 		transport: 'link' as const,
-		port: '43189',
-		token: '',
 		source: null,
 	}),
 	subscriptions: ({ model, props }) => [
@@ -261,50 +227,7 @@ export const InventoryImport = Html.component({
 					selected: [],
 					fileName: '',
 					error: '',
-					token: '',
 				})
-			case 'ChangedPort':
-				return $.evolve({
-					port: message.value,
-					snapshot: null,
-					source: null,
-					selected: [],
-					error: '',
-				})
-			case 'ChangedToken':
-				return $.evolve({
-					token: message.value,
-					snapshot: null,
-					source: null,
-					selected: [],
-					error: '',
-				})
-			case 'ConnectedApi': {
-				const port = Number($.model.port)
-				if (
-					$.model.loading ||
-					!$.model.token.trim() ||
-					!Number.isInteger(port) ||
-					port < 1 ||
-					port > 65535
-				)
-					return $.model
-				const request = $.model.request + 1
-				return $.evolve({
-					request,
-					loading: true,
-					snapshot: null,
-					source: null,
-					selected: [],
-					error: '',
-				}).run(
-					ConnectInventoryApi.make({
-						source: { kind: 'api', port, token: $.model.token.trim() },
-						gameId: $.props.gameId,
-						request,
-					})
-				)
-			}
 			case 'PickedFolder': {
 				const request = $.model.request + 1
 				return $.evolve({
@@ -328,9 +251,7 @@ export const InventoryImport = Html.component({
 							? message.source.folder.name
 							: message.source?.kind === 'link'
 								? 'Game link'
-								: message.source
-									? 'Local companion API'
-									: '',
+								: '',
 					error: message.error,
 					loading: false,
 				})
@@ -387,7 +308,6 @@ export const InventoryImport = Html.component({
 				return $.evolve({
 					stage: 'containers',
 					source: null,
-					token: '',
 					snapshot: null,
 					selected: [],
 					fileName: '',
@@ -555,7 +475,7 @@ export const InventoryImport = Html.component({
 						h.p
 							.class('text-sm text-muted-foreground')
 							.children(
-								'Replacing or live syncing inventory shares the counts with everyone in this room. Files and pairing tokens stay in this browser.'
+								'Replacing or live syncing inventory shares the counts with everyone in this room. Files stay in this browser.'
 							),
 					h.a
 						.attrs({
@@ -576,7 +496,7 @@ export const InventoryImport = Html.component({
 							h.legend
 								.class('mb-1 text-sm font-medium')
 								.children('Connection method'),
-							(['link', 'folder', 'api'] as const).map((transport) =>
+							(['link', 'folder'] as const).map((transport) =>
 								h.label
 									.class(
 										'flex min-h-11 cursor-pointer items-center gap-2 text-sm'
@@ -593,11 +513,7 @@ export const InventoryImport = Html.component({
 												'change',
 												ImportMessage.ChangedTransport({ transport })
 											),
-										transport === 'link'
-											? 'Game link'
-											: transport === 'folder'
-												? 'Export folder'
-												: 'Companion API'
+										transport === 'link' ? 'Game link' : 'Export folder'
 									)
 							)
 						),
@@ -619,68 +535,7 @@ export const InventoryImport = Html.component({
 						h.p
 							.class('text-sm text-muted-foreground')
 							.children(
-								'Folder access requires desktop Chrome or Edge on HTTPS. You can use Companion API or manual snapshot import instead.'
-							),
-					h.props.live &&
-						model.transport === 'api' &&
-						h.form
-							.class('flex flex-col gap-3')
-							.on('submit', ImportMessage.ConnectedApi(), {
-								preventDefault: true,
-							})
-							.children(
-								h.p
-									.class('text-sm text-muted-foreground')
-									.children(
-										'Set the mod to Companion API and run start-companion.cmd from the installed mod folder. Paste the pairing token shown in its window. Allow local-network access if your browser asks.'
-									),
-								h.label
-									.attr('for', 'inventory-api-port')
-									.class('text-sm font-medium')
-									.children('Companion port'),
-								Input(h, {
-									id: 'inventory-api-port',
-									type: 'number',
-									value: model.port,
-									min: 1,
-									max: 65535,
-									step: 1,
-									required: true,
-									disabled: model.loading,
-									onInput: (value) => ImportMessage.ChangedPort({ value }),
-								}),
-								h.label
-									.attr('for', 'inventory-api-token')
-									.class('text-sm font-medium')
-									.children('Pairing token'),
-								Input(h, {
-									id: 'inventory-api-token',
-									type: 'password',
-									value: model.token,
-									autoComplete: 'off',
-									required: true,
-									maxLength: 256,
-									disabled: model.loading,
-									onInput: (value) => ImportMessage.ChangedToken({ value }),
-								}),
-								h.p
-									.class('text-xs text-muted-foreground')
-									.children(
-										'Connects only to this PC. The token is kept in memory until you disconnect or leave the planner.'
-									),
-								FluidButton(h, {
-									type: 'submit',
-									children: model.loading
-										? 'Connecting…'
-										: 'Connect to companion',
-									variant: 'secondary',
-									disabled:
-										model.loading ||
-										!model.token.trim() ||
-										!Number.isInteger(Number(model.port)) ||
-										Number(model.port) < 1 ||
-										Number(model.port) > 65535,
-								})
+								'Folder access requires desktop Chrome or Edge on HTTPS. Use the game link or manual snapshot import instead.'
 							),
 					!h.props.live &&
 						h.label

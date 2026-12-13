@@ -327,7 +327,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 			],
 			[
 				'different transport',
-				'2a6987588ee01d23-1:1:12:api:1:source:1',
+				'2a6987588ee01d23-1:1:12:link:1:source:1',
 				'main-altar',
 			],
 			[
@@ -698,9 +698,9 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 	'Live inventory',
 	(it) => {
-		it.effect.each(['folder', 'api'] as const)(
-			'syncs %s flame progress at connection and on later polls without changing altar progress',
-			(transport) =>
+		it.effect(
+			'syncs flame progress at connection and on later polls without changing altar progress',
+			() =>
 				Effect.gen(function* () {
 					const registry = yield* AtomRegistry.AtomRegistry
 					registry.set(localPlans(game.id), {
@@ -709,16 +709,13 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					})
 					let current: InventorySnapshot = {
 						...snapshot,
-						live: { session: 'world-a:load-1', sequence: 1, transport },
+						live: {
+							session: 'world-a:load-1',
+							sequence: 1,
+							transport: 'folder',
+						},
 						diagnostics: { serverProgress: { '1024': { level: 9 } } },
 					}
-					vi.stubGlobal(
-						'fetch',
-						async () =>
-							new Response(JSON.stringify(current), {
-								headers: { 'Content-Type': 'application/json' },
-							})
-					)
 					vi.stubGlobal(
 						'showDirectoryPicker',
 						async (): Promise<InventoryFolder> => ({
@@ -756,16 +753,7 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					yield* p.click(button('Set up live sync'))
 					// The game link is the default; these tests read a folder.
 					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
-					if (transport === 'api') {
-						yield* p.click(HtmlLocator.role('radio', { name: 'Companion API' }))
-						yield* p.type(
-							HtmlLocator.label('Pairing token'),
-							'test-pairing-token'
-						)
-						yield* p.click(button('Connect to companion'))
-					} else {
-						yield* p.click(button('Choose export folder'))
-					}
+					yield* p.click(button('Choose export folder'))
 					expect(
 						registry.get(SavedPlans.family(game.id)).inventory[
 							itemId('progress:flame:9')
@@ -782,7 +770,11 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					current = {
 						...current,
 						exportedAt: '1970-01-01T00:00:02Z',
-						live: { session: 'world-a:load-1', sequence: 2, transport },
+						live: {
+							session: 'world-a:load-1',
+							sequence: 2,
+							transport: 'folder',
+						},
 						diagnostics: { serverProgress: { '1024': { level: 4 } } },
 					}
 					yield* TestClock.adjust('2 seconds')
@@ -795,7 +787,11 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					current = {
 						...current,
 						exportedAt: '1970-01-01T00:00:04Z',
-						live: { session: 'world-a:load-1', sequence: 3, transport },
+						live: {
+							session: 'world-a:load-1',
+							sequence: 3,
+							transport: 'folder',
+						},
 						diagnostics: { serverProgress: {} },
 					}
 					yield* TestClock.adjust('2 seconds')
@@ -1673,151 +1669,6 @@ layer(uiLayer(saved, '/enshrouded'), { buildPerTest: true })(
 					expect(
 						registry.get(SavedPlans.family(game.id)).inventory[itemId('Ore')]
 					).toBe(12)
-				})
-		)
-
-		it.effect(
-			'pairs with the companion, polls without folder access, and retains counts across API outages',
-			() =>
-				Effect.gen(function* () {
-					const registry = yield* AtomRegistry.AtomRegistry
-					let status = 401
-					let current: InventorySnapshot = {
-						...snapshot,
-						live: {
-							session: 'world-a:load-1',
-							sequence: 1,
-							transport: 'folder',
-						},
-					}
-					let hanging = false
-					vi.stubGlobal('showDirectoryPicker', undefined)
-					vi.stubGlobal(
-						'fetch',
-						async (url: string | URL, options: RequestInit) => {
-							expect(String(url)).toBe('http://127.0.0.1:43189/v1/inventory')
-							expect(new Headers(options.headers).get('Authorization')).toBe(
-								'Bearer test-pairing-token'
-							)
-							expect([...new Headers(options.headers).keys()]).toEqual([
-								'authorization',
-							])
-							expect(options.credentials).toBe('omit')
-							expect(options.redirect).toBe('error')
-							if (hanging) return new Promise<Response>(() => {})
-							return new Response(
-								status === 200 ? JSON.stringify(current) : null,
-								{
-									status,
-									headers: {
-										'Content-Type': 'application/json; charset=utf-8',
-									},
-								}
-							)
-						}
-					)
-					const p = yield* HtmlPlay.make(App, Router.props(AppRoute))
-					yield* closeDetails(p)
-					yield* follow(p, link('Inventory'))
-					yield* closeDetails(p)
-					yield* p.click(button('Set up live sync'))
-					// The game link is the default; these tests read a folder.
-					yield* p.click(HtmlLocator.role('radio', { name: 'Export folder' }))
-					yield* p.click(HtmlLocator.role('radio', { name: 'Companion API' }))
-					yield* p.type(
-						HtmlLocator.label('Pairing token'),
-						'test-pairing-token'
-					)
-					yield* p.click(button('Connect to companion'))
-					yield* p
-						.expect(HtmlLocator.role('alert'))
-						.toHaveText(/Pairing token rejected/)
-					expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
-					status = 200
-					yield* p.click(button('Connect to companion'))
-					yield* p
-						.expect(HtmlLocator.role('alert'))
-						.toHaveText(/different connection method/)
-					expect(registry.get(SavedPlans.family(game.id))).toEqual(saved)
-					current = {
-						...snapshot,
-						live: { session: 'world-a:load-1', sequence: 1, transport: 'api' },
-						containers: snapshot.containers.slice(0, 2),
-					}
-					yield* p.click(button('Connect to companion'))
-					yield* p.click(button('OK'))
-					yield* p
-						.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
-						.toHaveValue('9')
-					yield* closeDetails(p)
-					yield* p.expect(button('Clear inventory')).toBeDisabled()
-					yield* closeDetails(p)
-					yield* p.expect(button('Import inventory')).toBeDisabled()
-					yield* details(p)
-					yield* p.change(
-						HtmlLocator.role('checkbox', { name: 'Include backpack' }),
-						{ checked: false }
-					)
-					yield* p
-						.expect(HtmlLocator.role('spinbutton', { name: 'Ore inventory' }))
-						.toHaveValue('7')
-					yield* closeDetails(p)
-					yield* follow(p, link('Planner'))
-					status = 503
-					yield* TestClock.adjust('2 seconds')
-					yield* p.expect(Locator.text('Live sync paused')).toExist()
-					expect(
-						registry.get(SavedPlans.family(game.id)).inventory[itemId('Ore')]
-					).toBe(7)
-					status = 200
-					current = {
-						...snapshot,
-						exportedAt: '1970-01-01T00:00:04Z',
-						live: { session: 'world-a:load-1', sequence: 2, transport: 'api' },
-						containers: current.containers.map((c) =>
-							c.id === 'chest'
-								? {
-										...c,
-										items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 3 }],
-									}
-								: c
-						),
-					}
-					yield* TestClock.adjust('2 seconds')
-					yield* p.expect(Locator.text('Live sync connected')).toExist()
-					expect(registry.get(SavedPlans.family(game.id)).inventory).toEqual({
-						Ore: 3,
-						'progress:flame:3': 1,
-					})
-					hanging = true
-					yield* TestClock.adjust('7 seconds')
-					yield* closeDetails(p)
-					yield* follow(p, link('Inventory'))
-					yield* p
-						.expect(
-							Locator.text('The companion did not respond within five seconds.')
-						)
-						.toExist()
-					expect(
-						registry.get(SavedPlans.family(game.id)).inventory[itemId('Ore')]
-					).toBe(3)
-					yield* closeDetails(p)
-					yield* p.expect(button('Clear inventory')).toBeDisabled()
-					yield* details(p)
-					yield* p.click(button('Disconnect live sync'))
-					yield* closeDetails(p)
-					yield* p.expect(button('Clear inventory')).toBeDisabled(false)
-					yield* closeDetails(p)
-					yield* p.click(button('Clear inventory'))
-					yield* p.click(button('Keep inventory'))
-					current = { ...snapshot, exportedAt: '1970-01-01T00:00:06Z' }
-					yield* TestClock.adjust('2 seconds')
-					expect(
-						registry.get(SavedPlans.family(game.id)).inventory[itemId('Ore')]
-					).toBe(3)
-					expect(
-						localStorage.getItem(`craft-planner:2:${game.id}`)
-					).not.toContain('test-pairing-token')
 				})
 		)
 

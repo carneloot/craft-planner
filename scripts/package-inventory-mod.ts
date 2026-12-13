@@ -10,8 +10,6 @@ const output = new URL('../public/downloads/', import.meta.url)
 const files = [
 	'mod.json',
 	'main.lua',
-	'companion.py',
-	'start-companion.cmd',
 	'README.md',
 	'API.md',
 	'export/README.txt',

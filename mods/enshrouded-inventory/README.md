@@ -10,7 +10,7 @@ The host has reported successful altar targeting and inventory scanning while fa
 
 1. Back up your saves before installing any framework or mod.
 2. Install [EMF](https://github.com/matenm/emf-enshrouded) using its installation instructions for your game build. Use an EMF release with API 29 or later and the `lua` host version 1.21 or later.
-3. Copy this directory into `<Enshrouded>\emf\mods\planner_inventory\`. Keep `mod.json`, `main.lua`, `companion.py`, `start-companion.cmd`, and the `export` subdirectory together. The installed folder name is `planner_inventory`, even though this repository calls it `enshrouded-inventory`.
+3. Copy this directory into `<Enshrouded>\emf\mods\planner_inventory\`. Keep `mod.json`, `main.lua`, and the `export` subdirectory together. The installed folder name is `planner_inventory`, even though this repository calls it `enshrouded-inventory`.
 4. Start the game and enable **Craft Planner inventory export** and **lua** in EMF's Mods tab.
 5. Host your world. Do not join someone else's world or use a dedicated server for this exporter.
 
@@ -69,11 +69,11 @@ Scans now read containers over multiple callbacks, not at one instant. Avoid mov
 
 ## Keep inventory counts live
 
-Version 0.3.0 supports two live transports. **Live inventory export** is the master switch and is off by default. **Live transport** defaults to `folder`. Both modes use the same read-only inventory scan while you host. In version 0.3.1, **Live sync interval (seconds)** sets the scan interval from 1 to 60 whole seconds, default 2. The browser follows that setting, with no second interval to configure. The mod never starts a process. API mode needs a companion that you start yourself.
+The mod has two live transports, `link` and `folder`. **Live inventory export** is the master switch and is off by default. **Live transport** defaults to `folder`. Both modes use the same read-only inventory scan while you host. **Live sync interval (seconds)** sets the scan interval from 1 to 60 whole seconds, default 2. The browser follows that setting, with no second interval to configure. The mod never starts a process. Version 0.7.0 removed the `api` transport and its Python companion; the planner link replaces them. A saved `api` choice falls back to `folder`.
 
 ### Connect through the planner link
 
-Version 0.6.0 adds a third transport, `link`, used with the `planner_link` DLL mod shipped in the same download. Copy `planner_link` beside `planner_inventory` in `<Enshrouded>\emf\mods\` and enable it. Host your world and open **Set up live sync** in Craft Planner: the page finds the game, and connecting switches **Live inventory export** on with the `link` transport. No folder, Python, or token is needed. Allow local network access if the browser asks.
+Version 0.6.0 adds the `link` transport, used with the `planner_link` DLL mod shipped in the same download. Copy `planner_link` beside `planner_inventory` in `<Enshrouded>\emf\mods\` and enable it. Host your world and open **Set up live sync** in Craft Planner: the page finds the game, and connecting switches **Live inventory export** on with the `link` transport. No folder, Python, or token is needed. Allow local network access if the browser asks.
 
 In link mode the mod writes `export\inventory-link.json`, which `planner_link` sends to the page. Every link snapshot lists the active altars the scan found, nearest first, with their distance from you. The page can send two commands, which `planner_link` writes to `export\link-command.txt` and this mod reads once a second and then deletes:
 
@@ -90,29 +90,7 @@ In link mode the mod writes `export\inventory-link.json`, which `planner_link` s
 4. In Craft Planner, click **Set up live sync** and choose the installed mod's `export` folder. Use desktop Chrome or Edge with folder access support.
 5. Press **OK**. All readable storage joins automatically. Your backpack is included and can be turned off after connecting. Item matching is optional; unmapped items are skipped.
 
-Folder mode needs no companion or Python installation. The browser reads `export\inventory-live.json` and asks for folder permission. Grant access only to this export folder, not your saves or the whole game directory.
-
-### Connect through the companion API
-
-1. Install Python 3 from [python.org](https://www.python.org/downloads/windows/) on the host PC. Enable its launcher or PATH option during installation. No DLL, compiler, build step, or Python package installation is needed.
-2. In EMF's Mods tab, enable **Live inventory export** and set **Live transport** to `api`.
-3. Host your world. Choose your main altar with F8, or stand near your storage in player-radius mode.
-4. Double-click `start-companion.cmd` inside the installed `planner_inventory` folder. Keep its console window open beside the game.
-5. In Craft Planner, choose the companion API connection. Paste the pairing token printed in that local console into the token field. The default endpoint is `http://127.0.0.1:43189/v1/inventory`.
-6. If the browser asks for local-network or nearby-device access for Craft Planner, allow it for this site. This permission lets the browser contact the loopback companion. It does not grant access to your save files.
-7. Press **OK** to sync all readable containers. Use **Item matches (optional)** before connecting if you need to map an unknown item.
-
-The companion reads only `export\inventory-api.json` beside its own installed script, regardless of the console's working directory. It listens only on IPv4 loopback, never on your LAN. Keep the token private. Do not put it in a URL, screenshot, bug report, or command-line argument. Each companion launch creates a new token, so paste the new token after a restart. Nothing sends inventory to a remote inventory server.
-
-To start from a console instead, run:
-
-```bat
-py -3 "C:\path\to\Enshrouded\emf\mods\planner_inventory\companion.py"
-```
-
-If another program uses port 43189, add `--port 43190` and use that port in the planner. For local website development, add an exact website origin, for example `--origin http://localhost:5173`. The production origin `https://craft.carneloot.com` is always allowed. Origins have no path or trailing slash. An extra origin does not bypass token authentication. The launcher forwards these options too.
-
-Press Ctrl+C in the companion console to stop it. The launcher then waits for a key before closing. If Python is missing, install Python 3 and reopen the launcher. If the browser blocks loopback requests or does not offer a local-network permission, use folder mode in a compatible browser or import a manual export. Do not disable browser security, expose the companion through a tunnel, or open a firewall port.
+Folder mode needs no extra program. The browser reads `export\inventory-live.json` and asks for folder permission. Grant access only to this export folder, not your saves or the whole game directory.
 
 ### Review live counts and mode changes
 
@@ -120,7 +98,7 @@ The mod starts a scan on its first eligible server callback and overwrites the s
 
 On the first tick after a Lua load or an effective mode change, the mod replaces **both** live JSON files with `{"disabled":true}` before publishing another heartbeat. This includes disabling live export. This invalid document prevents a recently written other-mode file from remaining usable. A failure to clear either file blocks publication in the new mode and retries after two seconds. A locked old file can remain readable until it expires, but the mod never publishes a new-mode heartbeat while that clear has failed. Closing the game without another tick cannot clear files; the last heartbeat expires after three configured intervals, with a minimum of 10 seconds.
 
-Both consumers must reject tombstones, malformed or partial files, wrong transport metadata, snapshots older than the expiry limit, and snapshots more than 5 seconds in the future. A 60-second interval gives an expiry limit of 180 seconds. Missing interval metadata from an older mod uses the 2-second default. Mode changes are not a fallback mechanism. Folder mode never reads `inventory-api.json`, and the companion never reads `inventory-live.json`. See [the full API contract](API.md#companion-http-api-in-030).
+The planner rejects tombstones, malformed or partial files, wrong transport metadata, snapshots older than the expiry limit, and snapshots more than 5 seconds in the future. A 60-second interval gives an expiry limit of 180 seconds. Missing interval metadata from an older mod uses the 2-second default. Mode changes are not a fallback mechanism. Folder mode never reads `inventory-link.json`, and the link never reads `inventory-live.json`. See [the live snapshot contract](API.md#live-snapshots-in-030).
 
 Each live snapshot has a session string and a sequence number. A mod reload changes the session string and resets the sequence. The browser resumes automatically only when it recognizes a newer reload in the same game process, world, base, and transport. Backpack preferences and item matches stay unchanged. Unknown session formats, older reloads, and actual world or source changes require reconnecting.
 
@@ -128,9 +106,9 @@ Each fresh export replaces the browser's item counts and container list. New, re
 
 The browser keeps its last valid counts during a partial write or a temporary Windows file lock and retries. Stale exports pause updates until fresh data returns. Changing the source or game session still requires reconnecting.
 
-To stop writing heartbeats, turn off **Live inventory export** or close the game. Stop the companion separately if you started it. Manual exports remain available.
+To stop writing heartbeats, turn off **Live inventory export** or close the game. Manual exports remain available.
 
-The mod also maintains `export\inventory-live-generation.txt` to distinguish reloads even within the same second. Keep that file with the installed mod. A corrupt or inaccessible generation file stops live export without stopping manual export. To reset a corrupt generation file, first disconnect the browser, stop the companion, and close the game completely. Then delete `inventory-live-generation.txt`, `inventory-live.json`, and `inventory-api.json`, restart the game, and review a new connection. Do not reset the generation while the same game process is running.
+The mod also maintains `export\inventory-live-generation.txt` to distinguish reloads even within the same second. Keep that file with the installed mod. A corrupt or inaccessible generation file stops live export without stopping manual export. To reset a corrupt generation file, first disconnect the browser and close the game completely. Then delete `inventory-live-generation.txt`, `inventory-live.json`, and `inventory-link.json`, restart the game, and review a new connection. Do not reset the generation while the same game process is running.
 
 Live failures appear in EMF's log as `Live inventory export failed`. Identical repeated failures are logged once until a successful heartbeat. Check folder permissions and disk space. A failed live write can leave partial JSON until the next successful attempt.
 
@@ -138,7 +116,7 @@ Live failures appear in EMF's log as `Live inventory export failed`. Identical r
 
 Version 0.4.0 includes placed automated workstations with initialized storage, `Crafting`, and `FactoryStation`. The same altar or radius, interval, transport, and selection rules apply as for chests. Ordinary workbenches without automated production are not included.
 
-To upgrade, disconnect live sync and close the companion before replacing the mod files. Keep `export/inventory-live-generation.txt`. Restart the companion if you use API mode, then reconnect and review the newly available workstation containers.
+To upgrade, disconnect live sync before replacing the mod files. Keep `export/inventory-live-generation.txt`. Then reconnect and review the newly available workstation containers.
 
 Altar mode includes all supported workstations in the base. In radius mode, select each workstation whose stored items you want to count. Its input and output inventories contribute actual stored quantities, including completed output that you have not collected. Duplicate links within a container count once. The exporter does not reserve ingredients, add expected output, or move items. Ingredients already consumed by the game are no longer owned. A running batch contributes nothing until its output appears in storage.
 
@@ -195,8 +173,9 @@ Use only a disposable local character and local world for these checks.
 - Switch to another game language. Confirm the file's language code and localized item names, or the documented debug-name fallback.
 - Compare every exported quantity with the game before and after export. Confirm that exporting changes no item or equipment quantity.
 - Enable live export and leave counts unchanged. Confirm that `inventory-live.json` receives a fresh timestamp and increasing sequence at the configured interval. Change the interval between 1 and 60 seconds while connected and confirm that counts continue updating without a reconnect.
-- Switch **Live transport** to `api`. Confirm that `inventory-live.json` becomes `{"disabled":true}` before `inventory-api.json` receives a heartbeat. Start the companion, pair it, and compare its counts with folder mode.
-- Switch back to `folder` within 10 seconds. Confirm that the companion reports unavailable instead of returning its previous fresh API snapshot. Disable live export and confirm that both live files become tombstones on the next tick.
+- Switch **Live transport** to `link`. Confirm that `inventory-live.json` becomes `{"disabled":true}` before `inventory-link.json` receives a heartbeat. Connect the planner over the game link and compare its counts with folder mode.
+- Switch back to `folder` within 10 seconds. Confirm that the planner's game link reports the export disabled instead of keeping its previous snapshot. Disable live export and confirm that both live files become tombstones on the next tick.
+- Upgrade from 0.6.0 with **Live transport** set to `api`. Confirm that it reads `folder` afterwards.
 - Move items between the selected containers. Confirm that the browser replaces counts rather than adding repeated snapshots together.
 - Walk out of range of a chest and confirm that its contents leave the totals. Return and confirm that they reappear automatically. Reload the mod or switch worlds and confirm that the changed session requires reconnecting.
 - Disable live export, quit the world, and join someone else's world. Confirm that no fresh live heartbeat appears and that stale browser counts freeze.
@@ -227,7 +206,5 @@ python3 mods/planner-link/tests/test_link.py
 `test_link.py` needs a C++17 compiler (`g++`). It builds the planner link's server natively and checks it over real sockets: the WebSocket handshake against RFC 6455's example key, rejected origins and hosts, snapshot pushes and partial writes, command validation and handoff, the HUD list's limits, and the connection limit. The Windows DLL itself, its EMF calls, and the browser's local network prompt are not exercised.
 
 The checks validate the manifest and fixed export folder, execute the real Lua entry point against read-only mocked components, and parse its output independently with Python. Asymmetric fixtures cover category filtering, duplicate links, exclusions, a 3D radius boundary, empty inventories, names, maximum uint32 IDs, timestamp collisions across mod reloads, observed and synthetic upgraded storage types without upgrade markers, malformed near-matches, and failure paths. Altar checks cover the F8 picker, a host 2 km away, an asymmetric build box, new containers, per-world persistence, entity renumbering, abandoned altars, missing inventories, source changes, and failed selection saves. Live checks cover the disabled default, unchanged-count heartbeats, throttled world reads and retries, disappearing containers, world changes, reloads at the same timestamp, shutdown, clock rollback, corrupt generation state, transport changes, recovery after encoding or file failures, and the planner link's altar list, `sync`, altar choices, and refused commands.
-
-`validate.py` also runs `tests/test_companion.py`. These tests copy the companion to a disposable installed folder and launch its actual CLI on an ephemeral loopback port. Real HTTP requests cover authentication, exact origins, rebinding Host rejection, preflight, methods, paths, size limits, stale and partial data, disabled and wrong transport, recovery, token rotation, idle sockets, and shutdown. No game, browser permission, or Windows launcher behavior is verified by these tests.
 
 To uninstall, close the game and remove only `<Enshrouded>\emf\mods\planner_inventory\`. Keep a copy of the JSON snapshots in `export\` first if you need them.
