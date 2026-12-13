@@ -1,6 +1,7 @@
 """Builds the link server natively and drives it with real sockets, as the planner page would."""
 
 import base64
+import json
 import os
 from pathlib import Path
 import shutil
@@ -114,11 +115,11 @@ class LinkTest(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.build)
 
-    def setUp(self):
+    def setUp(self, **env):
         self.export = Path(tempfile.mkdtemp())
         self.port = free_port()
         self.process = subprocess.Popen([str(self.binary), str(self.export), str(self.port), f"{DEV_ORIGIN} not-an-origin"],
-                                        stdout=subprocess.PIPE, text=True)
+                                        stdout=subprocess.PIPE, text=True, env={**os.environ, **env})
         self.events = []
         threading.Thread(target=self._read_events, daemon=True).start()
         self.wait_event(lambda e: e.startswith("LOG Listening"))
@@ -128,6 +129,11 @@ class LinkTest(unittest.TestCase):
         self.process.wait()
         self.process.stdout.close()
         shutil.rmtree(self.export)
+
+    def restart(self, **env):
+        """Starts the game again with other installed mods, such as FRIEND_BACKPACKS=1 for inventory 0.7.0."""
+        self.tearDown()
+        self.setUp(**env)
 
     def _read_events(self):
         for line in self.process.stdout:
@@ -146,7 +152,9 @@ class LinkTest(unittest.TestCase):
         client = Client(self.port, **options)
         self.assertEqual(client.status, 101, client.response)
         self.assertIn(f"Sec-WebSocket-Accept: {RFC_ACCEPT}", client.response)
-        self.assertEqual(client.text(), '{"link":"hello","version":"0.1.0"}')
+        self.assertEqual(client.text(), '{"link":"hello","version":"0.2.0"}')
+        client.settings = json.loads(client.text())
+        self.assertEqual(client.settings["link"], "settings")
         return client
 
     def write_snapshot(self, text):
@@ -179,8 +187,8 @@ class LinkTest(unittest.TestCase):
         client = self.connect(host=f"localhost:{self.port}")
         self.assertEqual(client.text(), '{"version":1,"seq":0}', "a new page gets the latest snapshot at once")
         self.wait_event(lambda e: e == f"LOG Planner connected from {ORIGIN}")
-        self.wait_event(lambda e: e == "SET live_export=true")
-        self.wait_event(lambda e: e == "SET live_transport=link")
+        self.wait_event(lambda e: e == "SET planner_inventory.live_export=true")
+        self.wait_event(lambda e: e == "SET planner_inventory.live_transport=link")
         # A partial write is held back until the file ends as the mod writes it.
         self.write_snapshot('{"version":1,"seq":1')
         self.assertTrue(client.silent())
@@ -215,12 +223,9 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(command.read_bytes(), b"altar nearby\n")
         self.assertFalse((self.export / "link-command.tmp").exists())
 
-        mark = len(self.events)
+        # The old interval command is gone; settings go through "set".
         client.send("interval 60")
-        self.wait_event(lambda e: e == "SET live_interval=60", mark)
-        for bad in ["interval 0", "interval 61", "interval 1.5", "interval 007"]:
-            client.send(bad)
-            self.assertIn("1 to 60", client.text(), bad)
+        self.assertIn("Unknown command", client.text())
 
         mark = len(self.events)
         long = "é" * 81  # 162 bytes: the last whole character that fits is the 80th
@@ -263,6 +268,47 @@ class LinkTest(unittest.TestCase):
         self.connect().close()
         for page in pages[1:]:
             page.close()
+
+    def test_reads_and_changes_only_listed_settings(self):
+        self.restart(FRIEND_BACKPACKS="1")
+        client = self.connect()
+        self.assertEqual(client.settings, {"link": "settings", "radius": 25, "liveInterval": 2,
+                                           "friendBackpacks": False, "showHud": True, "hudPlace": "top right"})
+        other = self.connect()
+        mark = len(self.events)
+        client.send("set friendBackpacks true")
+        self.wait_event(lambda e: e == "SET planner_inventory.friend_backpacks=true", mark)
+        # Every page hears the change, including the one that made it.
+        for page in (client, other):
+            self.assertIs(json.loads(page.text())["friendBackpacks"], True)
+        client.send("set hudPlace bottom left")
+        self.assertEqual(json.loads(client.text())["hudPlace"], "bottom left")
+        client.send("set radius 100")
+        self.assertEqual(json.loads(client.text())["radius"], 100)
+        client.send("set liveInterval 1")
+        self.assertEqual(json.loads(client.text())["liveInterval"], 1)
+        mark = len(self.events)
+        for bad in ["set radius 0", "set radius 101", "set radius 050", "set radius -5", "set radius 2.5",
+                    "set liveInterval 61", "set friendBackpacks 1", "set friendBackpacks yes",
+                    "set hudPlace top left", "set hudPlace", "set live_export false", "set extraOrigins http://x",
+                    "set radius 25\nset radius 5"]:
+            client.send(bad)
+            reply = json.loads(client.text())
+            self.assertEqual(reply["link"], "error", bad)
+        time.sleep(0.2)
+        self.assertFalse(any(e.startswith("SET") for e in self.events[mark:]), self.events[mark:])
+        # Setting the current value again changes nothing for the pages.
+        client.send("set radius 100")
+        self.assertTrue(client.silent())
+        client.close()
+        other.close()
+
+    def test_old_inventory_mod_leaves_its_new_setting_out(self):
+        client = self.connect()
+        self.assertNotIn("friendBackpacks", client.settings)
+        client.send("set friendBackpacks true")
+        self.assertIn("Update the planner_inventory mod", client.text())
+        client.close()
 
 
 if __name__ == "__main__":

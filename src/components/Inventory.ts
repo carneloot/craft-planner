@@ -15,7 +15,12 @@ import { type GameData, GameId, ItemId, itemName } from '#domain/Recipe'
 import { RoomId } from '#domain/room'
 import { GetGame } from '#queries/GetGame'
 import { GetPlan } from '#queries/GetPlan'
-import { closeGameLink, sendGameLink } from '#state/gameLink'
+import {
+	closeGameLink,
+	GameLinkSettings,
+	gameLinkSettings,
+	sendGameLink,
+} from '#state/gameLink'
 import {
 	InventoryLiveSelection,
 	isInventoryReload,
@@ -27,6 +32,8 @@ import {
 	DateTime,
 	Duration,
 	Effect,
+	Equal,
+	Option,
 	Record as Rec,
 	Schedule,
 	Schema,
@@ -46,6 +53,15 @@ import { formatQty, parseQty, QtyInput } from './ui.ts'
 
 const PAGE_SIZE = 40
 const InventoryTitle = Html.ref('InventoryTitle', 'h2')
+/** Mod settings the planner can change over the game link. */
+const GameLinkSettingName = Schema.Literals([
+	'radius',
+	'liveInterval',
+	'friendBackpacks',
+	'showHud',
+	'hudPlace',
+])
+type SettingName = typeof GameLinkSettingName.Type
 const InventoryMessage = UiSchema.TaggedEnum({
 	Left: {},
 	ToggledLiveDetails: {},
@@ -83,6 +99,8 @@ const InventoryMessage = UiSchema.TaggedEnum({
 	RequestedSyncNow: {},
 	RefreshedLive: {},
 	PickedAltar: { id: Schema.String },
+	ReadGameSettings: { settings: Schema.NullOr(GameLinkSettings) },
+	ChangedGameSetting: { name: GameLinkSettingName, value: Schema.String },
 })
 
 /** Asks the game to scan now, then reads again once the scan has had time to finish. */
@@ -102,6 +120,125 @@ const SendGameLink = Command.make(
 const CloseGameLink = Command.make('CloseGameLink', {}, () => closeGameLink)
 
 const HUD_LINES = 8
+
+/** The game's mod settings, changed from the planner instead of EMF's Mods tab. */
+const gameSettingsView = (
+	h: Html.H<typeof InventoryMessage.Type>,
+	settings: GameLinkSettings,
+	nearby: boolean,
+	disabled: boolean
+) => {
+	const change = (name: SettingName) => (event: { value: string }) =>
+		InventoryMessage.ChangedGameSetting({ name, value: event.value })
+	// Help sits outside the label, so it describes the control without becoming its name.
+	const help = (name: SettingName, text: string | undefined) =>
+		text &&
+		h.p
+			.attr('id', `game-setting-${name}`)
+			.class('px-2 text-xs text-muted-foreground')
+			.children(text)
+	const toggle = (name: SettingName, label: string, text?: string) =>
+		h.div.children(
+			h.label
+				.class(
+					'flex min-h-11 cursor-pointer items-center gap-2 rounded px-2 text-sm hover:bg-hover'
+				)
+				.children(
+					h.input
+						.attrs({
+							type: 'checkbox',
+							...(text ? { 'aria-describedby': `game-setting-${name}` } : {}),
+						})
+						.disabled(disabled)
+						.checked(settings[name] === true)
+						.on('change', (event) =>
+							InventoryMessage.ChangedGameSetting({
+								name,
+								value: String(event.checked),
+							})
+						),
+					label
+				),
+			help(name, text)
+		)
+	// Sliders, as in EMF's Mods tab: they cannot hold a value the game would refuse.
+	const slider = (
+		name: 'radius' | 'liveInterval',
+		label: string,
+		max: number,
+		text: string
+	) =>
+		h.div.class('flex flex-col gap-1').children(
+			h.label.class('flex flex-col gap-1 px-2 text-sm').children(
+				h.span.class('font-medium').children(label),
+				h.input
+					.attrs({
+						type: 'range',
+						min: '1',
+						max: String(max),
+						step: '1',
+						'aria-describedby': `game-setting-${name}`,
+					})
+					.class('min-h-11 accent-ember')
+					.disabled(disabled)
+					.attr('value', String(settings[name]))
+					.on('change', change(name))
+			),
+			help(name, text)
+		)
+	return h.fieldset.class('flex flex-col gap-2').children(
+		h.legend.class('px-2 pb-1 text-sm font-medium').children('Game settings'),
+		settings.friendBackpacks === undefined
+			? h.p
+					.class('px-2 text-xs text-muted-foreground')
+					.children(
+						"Update the inventory mod to 0.7.0 to include friends' backpacks."
+					)
+			: toggle(
+					'friendBackpacks',
+					"Include friends' backpacks",
+					'Every connected player’s bag and action bar. Everyone who sees this inventory sees their counts.'
+				),
+		settings.liveInterval !== undefined &&
+			slider(
+				'liveInterval',
+				`Sync every ${settings.liveInterval} s`,
+				60,
+				'How often the game sends an update, 1 to 60 seconds.'
+			),
+		nearby &&
+			settings.radius !== undefined &&
+			slider(
+				'radius',
+				`Storage radius ${settings.radius} m`,
+				100,
+				'How far from you the game counts storage, 1 to 100 m.'
+			),
+		settings.showHud !== undefined &&
+			toggle('showHud', 'Show what the plan needs in game'),
+		settings.showHud === true &&
+			settings.hudPlace !== undefined &&
+			h.label.class('flex flex-col gap-1 px-2 text-sm').children(
+				h.span.class('font-medium').children('Plan list position'),
+				h.select
+					.class(
+						'min-h-11 rounded-md border border-border bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-ember'
+					)
+					.disabled(disabled)
+					.on('change', change('hudPlace'))
+					.children(
+						(['top right', 'bottom right', 'bottom left'] as const).map(
+							(place) =>
+								h.option
+									.key(place)
+									.attr('value', place)
+									.selected(place === settings.hudPlace)
+									.children(place[0]!.toUpperCase() + place.slice(1))
+						)
+					)
+			)
+	)
+}
 
 /** The `hud` command: one line per material still to gather, such as \`Metal Scraps 12 / 40\`. */
 const hudText = (plan: Plan, game: GameData) => {
@@ -198,6 +335,8 @@ const InventoryContent = Html.component({
 		altars: Schema.Array(InventoryAltar),
 		/** The planner asked the game for another base: accept its new session once. */
 		rebasing: Schema.Boolean,
+		/** The game's mod settings over the game link, once it reports them. */
+		gameSettings: Schema.NullOr(GameLinkSettings),
 	}),
 	message: InventoryMessage,
 	events: UiSchema.TaggedEnum({
@@ -237,6 +376,7 @@ const InventoryContent = Html.component({
 		liveDetails: false,
 		altars: [],
 		rebasing: false,
+		gameSettings: null,
 	}),
 	onPropsChange: (props, previous) =>
 		previous.shown && !props.shown ? InventoryMessage.Left() : undefined,
@@ -285,6 +425,19 @@ const InventoryContent = Html.component({
 									Duration.seconds(input.snapshot?.live?.intervalSeconds ?? 2)
 								)
 							)
+						)
+					)
+				),
+			// Also picks up changes made in EMF's Mods tab.
+			live?.source.kind === 'link' &&
+				Subscription.make('inventory-game-settings', 'link', () =>
+					Stream.fromEffectSchedule(
+						gameLinkSettings,
+						Schedule.spaced('1 second')
+					).pipe(
+						Stream.changesWith((a, b) => Equal.equals(a, b)),
+						Stream.map((settings) =>
+							InventoryMessage.ReadGameSettings({ settings })
 						)
 					)
 				),
@@ -506,12 +659,46 @@ const InventoryContent = Html.component({
 					)
 				)
 			}
+			case 'ReadGameSettings':
+				return $.evolve({ gameSettings: message.settings })
+			case 'ChangedGameSetting': {
+				const settings = $.model.gameSettings
+				if (
+					$.model.live?.source.kind !== 'link' ||
+					$.model.blocked ||
+					!settings ||
+					!(message.name in settings)
+				)
+					return $.model
+				const value =
+					message.name === 'friendBackpacks' || message.name === 'showHud'
+						? message.value === 'true'
+						: message.name === 'hudPlace'
+							? message.value
+							: Number(message.value)
+				const next = Schema.decodeUnknownOption(GameLinkSettings)({
+					...settings,
+					[message.name]: value,
+				})
+				if (
+					Option.isNone(next) ||
+					next.value[message.name] === settings[message.name]
+				)
+					return $.model
+				// Shown at once; the game's next report confirms or corrects it.
+				return $.evolve({ gameSettings: next.value }).run(
+					SendGameLink.make({
+						command: `set ${message.name} ${String(value)}`,
+					}).pipe(Command.asNoop)
+				)
+			}
 			case 'StoppedLive':
 				return $.evolve({
 					live: null,
 					liveDetails: false,
 					altars: [],
 					rebasing: false,
+					gameSettings: null,
 					generation: $.model.generation + 1,
 					sync: emptyInventorySync,
 					notice: 'Live sync disconnected. Last good inventory retained.',
@@ -949,6 +1136,14 @@ const InventoryContent = Html.component({
 									),
 								'Include backpack'
 							),
+					model.live?.source.kind === 'link' &&
+						model.gameSettings &&
+						gameSettingsView(
+							h,
+							model.gameSettings,
+							!model.live.base,
+							disconnected || model.blocked
+						),
 					model.live &&
 						FluidButton(h, {
 							children: 'Disconnect live sync',

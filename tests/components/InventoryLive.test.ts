@@ -1,6 +1,6 @@
 import { emptyInventorySync, type InventorySnapshot } from '#domain/inventory'
 import { GetGame } from '#queries/GetGame'
-import { closeGameLink, sendGameLink } from '#state/gameLink'
+import { closeGameLink, gameLinkSettings, sendGameLink } from '#state/gameLink'
 import { readLiveInventory, type InventoryFolder } from '#state/inventoryLive'
 import { emptyRoom, roomLiveSync, roomState, roomWriter } from '#state/Rooms'
 import { localPlans, SavedPlans, splitPlan } from '#state/SavedPlans'
@@ -163,8 +163,15 @@ it.effect(
 			yield* settle
 			// Commands before the game answers are dropped, not queued for a stale game.
 			yield* sendGameLink('sync')
-			game1.receive({ link: 'hello', version: '0.1.0' })
+			game1.receive({ link: 'hello', version: '0.2.0' })
 			yield* settle
+			expect(yield* read).toContain('Waiting for its first update')
+			// An older inventory mod leaves its missing setting out; a bad value is not a snapshot or settings.
+			expect(yield* gameLinkSettings).toBeNull()
+			game1.receive({ link: 'settings', radius: 25, showHud: true })
+			game1.receive({ link: 'settings', radius: 0, showHud: true })
+			yield* settle
+			expect(yield* gameLinkSettings).toEqual({ radius: 25, showHud: true })
 			expect(yield* read).toContain('Waiting for its first update')
 			const live = {
 				...snapshot,
@@ -180,9 +187,26 @@ it.effect(
 			expect(yield* read).toContain('different connection method')
 			yield* sendGameLink('altar nearby')
 			expect(game1.sent).toEqual(['altar nearby'])
+			game1.receive({
+				link: 'settings',
+				radius: 40,
+				liveInterval: 5,
+				friendBackpacks: true,
+				showHud: false,
+				hudPlace: 'bottom left',
+			})
+			yield* settle
+			expect(yield* gameLinkSettings).toEqual({
+				radius: 40,
+				liveInterval: 5,
+				friendBackpacks: true,
+				showHud: false,
+				hudPlace: 'bottom left',
+			})
 			// A game that closes is reopened by the next read.
 			game1.end()
 			yield* settle
+			expect(yield* gameLinkSettings).toBeNull()
 			expect(yield* read).toContain('Cannot reach the game')
 			yield* settle
 			expect(sockets).toHaveLength(2)

@@ -60,10 +60,11 @@ extern "C" __declspec(dllexport) bool emf_mod_load(const EmfApi* a) {
     planner_link::Host host;
     host.log = [](const std::string& line) { api->log(MOD, "%s", line.c_str()); };
     host.hud = show_hud;
-    host.setting = [](const char* key, const char* value) {
-        if (!api->setting_set(INVENTORY_MOD, key, value))
-            api->log(MOD, "Could not set %s.%s; check the inventory mod's version", INVENTORY_MOD, key);
+    host.setting = [](const char* mod, const char* key, const char* value) {
+        if (!api->setting_set(mod, key, value))
+            api->log(MOD, "Could not set %s.%s; check the mod's version", mod, key);
     };
+    host.read = [](const char* mod, const char* key) { return api->setting_int(mod, key, planner_link::NO_SETTING); };
     // The game owns the process; the thread ends with it.
     std::thread([config, host] { planner_link::run(config, host); }).detach();
     return true;

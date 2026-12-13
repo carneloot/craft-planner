@@ -41,6 +41,23 @@ constexpr size_t MAX_HUD_BYTES = 160;
 
 std::atomic<bool> stopping{false};
 
+/** The settings a page may read and change, by the name the page uses. Every other setting stays in EMF. */
+struct Setting {
+    const char* name;
+    const char* mod;
+    const char* key;
+    int64_t min, max;                  // numbers; 0 and 1 for a bool
+    std::vector<const char*> choices;  // a select's options, in the manifest's order
+    bool flag;
+};
+const std::vector<Setting> SETTINGS = {
+    {"radius", "planner_inventory", "radius", 1, 100, {}, false},
+    {"liveInterval", "planner_inventory", "live_interval", 1, 60, {}, false},
+    {"friendBackpacks", "planner_inventory", "friend_backpacks", 0, 1, {}, true},
+    {"showHud", "planner_link", "show_hud", 0, 1, {}, true},
+    {"hudPlace", "planner_link", "hud_place", 0, 2, {"top right", "bottom right", "bottom left"}, false},
+};
+
 // ---- SHA-1 and Base64, only for the handshake's Sec-WebSocket-Accept ----
 
 std::string sha1(const std::string& input) {
@@ -233,6 +250,7 @@ public:
                     if (c.socket != NO_SOCKET && FD_ISSET(c.socket, &read)) receive(c);
             prune();
             watch_snapshot();
+            watch_settings();
         }
         for (auto& c : clients_) close_socket(c.socket);
         clients_.clear();
@@ -249,6 +267,7 @@ private:
     std::filesystem::file_time_type snapshot_time_{};
     uintmax_t snapshot_size_ = 0;
     bool hud_shown_ = false;
+    std::string settings_;
     std::string last_refusal_;
 
     /** Logs why a page was turned away, once per distinct reason, so a retrying page cannot flood the log. */
@@ -349,9 +368,11 @@ private:
         last_refusal_.clear();
         host_.log("Planner connected from " + origin);
         // The planner connecting is the user's consent to live sync over this link.
-        host_.setting("live_export", "true");
-        host_.setting("live_transport", "link");
+        host_.setting("planner_inventory", "live_export", "true");
+        host_.setting("planner_inventory", "live_transport", "link");
         send(c, std::string("{\"link\":\"hello\",\"version\":") + json_string(VERSION) + "}");
+        settings_ = settings_json();
+        send(c, settings_);
         if (!snapshot_.empty()) send(c, snapshot_);
         while (c.socket != NO_SOCKET && read_frame(c)) {
         }
@@ -417,14 +438,7 @@ private:
             if (!altar_id(id)) return reply_error(c, "Unknown altar");
             return lua_command(c, "altar " + id);
         }
-        if (name.rfind("interval ", 0) == 0) {
-            const std::string value = name.substr(9);
-            const bool digits = !value.empty() && value.size() <= 2 &&
-                                std::all_of(value.begin(), value.end(), [](char ch) { return ch >= '0' && ch <= '9'; });
-            if (!digits || std::stoi(value) < 1 || std::stoi(value) > 60)
-                return reply_error(c, "The interval must be 1 to 60 seconds");
-            return host_.setting("live_interval", value.c_str());
-        }
+        if (name.rfind("set ", 0) == 0) return set(c, name.substr(4));
         if (name == "hud") {
             std::vector<std::string> lines;
             std::istringstream rest(newline == std::string::npos ? "" : text.substr(newline + 1));
@@ -437,6 +451,53 @@ private:
             return;
         }
         reply_error(c, "Unknown command");
+    }
+
+    /** "set <name> <value>": changes one of SETTINGS, checked here as strictly as EMF would. */
+    void set(Client& c, const std::string& rest) {
+        const auto space = rest.find(' ');
+        const std::string name = rest.substr(0, space), value = space == std::string::npos ? "" : rest.substr(space + 1);
+        const auto s = std::find_if(SETTINGS.begin(), SETTINGS.end(), [&](const Setting& s) { return name == s.name; });
+        if (s == SETTINGS.end()) return reply_error(c, "Unknown setting");
+        if (host_.read(s->mod, s->key) == NO_SETTING)
+            return reply_error(c, std::string("Update the ") + s->mod + " mod to change " + name);
+        bool valid;
+        if (s->flag) valid = value == "true" || value == "false";
+        else if (!s->choices.empty())
+            valid = std::any_of(s->choices.begin(), s->choices.end(), [&](const char* choice) { return value == choice; });
+        else {
+            // Plain decimal digits: no sign, fraction, or leading zero.
+            valid = !value.empty() && value.size() <= 3 && value[0] != '0' &&
+                    std::all_of(value.begin(), value.end(), [](char ch) { return ch >= '0' && ch <= '9'; }) &&
+                    std::stoi(value) >= s->min && std::stoi(value) <= s->max;
+        }
+        if (!valid) return reply_error(c, std::string("Invalid value for ") + name);
+        host_.setting(s->mod, s->key, value.c_str());
+        watch_settings();
+    }
+
+    /** The current values of SETTINGS that the installed mods declare, as the page reads them. */
+    std::string settings_json() {
+        std::string out = "{\"link\":\"settings\"";
+        for (auto& s : SETTINGS) {
+            const int64_t value = host_.read(s.mod, s.key);
+            if (value == NO_SETTING || value < s.min || value > s.max) continue;
+            out += ",\"" + std::string(s.name) + "\":";
+            if (s.flag) out += value ? "true" : "false";
+            else if (!s.choices.empty()) out += json_string(s.choices[static_cast<size_t>(value)]);
+            else out += std::to_string(value);
+        }
+        return out + "}";
+    }
+
+    /** Sends every page the settings again when they change, also from EMF's Mods tab. */
+    void watch_settings() {
+        if (std::none_of(clients_.begin(), clients_.end(), [](const Client& c) { return c.open; })) return;
+        const std::string now = settings_json();
+        if (now == settings_) return;
+        settings_ = now;
+        for (auto& c : clients_)
+            if (c.open) send(c, settings_);
     }
 
     /** Hands a command to the Lua mod: written aside, then renamed in whole. */

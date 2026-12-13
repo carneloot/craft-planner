@@ -1,7 +1,7 @@
 {
 	"id": "planner_link",
 	"name": "Craft Planner link",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Connects the Craft Planner website to the inventory export mod on this PC, and shows what your plan still needs.",
 	"emf": 13,
 	"dll": "planner_link.dll",
