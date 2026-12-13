@@ -18,7 +18,7 @@ The host has reported successful altar targeting and inventory scanning while fa
 
 With version 0.5.0, stand within 100 metres of your main Flame Altar and press **F8**. Choose its **Track Altar at…** button in the EMF window. Coordinates and distance distinguish nearby altars. Change **Choose inventory altar** in the mod's key settings if F8 conflicts with another binding.
 
-EMF remembers the altar's persistent base GUID separately for each world. The scan resolves that altar again on every export and includes supported chests and automated workstation storage inside its build box, regardless of the host's position. Newly discovered containers join live sync automatically. The host backpack and action bar remain optional in the planner; exclude them for base-only counts. Friends' backpacks are never exported.
+EMF remembers the altar's persistent base GUID separately for each world. The scan resolves that altar again on every export and includes supported chests and automated workstation storage inside its build box, regardless of the host's position. Newly discovered containers join live sync automatically. The host backpack and action bar remain optional in the planner; exclude them for base-only counts. Friends' backpacks are exported only when **Include friends' backpacks** is on.
 
 The default is still player-radius mode until you choose an altar. Press F8 and choose **Use player radius instead** to restore it. Changing the source changes the live session; disconnect and review a new browser connection. A missing or abandoned altar stops exports rather than falling back to your current position.
 
@@ -182,7 +182,7 @@ Use only a disposable local character and local world for these checks.
 - Put an automated workstation and an animal feeder beside the chests. Confirm that the workstation appears separately and that the feeder does not.
 - Put distinct quantities in the workstation's input and output slots. Compare each exported quantity, including uncollected finished output, with the game. Start a craft and confirm that consumed inputs disappear without counting unfinished output.
 - Pause, stop, and resume production. Exhaust ingredients and fill the output slots. Confirm the corresponding state in Inventory. A configured recipe without an active batch must not say Crafting.
-- Have a friend hold 31 logs beside you. Confirm that the friend's bag is absent.
+- Have a friend hold 31 logs beside you. Confirm that the friend's bag is absent with **Include friends' backpacks** off. Turn it on and confirm a container named after the friend with 31 logs, also when they stand 2 km away, and no equipped gear. Have them log off and confirm that the container leaves the next snapshot.
 - Put distinct items in a villager inventory, an animal inventory, a tombstone, and a world loot chest. Confirm that none appears.
 - Test a chest just inside and another just outside the radius. Include chests above or below you, since distance is a 3D sphere.
 - Press F8 near an altar and choose it. Check distinct chests at the centre, corners, and each face of its actual build area, plus chests just outside. Include vertical boundaries and repeat after a build-area upgrade.
@@ -203,7 +203,7 @@ Use only a disposable local character and local world for these checks.
 
 ## Limitations
 
-- Only the current host's backpack and action bar are included, including the extra rows of an equipped backpack. Equipment, cosmetic slots, currency, and every other player's backpack are excluded.
+- The host's backpack and action bar are included, including the extra rows of an equipped backpack. Other players' bags and action bars are included only with **Include friends' backpacks** (0.7.0), only while they are connected, and are not crafting stock for the host. Reading them from the server world follows EMF's Quick Stack mod, but has not been checked in a live game. Equipment, cosmetic slots, and currency are excluded for everyone.
 - Only readable entities in the selected altar's build box or the host-centred radius can appear. This is not a save-file scan. Selecting an altar does not force its entities to load. Remote readability and the build-box interpretation still need runtime validation.
 - Chest detection is intentionally narrower than EMF's Quick Stack mod. It requires an initialized inventory, a nonzero `UsedItem.itemId`, and either an `UpgradeStorage` template or an internal item name matching the storage family. It excludes players, NPCs, animals, stations, and temporary loot. See [the API evidence and detection rationale](API.md).
 - Coverage of every chest tier is not confirmed. Unknown storage types without `UpgradeStorage` are skipped. Do not broaden the predicate to all `InventorySetup` entities, since that includes stations and living inventories.

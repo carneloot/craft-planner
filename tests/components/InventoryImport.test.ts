@@ -1002,3 +1002,36 @@ it.effect(
 			}
 		})
 )
+
+it("counts a friend's backpack as owned, but not as stock the host can craft from", () => {
+	const exported: InventorySnapshot = {
+		...snapshot,
+		containers: [
+			{
+				id: containerId('backpack:7'),
+				name: 'Host backpack and action bar',
+				kind: 'backpack',
+				items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 2 }],
+			},
+			{
+				id: containerId('backpack:8'),
+				name: "Ember's backpack and action bar",
+				kind: 'backpack',
+				friend: true,
+				craftingAccessible: false,
+				items: [{ id: exportItemId('Ore'), name: 'Ore', qty: 5 }],
+			},
+		],
+	}
+	const preview = inventoryPreview(
+		exported,
+		exported.containers.map((container) => container.id),
+		{},
+		game
+	)
+	expect(preview.inventory[itemId('Ore')]).toBe(7)
+	expect(preview.access[itemId('Ore')]).toEqual({
+		accessible: 2,
+		stored: [{ name: "Ember's backpack and action bar", qty: 5 }],
+	})
+})

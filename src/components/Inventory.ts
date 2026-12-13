@@ -625,9 +625,13 @@ const InventoryContent = Html.component({
 						? setStatus({ ...$.model.sync, error: '', paused: false })
 						: $.model
 				if (!AsyncResult.isSuccess($.queries.game)) return $.model
+				// Include backpack is the host's own; friends' bags follow the game setting.
 				const selected = snapshot.containers
 					.filter(
-						(container) => live.includeBackpack || container.kind !== 'backpack'
+						(container) =>
+							live.includeBackpack ||
+							container.kind !== 'backpack' ||
+							container.friend === true
 					)
 					.map((container) => container.id)
 				const preview = inventoryPreview(

@@ -178,6 +178,8 @@ export const InventorySnapshot = Schema.Struct({
 			id: ContainerId.check(Schema.isNonEmpty()),
 			name: Schema.NonEmptyString,
 			kind: Schema.Literals(['backpack', 'chest', 'workstation']),
+			/** Another player's backpack, which the host cannot craft from. */
+			friend: Schema.optionalKey(Schema.Boolean),
 			craftingAccessible: Schema.optionalKey(Schema.Boolean),
 			workstation: Schema.optionalKey(Workstation),
 			items: Schema.Array(
@@ -343,7 +345,7 @@ export function inventoryPreview(
 				stationInventory[matched] = (stationInventory[matched] ?? 0) + stack.qty
 				const stock = (access[matched] ??= { accessible: 0, stored: [] })
 				if (
-					container.kind === 'backpack' ||
+					(container.kind === 'backpack' && !container.friend) ||
 					(container.kind === 'chest' && container.craftingAccessible === true)
 				)
 					stock.accessible += stack.qty

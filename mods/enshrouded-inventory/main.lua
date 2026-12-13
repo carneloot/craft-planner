@@ -241,6 +241,24 @@ local function items_of(world, owner, setup, backpack, links)
   return items
 end
 
+-- Another player's bag and action bar, wherever they stand. The server world holds every
+-- connected player's inventory; only Generic links are read, never their equipment.
+local function friend_backpack(world, id)
+  local setup = world:get("InventorySetup", id)
+  -- A player who is still joining has no inventory yet: the next scan picks them up.
+  if not setup or not setup.isInitialized then return end
+  local ok, items = pcall(items_of, world, id, setup, true)
+  if not ok then return end
+  -- character_name needs Lua 1.22; name needs players' chat. Neither is an identity.
+  local named, name = pcall(function() return world:character_name(id) end)
+  if not named or type(name) ~= "string" or name == "" then
+    named, name = pcall(function() return world:name(id) end)
+  end
+  if not named or type(name) ~= "string" or name == "" then name = "Player #" .. tostring(id) end
+  return {id = "backpack:" .. tostring(id), name = name .. "'s backpack and action bar", kind = "backpack",
+    friend = true, craftingAccessible = false, items = items}
+end
+
 local function container_setup(world, id)
   local setup = world:get("InventorySetup", id)
   if not setup then return nil, "no_inventory_setup" end
@@ -297,6 +315,7 @@ local function encode_snapshot(snapshot)
       .. ',"kind":' .. encode(container.kind) .. ',"items":'
       .. encode_array(container.items, encode)
       .. ',"craftingAccessible":' .. encode(container.craftingAccessible)
+      .. (container.friend and ',"friend":true' or '')
       .. (container.workstation and ',"workstation":' .. encode(container.workstation) or '') .. '}'
   end)
   return '{"version":1,"game":"enshrouded","exportedAt":' .. encode(snapshot.exportedAt)
@@ -327,6 +346,7 @@ local function snapshot_of(world)
   local x, y, z = world:position(host)
   if not x then error("Host position unavailable") end
   local hx, hy, hz = x, y, z
+  local friends = emf.setting("friend_backpacks") == true
   local entities, base, base_entity = world:entities(), nil, nil
   if selected_base then
     for _, id in ipairs(entities) do
@@ -358,7 +378,7 @@ local function snapshot_of(world)
     containers[1] = {id = "backpack:" .. tostring(host), name = "Host backpack and action bar",
       kind = "backpack", craftingAccessible = true, items = items_of(world, host, setup, true, host_links)}
   end
-  local diagnostics = {exporterVersion = "0.6.0", scanned = 0, no_position = 0,
+  local diagnostics = {exporterVersion = "0.7.0", scanned = 0, no_position = 0,
     outside_radius = 0, nearby = 0, accepted = 0, rejected = {}, candidates = {}, serverProgress = {},
     hostLinks = host_links}
   local seen, altars = {[host] = true}, {}
@@ -379,6 +399,10 @@ local function snapshot_of(world)
       diagnostics.serverProgress[tostring(id)] = {level = progress.level,
         currentAltarCount = progress.currentAltarCount,
         currentHighestAltarLevel = progress.currentHighestAltarLevel}
+    end
+    if friends and not seen[id] and world:get("PlayerState", id) then
+      seen[id] = true
+      containers[#containers + 1] = friend_backpack(world, id)
     end
     if not seen[id] then
       seen[id] = true
@@ -466,8 +490,13 @@ local function export(snapshot, report)
     path = stem .. "-" .. tostring(suffix) .. ".json"
   end
   write_file(path, json)
-  report(string.format("Exported host bag and %d loaded placed storage containers (chests/workstations) %s to %s. Scanned %d entities; %d nearby. Scan diagnostics included.%s",
-    #snapshot.containers - 1, snapshot.base and ("in " .. snapshot.base.name) or string.format("within %.1f m", snapshot.radius), path, snapshot.diagnostics.scanned, snapshot.diagnostics.nearby,
+  local friends = 0
+  for _, container in ipairs(snapshot.containers) do
+    if container.friend then friends = friends + 1 end
+  end
+  report(string.format("Exported host bag%s and %d loaded placed storage containers (chests/workstations) %s to %s. Scanned %d entities; %d nearby. Scan diagnostics included.%s",
+    friends > 0 and string.format(", %d friends' bags", friends) or "",
+    #snapshot.containers - 1 - friends, snapshot.base and ("in " .. snapshot.base.name) or string.format("within %.1f m", snapshot.radius), path, snapshot.diagnostics.scanned, snapshot.diagnostics.nearby,
     snapshot.language == "unknown" and " Game language unavailable; item names may be internal debug names requiring manual matches." or ""))
 end
 

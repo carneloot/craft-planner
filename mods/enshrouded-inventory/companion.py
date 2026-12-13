@@ -14,7 +14,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 MAX_BODY = 5 * 1024 * 1024
 MAX_INTEGER = 2**53 - 1
 EXPORT_PATH = Path(__file__).resolve().parent / "export" / "inventory-api.json"
@@ -94,6 +94,7 @@ def validate_snapshot(value):
             or not nonempty(container.get("name"))
             or container.get("kind") not in {"backpack", "chest", "workstation"}
             or ("craftingAccessible" in container and type(container["craftingAccessible"]) is not bool)
+            or ("friend" in container and (container["friend"] is not True or container["kind"] != "backpack"))
             or not isinstance(container.get("items"), list)
         ):
             raise ValueError()

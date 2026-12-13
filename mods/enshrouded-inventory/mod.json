@@ -1,7 +1,7 @@
 {
 	"id": "planner_inventory",
 	"name": "Craft Planner inventory export",
-	"version": "0.6.0",
+	"version": "0.7.0",
 	"description": "Read-only inventory from a selected altar base or nearby storage, with optional host backpack and workstation production states.",
 	"emf": 29,
 	"main": "main.lua",
@@ -47,6 +47,14 @@
 			"step": 1,
 			"default": 25,
 			"label": "Export storage radius (metres)",
+			"live": true
+		},
+		{
+			"key": "friend_backpacks",
+			"type": "bool",
+			"default": false,
+			"label": "Include friends' backpacks",
+			"help": "Adds each connected player's bag and action bar to the export. Everyone who sees your planner inventory sees their counts.",
 			"live": true
 		}
 	]

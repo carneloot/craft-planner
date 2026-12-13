@@ -148,6 +148,8 @@ function world:position(id)
   if p then return table.unpack(p) end
 end
 function world:entities() scans = scans + 1; return current.entities end
+function world:character_name(id) return current.character_names and current.character_names[id] end
+function world:name(id) return current.platform_names and current.platform_names[id] end
 
 emf = setmetatable({
   dir = "C:\\Game\\emf\\mods\\planner_inventory",
@@ -163,6 +165,7 @@ emf = setmetatable({
     if key == "live_export" then return current.live_export end
     if key == "live_transport" then return current.live_transport or "folder" end
     if key == "live_interval" then return current.live_interval or 2 end
+    if key == "friend_backpacks" then return current.friend_backpacks end
     assert(key == "radius"); return current.radius
   end,
   on_tick = function(fn) tick = fn end,
@@ -953,3 +956,42 @@ current.live_transport = "folder"
 step(2, true)
 assert(files[link_path] == tombstone)
 io.stderr:write("Lua link checks passed: link transport and tombstones, sorted active altars, sync now, planner altar and radius choices, rejected commands\n")
+
+-- Friends' backpacks: every other connected player's bag and action bar, wherever they
+-- stand, only when the host turns it on. Their equipment is never read.
+local function friends_fixture(on)
+  local f = fixture()
+  f.friend_backpacks = on
+  f.entities = {7, 8, 9, 10, 11, 12, 20}
+  f.character_names = {[8] = "Ember", [10] = ""}
+  f.platform_names = {[9] = "steam_bjorn"}
+  -- 8 stands 5 km away with an equipped backpack (Virtual link to a Generic row).
+  f.components[8] = {PlayerState = {}, InventorySetup = setup({81, 82, 83}, {4, 2, 5})}
+  f.positions[8] = {5010, 20, 30}
+  f.components[81] = {Inventory = inventory({{101, 4}, {606, 1}})}
+  f.components[82] = {Inventory = inventory({{909, 82}})}
+  f.components[83] = {InventorySetup = setup({85}, {4})}
+  f.components[85] = {Inventory = inventory({{101, 6}})}
+  -- 9 and 10 stand beside the host; 9 has only a platform name, 10 has none.
+  f.components[9] = {PlayerState = {}, InventorySetup = setup({91}, {4})}
+  f.positions[9] = {10, 20, 30}
+  f.components[91] = {Inventory = inventory({{202, 5}})}
+  f.components[10] = {PlayerState = {}, InventorySetup = setup({}, {})}
+  f.positions[10] = {10, 20, 30}
+  -- 11 is still joining; 12 links an inventory that is not loaded. Neither stops the export.
+  f.components[11] = {PlayerState = {}, InventorySetup = setup({111}, {4})}
+  f.components[11].InventorySetup.isInitialized = false
+  f.positions[11] = {10, 20, 30}
+  f.components[12] = {PlayerState = {}, InventorySetup = setup({121}, {4})}
+  f.positions[12] = {10, 20, 30}
+  for _, id in ipairs({81, 85, 91, 121}) do f.allowed[id] = true end
+  return f
+end
+current, files, timestamp = nil, {}, "2026-12-31T23:59:59Z"
+local off_json, off_message = run(friends_fixture(nil))
+assert(off_json and not off_json:find('"friend"', 1, true) and not off_json:find("backpack:8", 1, true), off_message)
+assert(off_message:find("Exported host bag and 1 loaded", 1, true), off_message)
+local friends_json, friends_message = run(friends_fixture(true))
+assert(friends_json and friends_message:find("Exported host bag, 3 friends' bags and 1 loaded", 1, true), friends_message)
+original_print((friends_json:gsub("\n$", "")))
+io.stderr:write("Lua friends' backpack checks passed: opt-in setting, distance ignored, names, joining and unloaded players\n")

@@ -34,6 +34,14 @@ The IDs and names above are illustrative. `exportedAt` is an ISO 8601 UTC timest
 
 Exporter 0.1.1 also writes an optional `diagnostics` object. It contains the exporter version, unique non-host entity counts (`scanned`, `no_position`, `outside_radius`, `nearby`, `accepted`), rejection counts keyed by first failed check, and `candidates` keyed by rejected nearby inventory-owner entity ID. Candidate values contain `reason`, `distance`, and `placedItem`, not inventory contents. Empty maps encode as `{}`. These fields are diagnostic metadata, not additional containers or item quantities; the planner's version-1 decoder ignores them.
 
+## Friends' backpacks in 0.7.0
+
+With the `friend_backpacks` setting on, every other entity with `PlayerState` in the server world adds a `backpack` container with `"friend": true` and `craftingAccessible: false`. Its ID is `backpack:<entity>`, and its name is the character name, else the platform name, else `Player #<entity>`, followed by "'s backpack and action bar". Names are labels, not identities. The traversal is the host's: Generic links, with Virtual links expanded, never the player's own `Inventory` or equipment. Position is ignored. A player without an initialized `InventorySetup`, or with an unreadable linked inventory, is skipped for that scan rather than aborting it. Players never become storage candidates, so diagnostics do not count them as scanned.
+
+The companion accepts `friend` only as `true` on a backpack. The browser counts friends' stacks as owned but lists them under stored sources, never as accessible crafting stock. Its **Include backpack** toggle applies to the host's bag only.
+
+The pinned [Quick Stack README](https://github.com/matenm/emf-enshrouded/blob/32f0ac97949101b01be2c93ff3616d604bfa1280/mods/quick_stack/README.md) reads carried items for every player on the host, including players without EMF. `world:character_name` (Lua 1.22) and `world:name` are optional: calls run under `pcall`, so the manifest still requires only Lua 1.21.
+
 ## Altar targeting in 0.5.0
 
 Version-1 snapshots optionally include `base`. Its required `id` is the persistent altar GUID and `name` is a coordinate label. The exporter also supplies diagnostic `x`, `y`, `z` and `size: {x, y, z}` values. The browser validates and retains `id` and `name`; the companion validates those fields and passes the original snapshot through unchanged. Older snapshots without `base` keep player-radius semantics.

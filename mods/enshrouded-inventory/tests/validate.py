@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "main.lua").read_text()
 manifest = json.loads((ROOT / "mod.json").read_text())
 assert manifest["id"] == "planner_inventory"
-assert manifest["version"] == "0.6.0"
-assert 'VERSION = "0.6.0"' in (ROOT / "companion.py").read_text()
+assert manifest["version"] == "0.7.0"
+assert 'VERSION = "0.7.0"' in (ROOT / "companion.py").read_text()
 assert (ROOT / "start-companion.cmd").is_file()
 assert manifest["emf"] >= 29 and manifest["depends"]["lua"] == ">=1.21"
 assert (ROOT / manifest["main"]).is_file()
@@ -36,8 +36,10 @@ assert set(re.findall(r"emf\.(\w+)\s*\(", source)) <= {
     "on_world_data", "save_world_data", "on_key", "window", "window_close", "log",
 }
 assert set(re.findall(r"world:(\w+)\s*\(", source)) <= {
-    "get", "template", "is_server", "position", "entities",
+    "get", "template", "is_server", "position", "entities", "character_name", "name",
 }
+friend_setting = next(s for s in manifest["settings"] if s["key"] == "friend_backpacks")
+assert friend_setting["type"] == "bool" and friend_setting["default"] is False and friend_setting["live"] is True
 assert set(re.findall(r"os\.(\w+)\s*\(", source)) == {"date", "time", "clock", "remove"}
 assert source.count("os.remove(") == 1 and "os.remove(COMMAND_PATH)" in source
 print("Static manifest, fixed-folder, private-command, and read-only API checks passed")
@@ -50,6 +52,20 @@ result = subprocess.run(
 )
 print(result.stderr, end="")
 snapshots = [json.loads(line) for line in result.stdout.splitlines()]
+friends = snapshots.pop()
+bags = {c["id"]: c for c in friends["containers"] if c["kind"] == "backpack"}
+assert set(bags) == {"backpack:7", "backpack:8", "backpack:9", "backpack:10"}, "joining and unloaded players are skipped"
+assert "friend" not in bags["backpack:7"] and bags["backpack:7"]["craftingAccessible"] is True
+assert [bags[f"backpack:{i}"]["name"] for i in (8, 9, 10)] == [
+    "Ember's backpack and action bar", "steam_bjorn's backpack and action bar", "Player #10's backpack and action bar"]
+for i in (8, 9, 10):
+    assert bags[f"backpack:{i}"]["friend"] is True and bags[f"backpack:{i}"]["craftingAccessible"] is False
+# 5 km away still counts; the equipped backpack's row adds 6 more wood; worn equipment (909) never appears.
+assert {item["id"]: item["qty"] for item in bags["backpack:8"]["items"]} == {"101": 10, "606": 1}
+assert {item["id"]: item["qty"] for item in bags["backpack:9"]["items"]} == {"202": 5}
+assert bags["backpack:10"]["items"] == []
+assert friends["diagnostics"]["scanned"] == 1, "players are not storage candidates when their bags are exported"
+print("Friends' backpack JSON checks passed: every connected player's bag, names, no equipment, skipped loading players")
 base_manual, base_live, radius_live = snapshots[-3:]
 del snapshots[-3:]
 assert base_manual["base"]["id"] == "01234567-89ab-cdef-0123-456789abcdef"
