@@ -16,7 +16,7 @@
 			}
 		]
 	},
-	"importedAt": "2026-12-10",
+	"importedAt": "2026-12-14",
 	"items": {
 		"3087876": {
 			"name": "Superior Mana Potion"
@@ -21219,7 +21219,7 @@
 					"qty": 8
 				}
 			],
-			"stations": ["Carpenter", "Masonry Tools", "Table Saw"],
+			"stations": ["Carpenter", "Table Saw", "Masonry Tools"],
 			"time": "PT0S"
 		},
 		{
@@ -23537,7 +23537,7 @@
 					"qty": 4
 				}
 			],
-			"stations": ["Manual Crafting", "Workbench"],
+			"stations": ["Workbench"],
 			"time": "PT0S"
 		},
 		{
@@ -23776,7 +23776,7 @@
 			"inputs": [
 				{
 					"item": "722268629",
-					"qty": 8
+					"qty": 5
 				}
 			],
 			"stations": ["Workbench"],
@@ -43317,29 +43317,6 @@
 			"time": "PT0S"
 		},
 		{
-			"id": "Large Throneroom Brazier1",
-			"output": {
-				"item": "737777235",
-				"qty": 1
-			},
-			"inputs": [
-				{
-					"item": "2348656032",
-					"qty": 10
-				},
-				{
-					"item": "1060230019",
-					"qty": 2
-				},
-				{
-					"item": "3156031834",
-					"qty": 10
-				}
-			],
-			"stations": ["Carpenter"],
-			"time": "PT0S"
-		},
-		{
 			"id": "Large Water Wheel1",
 			"output": {
 				"item": "2340842635",
@@ -45107,7 +45084,7 @@
 			"time": "PT0S"
 		},
 		{
-			"id": "Magnificent Granite Table1",
+			"id": "Magnificent Granite Stone Table1",
 			"output": {
 				"item": "924954650",
 				"qty": 1
@@ -58954,7 +58931,7 @@
 			"time": "PT0S"
 		},
 		{
-			"id": "Small Throneroom Brazier1",
+			"id": "Small Throne Room Brazier1",
 			"output": {
 				"item": "1217351495",
 				"qty": 1
@@ -61471,7 +61448,7 @@
 			"time": "PT0S"
 		},
 		{
-			"id": "Straw mat1",
+			"id": "Straw Mat1",
 			"output": {
 				"item": "1294451888",
 				"qty": 1
@@ -63343,7 +63320,7 @@
 			"time": "PT5M"
 		},
 		{
-			"id": "Throneroom Floor Lamp1",
+			"id": "Throne Room Floor Lamp1",
 			"output": {
 				"item": "678777236",
 				"qty": 1
@@ -63366,7 +63343,7 @@
 			"time": "PT0S"
 		},
 		{
-			"id": "Throneroom Wall Brazier1",
+			"id": "Throne Room Wall Brazier1",
 			"output": {
 				"item": "3411679342",
 				"qty": 1
@@ -63389,7 +63366,7 @@
 			"time": "PT0S"
 		},
 		{
-			"id": "Throneroom Wall Lamp1",
+			"id": "Throne Room Wall Lamp1",
 			"output": {
 				"item": "2079216961",
 				"qty": 1
