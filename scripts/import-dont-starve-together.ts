@@ -89,7 +89,9 @@ local function extract(recipe_source, string_source, effigy_cost)
         if id:match('^wintercooking_') then product = id:gsub('^wintercooking_', '') end
         local shop = config.actionstr and config.actionstr:find('SHOP')
         local explicit = (shop or id:match('^transmute_') or id:match('^shellweaver_')) and 1 or 0
-        if id:match('^hermitcrabtea_') then tech = 'TEASHOP_' .. id:match('_(%d+)$')
+        -- hermitcrab_teashop.lua teaches the Winter's Feast tea at every level.
+        if id:match('^hermitcrabtea_') then tech = 'TEASHOP_' .. assert(id:match('_(%d+)$')
+            or (id == 'hermitcrabtea_wintersfeast' and 'WINTERSFEAST'), 'Unknown tea shop level: ' .. id)
         elseif config.actionstr == 'WANDERINGTRADERSHOP' then tech = 'WANDERINGTRADERSHOP'
         elseif shop and tech == 'LOST' then tech = config.actionstr end
         local result = {id, product, config.numtogive or 1, tech,
@@ -405,6 +407,7 @@ const technologies: Record<string, string> = {
 	TEASHOP_1: 'Pearl tea shop (level 1)',
 	TEASHOP_2: 'Pearl tea shop (level 2)',
 	TEASHOP_3: 'Pearl tea shop (level 3)',
+	TEASHOP_WINTERSFEAST: "Pearl tea shop (Winter's Feast)",
 	SHELLWEAVER_ONE: 'Shellweaver (level 1)',
 	SHELLWEAVER_THREE: 'Shellweaver (level 3)',
 	RABBITKINGSHOP_TWO: 'Rabbit King shop',
