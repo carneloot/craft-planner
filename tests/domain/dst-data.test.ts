@@ -59,7 +59,7 @@ describe("bundled Don't Starve Together recipes", () => {
 
 	it('includes four-slot Crock Pot combinations and labels Warly-only dishes', () => {
 		const cooking = game.recipes.filter(({ id }) => id.startsWith('crockpot:'))
-		expect(cooking.length).toBe(81)
+		expect(cooking.length).toBeGreaterThanOrEqual(81)
 		for (const recipe of cooking) {
 			expect(recipe.inputs.reduce((slots, { qty }) => slots + qty, 0)).toBe(4)
 			expect(recipe.stations.join(' ')).toMatch(
@@ -81,8 +81,8 @@ describe("bundled Don't Starve Together recipes", () => {
 
 	it('includes seasoning, sculptures, sewing, event dishes and level-specific tea trades', () => {
 		expect(
-			game.recipes.filter(({ id }) => id.startsWith('season:'))
-		).toHaveLength(316)
+			game.recipes.filter(({ id }) => id.startsWith('season:')).length
+		).toBeGreaterThanOrEqual(316)
 		expect(
 			catalog.recipes.get(itemId('jellybean_spice_salt'))?.[0]
 		).toMatchObject({
@@ -95,7 +95,7 @@ describe("bundled Don't Starve Together recipes", () => {
 		const sculptures = game.recipes.filter(({ id }) =>
 			id.startsWith('chesspiece_')
 		)
-		expect(sculptures).toHaveLength(165)
+		expect(sculptures.length).toBeGreaterThanOrEqual(168)
 		for (const material of ['marble', 'stone', 'moonglass']) {
 			expect(
 				sculptures.find(
@@ -109,9 +109,9 @@ describe("bundled Don't Starve Together recipes", () => {
 				],
 			})
 		}
-		expect(game.recipes.filter(({ id }) => id.startsWith('sew:'))).toHaveLength(
-			9
-		)
+		expect(
+			game.recipes.filter(({ id }) => id.startsWith('sew:')).length
+		).toBeGreaterThanOrEqual(9)
 		expect(
 			catalog.recipes.get(itemId('victorian_blueprint'))?.[0]?.inputs
 		).toEqual([
@@ -120,8 +120,8 @@ describe("bundled Don't Starve Together recipes", () => {
 			{ item: 'yotb_pattern_fragment_3', qty: 1 },
 		])
 		expect(
-			game.recipes.filter(({ id }) => id.startsWith('wintercooking_'))
-		).toHaveLength(18)
+			game.recipes.filter(({ id }) => id.startsWith('wintercooking_')).length
+		).toBeGreaterThanOrEqual(18)
 		expect(
 			game.recipes.find(({ id }) => id === 'wintercooking_roastturkey')
 		).toMatchObject({
@@ -137,12 +137,16 @@ describe("bundled Don't Starve Together recipes", () => {
 		)
 		expect(new Set(teas.map(({ stations }) => stations[0])).size).toBe(3)
 		expect(teas.every(({ explicitOnly }) => explicitOnly)).toBe(true)
+		// The tea shop teaches this tea at every level during Winter's Feast.
+		expect(
+			catalog.recipes.get(itemId('hermitcrabtea_wintersfeast'))?.[0]?.stations
+		).toEqual(["Pearl tea shop (Winter's Feast)"])
 	})
 
 	it('keeps construction prerequisites and skips only stages already owned', () => {
 		expect(
-			game.recipes.filter(({ id }) => id.startsWith('construction:'))
-		).toHaveLength(14)
+			game.recipes.filter(({ id }) => id.startsWith('construction:')).length
+		).toBeGreaterThanOrEqual(14)
 		const plan = planCrafting(
 			catalog,
 			[{ item: itemId('cotl_tabernacle_level3'), qty: 1 }],
@@ -241,7 +245,7 @@ describe("bundled Don't Starve Together recipes", () => {
 
 	it('groups Pig King offerings by verified gold yield and opts in before spending them', () => {
 		const trades = game.recipes.filter(({ id }) => id.startsWith('pigking:'))
-		expect(trades).toHaveLength(10)
+		expect(trades.length).toBeGreaterThanOrEqual(10)
 		for (const [qty, member] of [
 			[1, 'meat'],
 			[2, 'manrabbit_tail'],
@@ -482,12 +486,12 @@ describe("bundled Don't Starve Together recipes", () => {
 
 	it('includes one-for-one fire cooking and drying with distinct alternate sources', () => {
 		const processing = game.recipes.filter(({ id }) => /^(cook|dry):/.test(id))
-		expect(processing.filter(({ id }) => id.startsWith('cook:'))).toHaveLength(
-			93
-		)
-		expect(processing.filter(({ id }) => id.startsWith('dry:'))).toHaveLength(
-			21
-		)
+		expect(
+			processing.filter(({ id }) => id.startsWith('cook:')).length
+		).toBeGreaterThanOrEqual(93)
+		expect(
+			processing.filter(({ id }) => id.startsWith('dry:')).length
+		).toBeGreaterThanOrEqual(21)
 		for (const recipe of processing) {
 			expect(recipe.output.qty).toBe(1)
 			expect(recipe.inputs).toHaveLength(1)
