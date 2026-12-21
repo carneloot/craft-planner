@@ -3,10 +3,10 @@
 	"name": "Don't Starve Together",
 	"source": {
 		"name": "Don't Starve Together game scripts (Klei Entertainment)",
-		"url": "https://github.com/LetsStarveTogether/dst-scripts/tree/5bdd530af8300c478017bc9afd40a813901d3d03",
+		"url": "https://github.com/LetsStarveTogether/dst-scripts/tree/5e6a217e4401bd7dfba6d4d91d5960a85e26721d",
 		"license": "Game data © Klei Entertainment. Unofficial fan project."
 	},
-	"importedAt": "2026-12-01T23:47:05Z",
+	"importedAt": "2026-12-19T02:21:28Z",
 	"items": {
 		"abigail_flower": {
 			"name": "Abigail's Flower"
@@ -58,6 +58,9 @@
 		},
 		"armor_voidcloth": {
 			"name": "Void Robe"
+		},
+		"armor_wintersfeastbug": {
+			"name": "Chiming Armor"
 		},
 		"armordragonfly": {
 			"name": "Scalemail"
@@ -1385,6 +1388,15 @@
 		"chesspiece_warg_mutated_stone": {
 			"name": "Cut Stone Possessed Varg Figure"
 		},
+		"chesspiece_wintersfeastbug_marble": {
+			"name": "Marble Bell Hum Bug Figure"
+		},
+		"chesspiece_wintersfeastbug_moonglass": {
+			"name": "Moon Shard Bell Hum Bug Figure"
+		},
+		"chesspiece_wintersfeastbug_stone": {
+			"name": "Cut Stone Bell Hum Bug Figure"
+		},
 		"chesspiece_wormboss_marble": {
 			"name": "Marble Great Depths Worm Figure"
 		},
@@ -2401,6 +2413,9 @@
 		},
 		"hermitcrabtea_tillweed": {
 			"name": "Tillweed Tea"
+		},
+		"hermitcrabtea_wintersfeast": {
+			"name": "Holiday Cheer Tea"
 		},
 		"hermithotspring": {
 			"name": "Pearl's Hot Spring"
@@ -3980,6 +3995,9 @@
 		"singingshell_octave3": {
 			"name": "Baritone Shell Bell"
 		},
+		"singingshell_wintersfeastbug_item": {
+			"name": "Wingding"
+		},
 		"sisturn": {
 			"name": "Sisturn"
 		},
@@ -5075,11 +5093,26 @@
 		"winterometer": {
 			"name": "Thermal Measurer"
 		},
+		"wintersfeastbug_bugbell": {
+			"name": "Humdinger"
+		},
+		"wintersfeastbug_ornament": {
+			"name": "Jingle Shells"
+		},
+		"wintersfeastbug_shell": {
+			"name": "Chimetin"
+		},
+		"wintersfeastcandle": {
+			"name": "Winter's Feast Candle"
+		},
 		"wintersfeastfuel": {
 			"name": "Holiday Cheer"
 		},
 		"wintersfeastoven": {
 			"name": "Masonry Oven"
+		},
+		"wintersfeaststocking": {
+			"name": "Stocking"
 		},
 		"witchbroom": {
 			"name": "Witch's Broom"
@@ -15240,6 +15273,60 @@
 			"stations": ["Blueprint / special unlock"]
 		},
 		{
+			"id": "chesspiece_wintersfeastbug_builder:marble",
+			"output": {
+				"item": "chesspiece_wintersfeastbug_marble",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "marble",
+					"qty": 1
+				},
+				{
+					"item": "rocks",
+					"qty": 2
+				}
+			],
+			"stations": ["Blueprint / special unlock"]
+		},
+		{
+			"id": "chesspiece_wintersfeastbug_builder:stone",
+			"output": {
+				"item": "chesspiece_wintersfeastbug_stone",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "cutstone",
+					"qty": 1
+				},
+				{
+					"item": "rocks",
+					"qty": 2
+				}
+			],
+			"stations": ["Blueprint / special unlock"]
+		},
+		{
+			"id": "chesspiece_wintersfeastbug_builder:moonglass",
+			"output": {
+				"item": "chesspiece_wintersfeastbug_moonglass",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "moonglass",
+					"qty": 1
+				},
+				{
+					"item": "rocks",
+					"qty": 2
+				}
+			],
+			"stations": ["Blueprint / special unlock"]
+		},
+		{
 			"id": "hermitcrab_relocation_kit",
 			"output": {
 				"item": "hermitcrab_relocation_kit",
@@ -17639,6 +17726,28 @@
 			"stations": ["Winter's Feast event"]
 		},
 		{
+			"id": "wintersfeastcandle",
+			"output": {
+				"item": "wintersfeastcandle",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "cutstone",
+					"qty": 1
+				},
+				{
+					"item": "beeswax",
+					"qty": 1
+				},
+				{
+					"item": "wintersfeastfuel",
+					"qty": 1
+				}
+			],
+			"stations": ["Winter's Feast event"]
+		},
+		{
 			"id": "giftwrap",
 			"output": {
 				"item": "giftwrap",
@@ -17655,6 +17764,100 @@
 				}
 			],
 			"stations": ["Winter's Feast event"]
+		},
+		{
+			"id": "wintersfeaststocking",
+			"output": {
+				"item": "wintersfeaststocking",
+				"qty": 4
+			},
+			"inputs": [
+				{
+					"item": "sewing_kit",
+					"qty": 1
+				},
+				{
+					"item": "beefalowool",
+					"qty": 4
+				}
+			],
+			"stations": ["Blueprint / special unlock"]
+		},
+		{
+			"id": "wintersfeastbug_ornament",
+			"output": {
+				"item": "wintersfeastbug_ornament",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "wintersfeastbug_shell",
+					"qty": 1
+				}
+			],
+			"stations": ["Blueprint / special unlock"]
+		},
+		{
+			"id": "wintersfeastbug_bugbell",
+			"output": {
+				"item": "wintersfeastbug_bugbell",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "goldnugget",
+					"qty": 1
+				},
+				{
+					"item": "beefalowool",
+					"qty": 2
+				},
+				{
+					"item": "wintersfeastbug_shell",
+					"qty": 3
+				}
+			],
+			"stations": ["Blueprint / special unlock"]
+		},
+		{
+			"id": "armor_wintersfeastbug",
+			"output": {
+				"item": "armor_wintersfeastbug",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "silk",
+					"qty": 4
+				},
+				{
+					"item": "wintersfeastbug_shell",
+					"qty": 4
+				}
+			],
+			"stations": ["Blueprint / special unlock"]
+		},
+		{
+			"id": "singingshell_wintersfeastbug_item",
+			"output": {
+				"item": "singingshell_wintersfeastbug_item",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "goldnugget",
+					"qty": 1
+				},
+				{
+					"item": "silk",
+					"qty": 1
+				},
+				{
+					"item": "wintersfeastbug_shell",
+					"qty": 1
+				}
+			],
+			"stations": ["Blueprint / special unlock"]
 		},
 		{
 			"id": "wintercooking_berrysauce",
@@ -32624,7 +32827,22 @@
 			"inputs": [
 				{
 					"item": "pigskin",
-					"qty": 3
+					"qty": 1
+				}
+			],
+			"stations": ["Wandering Trader (limited stock)"],
+			"explicitOnly": true
+		},
+		{
+			"id": "wanderingtradershop_goldnugget",
+			"output": {
+				"item": "goldnugget",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "ash",
+					"qty": 1
 				}
 			],
 			"stations": ["Wandering Trader (limited stock)"],
@@ -32639,7 +32857,7 @@
 			"inputs": [
 				{
 					"item": "ash",
-					"qty": 2
+					"qty": 1
 				}
 			],
 			"stations": ["Wandering Trader (limited stock)"],
@@ -32654,7 +32872,7 @@
 			"inputs": [
 				{
 					"item": "ash",
-					"qty": 2
+					"qty": 1
 				}
 			],
 			"stations": ["Wandering Trader (limited stock)"],
@@ -32684,7 +32902,7 @@
 			"inputs": [
 				{
 					"item": "ash",
-					"qty": 4
+					"qty": 1
 				}
 			],
 			"stations": ["Wandering Trader (limited stock)"],
@@ -32699,7 +32917,7 @@
 			"inputs": [
 				{
 					"item": "beefalowool",
-					"qty": 3
+					"qty": 1
 				}
 			],
 			"stations": ["Wandering Trader (limited stock)"],
@@ -32714,7 +32932,22 @@
 			"inputs": [
 				{
 					"item": "beefalowool",
-					"qty": 3
+					"qty": 1
+				}
+			],
+			"stations": ["Wandering Trader (limited stock)"],
+			"explicitOnly": true
+		},
+		{
+			"id": "wanderingtradershop_tallbirdegg",
+			"output": {
+				"item": "tallbirdegg",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "beefalowool",
+					"qty": 1
 				}
 			],
 			"stations": ["Wandering Trader (limited stock)"],
@@ -32729,7 +32962,7 @@
 			"inputs": [
 				{
 					"item": "pigskin",
-					"qty": 3
+					"qty": 1
 				}
 			],
 			"stations": ["Wandering Trader (limited stock)"],
@@ -32739,6 +32972,21 @@
 			"id": "wanderingtradershop_bluegem",
 			"output": {
 				"item": "bluegem",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "pigskin",
+					"qty": 1
+				}
+			],
+			"stations": ["Wandering Trader (limited stock)"],
+			"explicitOnly": true
+		},
+		{
+			"id": "wanderingtradershop_mandrake",
+			"output": {
+				"item": "mandrake",
 				"qty": 1
 			},
 			"inputs": [
@@ -32759,7 +33007,7 @@
 			"inputs": [
 				{
 					"item": "ash",
-					"qty": 4
+					"qty": 1
 				}
 			],
 			"stations": ["Wandering Trader (limited stock)"],
@@ -33792,6 +34040,25 @@
 				}
 			],
 			"stations": ["Pearl tea shop (level 3)"],
+			"explicitOnly": true
+		},
+		{
+			"id": "hermitcrabtea_wintersfeast",
+			"output": {
+				"item": "hermitcrabtea_wintersfeast",
+				"qty": 1
+			},
+			"inputs": [
+				{
+					"item": "messagebottleempty",
+					"qty": 1
+				},
+				{
+					"item": "wintersfeastfuel",
+					"qty": 1
+				}
+			],
+			"stations": ["Pearl tea shop (Winter's Feast)"],
 			"explicitOnly": true
 		},
 		{
