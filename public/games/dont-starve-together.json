@@ -3,10 +3,10 @@
 	"name": "Don't Starve Together",
 	"source": {
 		"name": "Don't Starve Together game scripts (Klei Entertainment)",
-		"url": "https://github.com/LetsStarveTogether/dst-scripts/tree/5e6a217e4401bd7dfba6d4d91d5960a85e26721d",
+		"url": "https://github.com/LetsStarveTogether/dst-scripts/tree/33d03c1febd6443fa3f6d7673b3bb92045276ada",
 		"license": "Game data © Klei Entertainment. Unofficial fan project."
 	},
-	"importedAt": "2026-12-19T02:21:28Z",
+	"importedAt": "2026-12-22T18:16:30Z",
 	"items": {
 		"abigail_flower": {
 			"name": "Abigail's Flower"
